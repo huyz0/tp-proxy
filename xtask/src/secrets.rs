@@ -114,7 +114,7 @@ pub fn proto_debug(src: &str) -> Vec<(usize, String)> {
     let raw: Vec<&str> = body.lines().collect();
     let mut hits = Vec::new();
     for (start, name, args) in macro_calls(&code) {
-        if !(args.contains(":?") || name == "dbg") {
+        if !(debug_args(args) || name == "dbg") {
             continue;
         }
         let first = code[..start].matches('\n').count();
@@ -129,7 +129,36 @@ pub fn proto_debug(src: &str) -> Vec<(usize, String)> {
             ));
         }
     }
+    for (i, l) in code.lines().enumerate() {
+        let attr = l.trim_start();
+        if attr.starts_with("#[error(") && (attr.contains("?}") || attr.contains(":?")) {
+            let marked = raw.get(i).is_some_and(|r| r.contains(NOT_A_PROTO));
+            if !marked {
+                hits.push((
+                    i + 1,
+                    format!("`#[error]` formats with Debug, which prints a proto's raw_value; mark a non-proto with `{NOT_A_PROTO}`"),
+                ));
+            }
+        }
+    }
+    hits.sort();
     hits
+}
+
+/// Macro arguments that format something with Debug: `{x:?}`, `{x:#?}`, or
+/// tracing's `?x` and `field = ?x` sigils.
+fn debug_args(args: &str) -> bool {
+    if args.contains(":?") || args.contains(":#?") {
+        return true;
+    }
+    let b = args.as_bytes();
+    b.iter().enumerate().any(|(i, &c)| {
+        let before = b[..i].iter().rev().find(|x| !x.is_ascii_whitespace());
+        c == b'?'
+            && matches!(before, None | Some(b'(' | b',' | b'='))
+            && b.get(i + 1)
+                .is_some_and(|n| n.is_ascii_alphabetic() || *n == b'_' || *n == b'(')
+    })
 }
 
 fn strip_line_comments(src: &str) -> String {
@@ -302,6 +331,23 @@ mod tests {
         write(dir.path(), "crates/tpx-bridge/src/lib.rs", bad);
         check(dir.path()).unwrap();
         assert_eq!(proto_debug("fn f() { dbg!(x); }\n").len(), 1);
+        // Pretty Debug, tracing's sigils, and thiserror attributes too.
+        for bad in [
+            "fn f() { warn!(\"{r:#?}\"); }\n",
+            "fn f() { warn!(?r, \"sent\"); }\n",
+            "fn f() { warn!(resp = ?r); }\n",
+            "#[error(\"bad {0:?}\")]\nstruct E;\n",
+        ] {
+            assert_eq!(proto_debug(bad).len(), 1, "{bad}");
+        }
+        // A `?` operator or a Display field is not Debug.
+        for ok in [
+            "fn f() { warn!(\"{}\", g()?); }\n",
+            "fn f() { warn!(resp = %r); }\n",
+            "#[error(\"bad {0}\")]\nstruct E;\n",
+        ] {
+            assert!(proto_debug(ok).is_empty(), "{ok}");
+        }
     }
 
     #[test]

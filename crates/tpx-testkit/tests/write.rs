@@ -156,11 +156,14 @@ async fn p08_ac1_the_mock_receives_the_key_and_context_and_the_rows_unchanged() 
     let key = member(tenant)["key_name"].as_str().unwrap().to_owned();
     let recording = serde_json::to_string(&rec).unwrap();
     assert!(tpx_testkit::assert_absent("recording", &recording, &[&key]).is_err());
-    let logs = format!(
-        "{}\n{}",
-        s.brain_logs().await,
-        s.resolver.logs().await.unwrap()
+    let (brain, resolver) = (s.brain_logs().await, s.resolver.logs().await.unwrap());
+    // Captured logs, not empty strings: each holds its startup line.
+    assert!(brain.contains("starting main dispatch loop"), "{brain}");
+    assert!(
+        resolver.contains("tpx-mock-resolver: resolving on"),
+        "{resolver}"
     );
+    let logs = format!("{brain}\n{resolver}");
     tpx_testkit::assert_absent("envoy and resolver logs", &logs, &[&key]).unwrap();
 }
 /// P08-AC2: a key without context: no context field, and minifugu keeps
