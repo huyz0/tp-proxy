@@ -54,9 +54,15 @@ docker run -p 10000:10000 -p 9901:9901 \
 [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) adds a second
 region (`gcp-us-central1`) and mirrors mutations to a `tpx-bridge` sidecar
 on `127.0.0.1:9090`, with Envoy's access log on 9091 telling the bridge how
-each one ended. To add a region, add a cluster named `tpuf_<region>` and a
-route matching `x-tpx-cluster: <region>` before the catch-all; the filter
-sets that header from the grant.
+each one ended. To add a region, add a cluster named `tpuf_<region>` and two routes before
+the catch-all, as each existing region has: one matching both
+`x-tpx-cluster: <region>` and the presence of `x-tpx-route` (the filter
+sets it on mutations), which carries the mirror policy and goes with the other mirrored
+routes, and a plain one matching `x-tpx-cluster: <region>` alone, after
+them. With only the plain route the
+region works but its mutations are never captured. The file is generated
+from `DEPLOY_REGIONS` in `crates/tpx-testkit/src/module_yaml.rs`; adding a
+region there and regenerating keeps the routes in step.
 
 If you do not run the bridge, remove the mirror policy and the access log
 from this file, or use the one-region file as your base. A mirror to a

@@ -35,8 +35,9 @@ served throughout, and new tenants got 503 only during the outage.
 
 ## Latency
 
-The module adds about 0.1 to 0.25 ms at p99 over a plain Envoy route, below
-saturation, on a shared four-vCPU host; ext_proc adds more. Both are
+The module's added p99 over a plain Envoy route measured between -0.15 and
++0.4 ms (the spread is host noise; its own work is about 20 µs a request),
+below saturation on a shared four-vCPU host; ext_proc adds more. Both are
 measured by `cargo xtask e2e scale` and recorded in
 [docs/product/perf](../product/perf/README.md). To keep it low:
 

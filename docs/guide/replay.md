@@ -23,7 +23,7 @@ tpx-replay offsets --config /etc/tpx/job.json  # print the topic's end offsets
 - `target.headers` are sent as is; `target.secret_headers` name a file per
   header, for credentials (`authorization` and `cookie` are refused in plain
   `headers`).
-- `start` is `"earliest"`, `{"timestamp": "2026-11-24T10:00:00Z"}` or
+- `start` is `"earliest"`, `{"timestamp": "2026-11-24T10:00:00.000Z"}` (UTC, milliseconds required) or
   `{"offsets": {"0": 120}}`, and applies only the first time: afterwards the
   job resumes from its consumer group, `tpx-replay.<job>`.
 - `stop` is `"now"` (the end offsets read at start) or `"follow"` (until
