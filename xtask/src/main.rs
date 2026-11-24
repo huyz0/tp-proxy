@@ -41,8 +41,8 @@ usage: cargo xtask <command>
   commit-msg <file>   the commit-msg hook: subject, trailer, tests-kept
   agent-hook <pre-edit|post-edit>
                       agent edit hooks; read the hook JSON on stdin
-  images <module|probe>
-                      build the module image (or the P01 probe image)
+  images <module|probe|minifugu|mock-tpuf>
+                      build a Docker image (see xtask/src/images.rs)
   e2e | perf | bench | fuzz | mutants
                       not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
@@ -185,8 +185,6 @@ mod tests {
     #[test]
     fn stubs_fail_and_name_the_phase_that_builds_them() {
         let err = dispatch(Path::new("."), &["e2e", "read"]).unwrap_err();
-        assert!(err.contains("P02"), "{err}");
-        let err = dispatch(Path::new("."), &["images", "minifugu"]).unwrap_err();
         assert!(err.contains("P02"), "{err}");
         assert!(agent_hook_run(Path::new("."), "nope", "").is_err());
         assert!(agent_hook_run(Path::new("."), "pre-edit", "{}").is_ok());

@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use axum::Router;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -109,7 +110,7 @@ async fn handle(State(mock): State<Arc<Mock>>, req: Request) -> Response {
     }
     let response = match route {
         None => ApiError::new(StatusCode::NOT_FOUND, "route not found").into_response(),
-        Some(r) => respond(&mock, &r, parts.uri.query(), &bytes)
+        Some(r) => respond(&mock, &r, &parts, &bytes)
             .await
             .unwrap_or_else(|e| {
                 if e.message.starts_with("spec_violation") {
@@ -144,7 +145,7 @@ fn control(mock: &Mock, route: &Route) -> Response {
 async fn respond(
     mock: &Mock,
     route: &Route,
-    query_string: Option<&str>,
+    parts: &Parts,
     bytes: &[u8],
 ) -> Result<Response, ApiError> {
     match route.namespace().and_then(faults::of) {
@@ -161,6 +162,12 @@ async fn respond(
         }
         None => {}
     }
+    if !has_bearer(parts) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "missing bearer token",
+        ));
+    }
     let body: Value = if bytes.is_empty() {
         Value::Null
     } else {
@@ -172,7 +179,19 @@ async fn respond(
             .validate(kind, &body)
             .map_err(|e| ApiError::spec_violation(&e))?;
     }
-    dispatch(mock, route, query_string, &body)
+    dispatch(mock, route, parts.uri.query(), &body)
+}
+
+/// turbopuffer refuses a request without `Authorization: Bearer <key>`. The
+/// mock checks only that a key is there: which key is the test's assertion,
+/// made on the recording.
+fn has_bearer(parts: &Parts) -> bool {
+    parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|k| !k.trim().is_empty())
 }
 
 /// Which spec schema a route's body is checked against.

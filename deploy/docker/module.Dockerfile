@@ -18,9 +18,17 @@ RUN ldd --version | head -1
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl build-essential clang libclang-dev git \
     && rm -rf /var/lib/apt/lists/*
-# Download first so a failed download fails the build (curl | sh would not).
-RUN curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs \
-    && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.97.0
+# rustup-init straight from static.rust-lang.org (what sh.rustup.rs fetches),
+# downloaded first so a failed download fails the build. Behind a
+# TLS-intercepting proxy, `xtask images` supplies its CA as the optional
+# `cacert` secret (TPX_BUILD_CA_CERT); it is absent otherwise.
+RUN --mount=type=secret,id=cacert,required=false \
+    if [ -f /run/secrets/cacert ]; then \
+        export CURL_CA_BUNDLE=/run/secrets/cacert SSL_CERT_FILE=/run/secrets/cacert; fi; \
+    curl -sSf -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --profile minimal --default-toolchain 1.97.0
 ENV PATH=/root/.cargo/bin:$PATH
 ARG CRATE=crates/tpx-module
 ARG LIB=tpx_module
@@ -28,7 +36,9 @@ ARG LIB=tpx_module
 # path dependencies inherit fields from the root workspace manifest.
 COPY . /src
 WORKDIR /src/${CRATE}
-RUN cargo build --release && cp target/release/lib${LIB}.so /lib${LIB}.so
+RUN --mount=type=secret,id=cacert,required=false \
+    if [ -f /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi; \
+    cargo build --release && cp target/release/lib${LIB}.so /lib${LIB}.so
 
 FROM envoyproxy/envoy:v1.37.0
 ARG LIB=tpx_module

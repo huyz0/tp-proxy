@@ -42,7 +42,7 @@ Out:
 
 ## Acceptance criteria
 
-- **P02-AC1** Given the mock, when a write with an unknown top-level field arrives, then it succeeds (lenient like turbopuffer); given minifugu, then 422.
+- **P02-AC1** Given the mock, when a write with an unknown top-level field arrives, then it succeeds (lenient like turbopuffer); given minifugu, then 400 `unsupported write field`.
 - **P02-AC2** Given a request that violates the OpenAPI schema, when it reaches the mock, then the mock answers 400 with `spec_violation` and records it.
 - **P02-AC3** Given a first write with key K and context C, when a second write sends key K2 or context C2, then the mock answers 400; metadata shows K and C.
 - **P02-AC4** Given namespace `fault-429-x`, when any request targets it, then the mock answers 429.
@@ -62,6 +62,14 @@ Out:
   than the pinned toolchain, so its image is built inside `rust:1.98.0`.
 - Base images come from `mirror.gcr.io`, Google's Docker Hub mirror, because
   anonymous Docker Hub pulls hit rate limits on shared runners.
+
+- The phase file said minifugu answers an unknown write field with 422.
+  minifugu 0.2.2 answers 400 `unsupported write field <name>`, checked
+  against the built image, so P02-AC1 says 400. The point of the criterion,
+  strict minifugu against lenient mock, is unchanged.
+- Like turbopuffer and minifugu, the mock answers 401 to a request without
+  `Authorization: Bearer <key>`. It does not check which key: that is each
+  test's assertion, made on the recording.
 
 ## Open questions
 

@@ -126,6 +126,24 @@ async fn p02_ac4_fault_429_namespace_answers_429_on_every_route() {
 }
 
 #[tokio::test]
+async fn a_request_without_a_bearer_key_is_401_and_recorded() {
+    let (mock, app) = app();
+    for auth in [None, Some("Basic x"), Some("Bearer ")] {
+        let mut req = Request::get("/v2/namespaces/a/metadata");
+        if let Some(a) = auth {
+            req = req.header("authorization", a);
+        }
+        let r = app
+            .clone()
+            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401, "{auth:?}");
+    }
+    assert_eq!(mock.recorded().len(), 3);
+}
+
+#[tokio::test]
 async fn reset_namespaces_ask_the_server_to_drop_the_connection() {
     let (_, app) = app();
     let r = send(&app, "GET", "/v2/namespaces/reset-x/metadata", None).await;
