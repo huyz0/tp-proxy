@@ -9,6 +9,7 @@ mod ci;
 mod commit_msg;
 mod coverage;
 mod crypto;
+mod e2e;
 mod gates;
 mod images;
 mod metadata;
@@ -43,16 +44,17 @@ usage: cargo xtask <command>
   agent-hook <pre-edit|post-edit>
                       agent edit hooks; read the hook JSON on stdin
   bench               instruction counts for the hot-path cases, recorded
-  images <module|probe>
-                      build the module image (or the P01 probe image)
-  e2e | perf | fuzz | mutants
+  images <module|probe|minifugu|mock-tpuf>
+                      build a Docker image (see xtask/src/images.rs)
+  e2e [tier] [--no-build]
+                      the Docker tiers (mocks, capture); fails without Docker
+  perf | fuzz | mutants
                       not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
 
 /// Commands that exist so nobody wonders, each with the phase that builds it.
 const STUBS: &[(&str, &str)] = &[
-    ("e2e", "P02 (Docker tiers)"),
     ("perf", "P07 (three-leg latency harness)"),
     ("fuzz", "P04 (tpx-json, then a tpx-route target)"),
     ("mutants", "P12"),
@@ -98,7 +100,13 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             print!("{USAGE}");
             Ok(())
         }
-        ["gate", phase] => gates::run(root, phase, &run_ci, &|r, c| coverage::check(r, Some(c))),
+        ["gate", phase] => gates::run(
+            root,
+            phase,
+            &run_ci,
+            &|r, c| coverage::check(r, Some(c)),
+            &|r, t| e2e_run(r, &[t]),
+        ),
         ["check-crate", krate] => ci::check_crate(root, krate),
         ["coverage"] => coverage::check(root, None),
         ["coverage", krate] => coverage::check(root, Some(krate)),
@@ -121,6 +129,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
         }
         ["images", name] => images::build(root, name),
+        ["e2e", rest @ ..] => e2e_run(root, rest),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;
             tests_kept_staged(root, file)
@@ -131,6 +140,16 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         }
         _ => Err(format!("unknown command `{}`\n{USAGE}", args.join(" "))),
     }
+}
+
+/// `xtask e2e` with the real Docker, image builds and cargo.
+fn e2e_run(root: &Path, args: &[&str]) -> Outcome {
+    let env = e2e::Env {
+        docker: &|| e2e::docker_available(root),
+        image: &|name| images::build(root, name),
+        cargo: &|args| proc::run(root, "cargo", args, &[]),
+    };
+    e2e::run(args, &env)
 }
 
 /// Every per-commit check. The order puts the fast static checks first.
@@ -186,10 +205,8 @@ mod tests {
 
     #[test]
     fn stubs_fail_and_name_the_phase_that_builds_them() {
-        let err = dispatch(Path::new("."), &["e2e", "read"]).unwrap_err();
-        assert!(err.contains("P02"), "{err}");
-        let err = dispatch(Path::new("."), &["images", "minifugu"]).unwrap_err();
-        assert!(err.contains("P02"), "{err}");
+        let err = dispatch(Path::new("."), &["perf"]).unwrap_err();
+        assert!(err.contains("P07"), "{err}");
         assert!(agent_hook_run(Path::new("."), "nope", "").is_err());
         assert!(agent_hook_run(Path::new("."), "pre-edit", "{}").is_ok());
     }

@@ -27,7 +27,7 @@ phase can tell whether it still holds.
 | CMEK is the top-level write field `encryption: {"mode":"customer-managed","key_name":...}`. The key is fixed by the first upsert. Queries need no key. CMEK does not affect performance. | [encryption docs](https://turbopuffer.com/docs-md/encryption.md) |
 | turbopuffer is adding an **encryption context** to its mutation API. Its final name and shape are not published. | Huy, 2026-11-24 |
 | HTTP compression is supported but turbopuffer's clients disable it by default. | API overview |
-| minifugu is a keyless turbopuffer emulator in Rust (MIT, v0.2.2, `cargo install minifugu`, listens on `127.0.0.1:8787`, `MINIFUGU_LISTEN`, `MINIFUGU_DATA_DIR`). It accepts any non-empty bearer token, records a CMEK key in metadata as `{"cmek":{"key_name":...}}`, rejects a changed key with 400, rejects unknown fields and unknown encryption shapes with 422, and does exact rather than approximate vector search. No Docker image. | [minifugu](https://github.com/Symbolic-ai/minifugu), [API coverage](https://github.com/Symbolic-ai/minifugu/blob/main/docs/api-coverage.md) |
+| minifugu is a keyless turbopuffer emulator in Rust (MIT, v0.2.2, `cargo install minifugu`, listens on `127.0.0.1:8787`, `MINIFUGU_LISTEN`, `MINIFUGU_DATA_DIR`). It accepts any non-empty bearer token, records a CMEK key in metadata as `{"cmek":{"key_name":...}}`, rejects a changed key with 400, rejects unknown write fields with 400 `unsupported write field` (checked in P02; this row said 422), and does exact rather than approximate vector search. No Docker image. | [minifugu](https://github.com/Symbolic-ai/minifugu), [API coverage](https://github.com/Symbolic-ai/minifugu/blob/main/docs/api-coverage.md) |
 
 ## Decisions
 

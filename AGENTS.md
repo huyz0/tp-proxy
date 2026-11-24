@@ -59,8 +59,8 @@ threshold-ADR half of rule 2 has none yet.
    and `todo` are denied in library code; the shipped crates link no TLS,
    crypto or KMS crate (`xtask crypto-free`).
 7. **Credentials and CMEK keys never reach a log or Kafka.** No `expose()`
-   result reaches a formatting macro (`xtask secrets`); the e2e log and record
-   scans with a positive control arrive in P02 and P09.
+   result reaches a formatting macro (`xtask secrets`); the e2e log scan with
+   a positive control starts in P02 (the API key) and grows in P07 and P09.
 
 ## Checks
 
@@ -72,6 +72,7 @@ cargo xtask ci                     # every per-commit check
 cargo xtask check-crate <crate>    # fast loop for one crate
 cargo xtask coverage [crate]       # per-crate line coverage floors
 cargo xtask gate P00               # a phase's completion gate
+cargo xtask e2e mocks              # Docker tier: builds images, fails without Docker
 cargo xtask help                   # everything else
 ```
 

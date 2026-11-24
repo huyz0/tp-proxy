@@ -26,6 +26,9 @@ pub enum Check {
     /// These ADRs (by number) are `Status: Accepted` and each records a
     /// `Measured result`, for phases that decide by experiment (P01).
     Measured(&'static [&'static str]),
+    /// `cargo xtask e2e <tier>` for each tier: the Docker tiers, which fail
+    /// without Docker rather than pass vacuously.
+    E2e(&'static [&'static str]),
     /// This proto file carries the frozen-contract header (ADR 0020).
     FrozenProto(&'static str),
     /// `cargo test -p <crate> --features integration` for each crate: tests
@@ -53,6 +56,17 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::Ci,
             Check::Adrs(19),
             Check::Measured(&["0016", "0017", "0018", "0019"]),
+        ],
+    ),
+    // P02: the mocks and the harness. Coverage holds the binary floor (85%)
+    // for the mock and the testkit, and the `mocks` Docker tier must pass.
+    (
+        "P02",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-mock-tpuf", "tpx-testkit"]),
+            Check::E2e(&["mocks"]),
+            Check::Traced,
         ],
     ),
     (
@@ -91,6 +105,7 @@ pub fn run(
     phase: &str,
     ci: &dyn Fn(&Path) -> Outcome,
     cov: &dyn Fn(&Path, &str) -> Outcome,
+    e2e: &dyn Fn(&Path, &str) -> Outcome,
 ) -> Outcome {
     let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
         return Err(format!(
@@ -110,6 +125,11 @@ pub fn run(
             Check::Skills(required) => skills(root, required)?,
             Check::Benches(cases) => crate::bench::recorded(root, cases)?,
             Check::Measured(numbers) => measured(root, numbers)?,
+            Check::E2e(tiers) => {
+                for t in *tiers {
+                    e2e(root, t)?;
+                }
+            }
             Check::FrozenProto(path) => frozen_proto(root, path)?,
             Check::Integration(crates) => {
                 for c in *crates {

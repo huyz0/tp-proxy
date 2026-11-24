@@ -42,7 +42,7 @@ credential ever captured.
 | P09.1 | Record envelope type and header encoding, golden tests |
 | P09.2 | Join table with fakes: 2xx publish, non-2xx drop, timeout dead-letter |
 | P09.3 | Spool with crash-recovery tests |
-| P09.4 | `rdkafka` producer and claim-check store |
+| P09.4 | `rdkafka` producer and claim-check store, and `InMemoryProducer` in `tpx-testkit` (moved here from P02) |
 | P09.5 | HTTP and access-log receivers |
 | P09.6 | Envoy capture config and e2e with Redpanda |
 | P09.7 | Gap metrics, optional record encryption, durability level 2 |

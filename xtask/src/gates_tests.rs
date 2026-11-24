@@ -7,7 +7,14 @@ const ADR: &str = "# T\n\nStatus: Accepted\n\n## Context\n## Decision\n## Conseq
 
 #[test]
 fn an_undefined_phase_fails_and_names_where_to_define_it() {
-    let err = run(Path::new("."), "P42", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(
+        Path::new("."),
+        "P42",
+        &|_| Ok(()),
+        &|_, _| Ok(()),
+        &|_, _| Ok(()),
+    )
+    .unwrap_err();
     assert!(err.contains("xtask/src/gates.rs"), "{err}");
 }
 
@@ -16,11 +23,17 @@ fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     assert!(
-        run(d, "P00", &|_| Err("ci red".into()), &|_, _| Ok(()))
-            .unwrap_err()
-            .contains("ci red")
+        run(
+            d,
+            "P00",
+            &|_| Err("ci red".into()),
+            &|_, _| Ok(()),
+            &|_, _| Ok(())
+        )
+        .unwrap_err()
+        .contains("ci red")
     );
-    let err = run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
     assert!(
         err.contains("no spec under docs/specs/ lists a P00-ACN id"),
         "{err}"
@@ -28,7 +41,7 @@ fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
     write(d, "docs/specs/P00-x/spec.md", "- **P00-AC1** Given x.\n");
     write(d, "xtask/src/lib.rs", "/// P00-AC1\n#[test]\nfn x() {}\n");
     assert!(
-        run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
+        run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(()))
             .unwrap_err()
             .contains("expected at least 15")
     );
@@ -36,7 +49,7 @@ fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
         write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
     }
     assert!(
-        run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
+        run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(()))
             .unwrap_err()
             .contains("tdd/SKILL.md is missing")
     );
@@ -47,7 +60,7 @@ fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
             &format!("---\nname: {s}\ndescription: Use it.\n---\n# x\n"),
         );
     }
-    run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap();
+    run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap();
 }
 
 #[test]
@@ -65,7 +78,7 @@ fn p03_gate_needs_coverage_trace_and_recorded_benches() {
         "crates/tpx-route/src/lib.rs",
         "/// P03-AC1\n#[test]\nfn x() {}\n",
     );
-    let err = run(d, "P03", &|_| Ok(()), &cov).unwrap_err();
+    let err = run(d, "P03", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap_err();
     assert!(err.contains("instructions.json is missing"), "{err}");
     assert_eq!(*covered.borrow(), ["tpx-core", "tpx-route"]);
     let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P03") else {
@@ -80,7 +93,7 @@ fn p03_gate_needs_coverage_trace_and_recorded_benches() {
         crate::bench::RECORD,
         &crate::bench::record(&counts, "v", "r"),
     );
-    run(d, "P03", &|_| Ok(()), &cov).unwrap();
+    run(d, "P03", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap();
 }
 
 #[test]
@@ -90,7 +103,7 @@ fn p01_gate_needs_19_adrs_with_0016_to_0019_accepted_and_measured() {
     for i in 1..=19 {
         write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
     }
-    let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
     assert!(
         err.contains("0016-t.md: names no `Measured result`"),
         "{err}"
@@ -104,10 +117,10 @@ fn p01_gate_needs_19_adrs_with_0016_to_0019_accepted_and_measured() {
         "docs/decisions/0019-t.md",
         &measured_adr.replace("Accepted", "Proposed"),
     );
-    let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
     assert!(err.contains("0019-t.md: not `Status: Accepted`"), "{err}");
     write(d, "docs/decisions/0019-t.md", &measured_adr);
-    run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap();
+    run(d, "P01", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap();
     assert!(
         measured(d, &["0042"])
             .unwrap_err()
@@ -173,18 +186,50 @@ fn skill_frontmatter_rules() {
 }
 
 #[test]
+fn p02_gate_measures_both_crates_runs_the_mocks_tier_and_traces() {
+    use std::cell::RefCell;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let calls = RefCell::new(Vec::new());
+    let cov = |_: &Path, c: &str| {
+        calls.borrow_mut().push(format!("coverage {c}"));
+        Ok(())
+    };
+    let e2e = |_: &Path, t: &str| {
+        calls.borrow_mut().push(format!("e2e {t}"));
+        Ok(())
+    };
+    let err = run(d, "P02", &|_| Ok(()), &cov, &e2e).unwrap_err();
+    assert!(err.contains("P02-ACN"), "{err}");
+    assert_eq!(
+        *calls.borrow(),
+        [
+            "coverage tpx-mock-tpuf",
+            "coverage tpx-testkit",
+            "e2e mocks"
+        ]
+    );
+    write(d, "docs/specs/P02-x/spec.md", "- **P02-AC7** Given x.\n");
+    write(d, "xtask/src/lib.rs", "#[test]\nfn p02_ac7_x() {}\n");
+    run(d, "P02", &|_| Ok(()), &cov, &e2e).unwrap();
+    let red = |_: &Path, _: &str| Err("docker is down".to_owned());
+    let err = run(d, "P02", &|_| Ok(()), &cov, &red).unwrap_err();
+    assert_eq!(err, "docker is down");
+}
+
+#[test]
 fn p05_gate_needs_a_frozen_proto_coverage_and_integration_tests() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let proto = "proto/tpx/resolver/v1/resolver.proto";
-    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
     assert!(err.contains("resolver.proto"), "{err}");
     write(
         d,
         proto,
         "// FROZEN: tpx.resolver.v1\nsyntax = \"proto3\";\n",
     );
-    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
     assert!(err.contains("field number is never reused"), "{err}");
     // The rules must come before `syntax`, not anywhere in the file.
     let rules = "// field number is never reused\n// zero value of every field is the safe default\n// is a new package\n";
@@ -193,13 +238,13 @@ fn p05_gate_needs_a_frozen_proto_coverage_and_integration_tests() {
         proto,
         &format!("// FROZEN: v1\nsyntax = \"proto3\";\n{rules}"),
     );
-    assert!(run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).is_err());
+    assert!(run(d, "P05", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).is_err());
     write(
         d,
         proto,
         &format!("// FROZEN: v1\n{rules}syntax = \"proto3\";\n"),
     );
-    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
     assert!(err.contains("P05-ACN"), "{err}");
     write(d, "docs/specs/P05-x/spec.md", "- **P05-AC1** Given x.\n");
     write(
@@ -214,7 +259,7 @@ fn p05_gate_needs_a_frozen_proto_coverage_and_integration_tests() {
     };
     // No workspace here, so the integration step's cargo run fails, and the
     // gate with it: it cannot pass without running them.
-    let err = run(d, "P05", &|_| Ok(()), &cov).unwrap_err();
+    let err = run(d, "P05", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap_err();
     assert!(err.contains("--features integration"), "{err}");
     assert_eq!(*covered.borrow(), ["tpx-resolver"]);
 }

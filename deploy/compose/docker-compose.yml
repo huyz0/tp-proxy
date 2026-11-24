@@ -1,0 +1,50 @@
+# The test stack, for running by hand. Tests start their own containers
+# through tpx-testkit; this file is for poking at the same services.
+#
+#   cargo xtask images minifugu && cargo xtask images mock-tpuf
+#   docker compose -f deploy/compose/docker-compose.yml up
+#
+#   curl -H 'authorization: Bearer k' localhost:10000/v1/namespaces   # Envoy, to the mock
+#   curl localhost:8080/_mock/requests                                # what the mock saw
+#   curl -H 'authorization: Bearer k' localhost:8787/v1/namespaces    # minifugu
+#
+# envoy.yaml is what tpx-testkit's `proxy_bootstrap(10000, "mock:8080")`
+# produces; a testkit test keeps the two identical. P07 adds the module image
+# and its filter chain.
+name: tpx
+
+services:
+  mock:
+    image: tpx-mock-tpuf:dev
+    environment:
+      MOCK_LATENCY_MS: "0"
+      MOCK_CONTEXT_FIELD: encryption_context
+    ports: ["8080:8080"]
+
+  minifugu:
+    image: tpx-minifugu:0.2.2
+    # minifugu does not handle SIGTERM as PID 1; init makes `down` prompt.
+    init: true
+    ports: ["8787:8787"]
+
+  envoy:
+    image: mirror.gcr.io/envoyproxy/envoy:v1.37.0
+    depends_on: [mock]
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports: ["10000:10000", "9901:9901"]
+
+  redpanda:
+    image: mirror.gcr.io/redpandadata/redpanda:v24.3.1
+    command:
+      - redpanda
+      - start
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --kafka-addr
+      - internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092,external://localhost:19092
+    ports: ["19092:19092", "9644:9644"]

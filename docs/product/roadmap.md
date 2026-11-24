@@ -10,7 +10,7 @@ pull request.
 | --- | --- | --- | --- |
 | [P00](../plan/phases/P00-harness-and-skeleton.md) | Harness and workspace skeleton | none | done |
 | [P01](../plan/phases/P01-envoy-spike.md) | Envoy SDK spike: async resume, upstream-only credential, mirror headers | P00 | done |
-| [P02](../plan/phases/P02-mocks-and-test-harness.md) | Mock turbopuffer, minifugu image, Docker test harness | P00 | not started |
+| [P02](../plan/phases/P02-mocks-and-test-harness.md) | Mock turbopuffer, minifugu image, Docker test harness | P00 | done |
 | [P03](../plan/phases/P03-core-and-routing.md) | Core types, route classifier, namespace rewrite | P00 | done |
 | [P04](../plan/phases/P04-json-scanner.md) | Streaming top-level JSON scanner and splicer | P03 | not started |
 | [P05](../plan/phases/P05-resolver-contract.md) | Resolver contract, mock resolver, client | P03 | done |
