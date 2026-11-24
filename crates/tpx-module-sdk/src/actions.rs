@@ -128,8 +128,19 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
             BodyPart::Buffered => self.envoy.get_buffered_request_body(),
         }
         .unwrap_or_default();
-        let slices: Vec<&[u8]> = buffers.iter().map(|b| b.as_slice()).collect();
-        f(&slices);
+        // An event is a few slices: view them from the stack, and allocate
+        // only for a long chain.
+        const INLINE: usize = 8;
+        if buffers.len() <= INLINE {
+            let mut inline: [&[u8]; INLINE] = [&[]; INLINE];
+            for (slot, b) in inline.iter_mut().zip(&buffers) {
+                *slot = b.as_slice();
+            }
+            f(&inline[..buffers.len()]);
+        } else {
+            let slices: Vec<&[u8]> = buffers.iter().map(|b| b.as_slice()).collect();
+            f(&slices);
+        }
     }
 
     fn replace_request_body(&mut self, part: BodyPart, body: &[u8]) {
