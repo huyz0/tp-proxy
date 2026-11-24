@@ -1809,8 +1809,10 @@ version = "0.0.0"
 dependencies = [
  "tpx-cache",
  "tpx-core",
+ "tpx-filter",
  "tpx-json",
  "tpx-route",
+ "tpx-testkit",
 ]
 
 [[package]]
@@ -1853,10 +1855,16 @@ dependencies = [
 name = "tpx-filter"
 version = "0.0.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "stats_alloc",
+ "thiserror",
+ "tokio",
  "tpx-cache",
  "tpx-core",
  "tpx-json",
  "tpx-route",
+ "tpx-testkit",
 ]
 
 [[package]]
@@ -1949,6 +1957,7 @@ version = "0.0.0"
 dependencies = [
  "reqwest",
  "serde_json",
+ "tempfile",
  "tokio",
  "tpx-core",
 ]

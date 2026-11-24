@@ -4,10 +4,6 @@
 
 use std::path::Path;
 
-use crate::budgets::{
-    FUZZ_GATE_SECONDS, WRITE_INSERT_INSTRUCTIONS_1KIB, WRITE_SCAN_INSTRUCTIONS_PER_KIB,
-    WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
-};
 use crate::proc::{Outcome, read, rel, walk};
 use crate::trace;
 
@@ -42,103 +38,19 @@ pub enum Check {
     /// `cargo test -p <crate> --features integration` for each crate: tests
     /// that bind real sockets and read the wall clock, kept out of tier 1.
     Integration(&'static [&'static str]),
+    /// The three-leg record the `perf` tier writes holds the module's added
+    /// p50 and p99 over Envoy alone within these microseconds.
+    ThreeLeg {
+        /// Added p50 budget.
+        p50_us: u64,
+        /// Added p99 budget.
+        p99_us: u64,
+    },
 }
 
-/// The gate table.
-pub const GATES: &[(&str, &[Check])] = &[
-    (
-        "P00",
-        &[
-            Check::Ci,
-            Check::Coverage(&["xtask"]),
-            Check::Traced,
-            Check::Adrs(15),
-            Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
-        ],
-    ),
-    // P01 is a spike: its probes need Docker and run with `--ignored`
-    // (spikes/p01-envoy), so the gate checks the decisions that record them.
-    (
-        "P01",
-        &[
-            Check::Ci,
-            Check::Adrs(19),
-            Check::Measured(&["0016", "0017", "0018", "0019"]),
-        ],
-    ),
-    // P02: the mocks and the harness. Coverage holds the binary floor (85%)
-    // for the mock and the testkit, and the `mocks` Docker tier must pass.
-    (
-        "P02",
-        &[
-            Check::Ci,
-            Check::Coverage(&["tpx-mock-tpuf", "tpx-testkit"]),
-            Check::E2e(&["mocks"]),
-            Check::Traced,
-        ],
-    ),
-    (
-        "P03",
-        &[
-            Check::Ci,
-            Check::Coverage(&["tpx-core", "tpx-route"]),
-            Check::Traced,
-            Check::Benches(&[
-                "classify_query",
-                "classify_poll_operation",
-                "classify_list",
-                "classify_unknown",
-                "rewrite_query",
-                "rewrite_list",
-            ]),
-        ],
-    ),
-    // The fuzz run comes last: it takes 10 minutes per target.
-    (
-        "P04",
-        &[
-            Check::Ci,
-            Check::Coverage(&["tpx-json"]),
-            Check::Traced,
-            Check::Benches(&[
-                "scan_vectors_per_kib",
-                "scan_text_per_kib",
-                "scan_body_1kib",
-                "scan_body_1kib_insert",
-                "scan_copy_rewrite",
-            ]),
-            Check::BenchBudgets(&[
-                ("scan_vectors_per_kib", WRITE_SCAN_INSTRUCTIONS_PER_KIB),
-                ("scan_text_per_kib", WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB),
-                ("scan_body_1kib_insert", WRITE_INSERT_INSTRUCTIONS_1KIB),
-            ]),
-            Check::Fuzz(FUZZ_GATE_SECONDS),
-        ],
-    ),
-    // The integration tests live in the mock's crate, which depends on the
-    // client; they drive the real client against the real mock.
-    (
-        "P05",
-        &[
-            Check::Ci,
-            Check::FrozenProto("proto/tpx/resolver/v1/resolver.proto"),
-            Check::Traced,
-            Check::Coverage(&["tpx-resolver"]),
-            Check::Integration(&["tpx-mock-resolver"]),
-        ],
-    ),
-    // The allocation test for a hit (tpx-cache/tests/alloc.rs) runs inside
-    // `ci`, which runs every test in the workspace.
-    (
-        "P06",
-        &[
-            Check::Ci,
-            Check::Coverage(&["tpx-cache"]),
-            Check::Traced,
-            Check::Benches(&["cache_hit", "cache_miss"]),
-        ],
-    ),
-];
+#[path = "gate_table.rs"]
+mod table;
+pub use table::GATES;
 
 /// Run the gate for `phase`.
 pub fn run(
@@ -150,7 +62,7 @@ pub fn run(
 ) -> Outcome {
     let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
         return Err(format!(
-            "gate {phase} is not defined: {phase} adds its row to GATES in xtask/src/gates.rs"
+            "gate {phase} is not defined: {phase} adds its row to GATES in xtask/src/gate_table.rs"
         ));
     };
     for check in *checks {
@@ -180,6 +92,7 @@ pub fn run(
                 }
             }
             Check::FrozenProto(path) => frozen_proto(root, path)?,
+            Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
             Check::Integration(crates) => {
                 for c in *crates {
                     crate::proc::run(

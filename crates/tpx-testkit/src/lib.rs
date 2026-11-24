@@ -12,14 +12,15 @@
 //!   `tpx-mock-resolver` binary.
 //! - [`FakeResolver`]: an in-memory `Resolver` answering from that table.
 //!
-//! `FakeActions` and `InMemoryProducer` land with the traits they fake (P07,
-//! P09). Docker tests are `#[ignore]`d and run through `cargo xtask e2e`,
+//! `FakeActions` lives beside its trait in `tpx-filter` (P07);
+//! `InMemoryProducer` lands with its trait (P09). Docker tests are `#[ignore]`d and run through `cargo xtask e2e`,
 //! which fails when Docker is absent.
 
 pub mod client;
 pub mod containers;
 pub mod envoy;
 mod fake_resolver;
+mod module_yaml;
 pub mod resolver;
 pub mod scan;
 pub mod services;

@@ -103,6 +103,18 @@ impl Network {
 impl Drop for Network {
     fn drop(&mut self) {
         docker_quietly(&self.program, &["network", "rm", &self.name]);
+        // The named volumes services mounted on this network
+        // (`Service::volumes`), found by their prefix.
+        let filter = format!("name=^{}-", self.name);
+        let listed = command(&self.program)
+            .args(["volume", "ls", "-q", "--filter", &filter])
+            .stderr(std::process::Stdio::null())
+            .output();
+        if let Ok(out) = listed {
+            for v in String::from_utf8_lossy(&out.stdout).lines() {
+                docker_quietly(&self.program, &["volume", "rm", "-f", v.trim()]);
+            }
+        }
     }
 }
 
@@ -183,6 +195,9 @@ pub fn create_args(service: &Service, network: &str) -> Vec<String> {
     for (k, v) in &service.env {
         args.extend(["-e".into(), format!("{k}={v}")]);
     }
+    for (name, path) in &service.volumes {
+        args.extend(["-v".into(), format!("{network}-{name}:{path}")]);
+    }
     args.push(format!("{}:{}", service.image, service.tag));
     args.extend(service.cmd_on(network));
     args
@@ -217,9 +232,10 @@ pub async fn start(service: Service, network: &Network) -> Result<Running, Strin
         id,
         program,
     };
-    let dir = std::env::temp_dir();
+    // A private directory: a file may carry a test credential.
+    let dir = tempfile::tempdir().map_err(|e| format!("temp dir: {e}"))?;
     for (i, (path, bytes)) in running.service.files.iter().enumerate() {
-        let tmp = dir.join(format!("{}-{i}", running.host));
+        let tmp = dir.path().join(format!("{}-{i}", running.host));
         std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
         let copied = docker(
             &running.program,

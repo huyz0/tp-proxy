@@ -28,3 +28,6 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0020](0020-the-resolver-proto-is-frozen-at-v1.md) | The resolver proto is frozen at v1, compiled in Rust, with its status mapping |
 | [0021](0021-the-write-scanner-checks-structure-not-every-scalar.md) | The write scanner checks the top level strictly and only the structure inside values |
 | [0022](0022-write-scan-instruction-budgets.md) | Write-scan instruction budgets are set from P04's first measurement |
+| [0023](0023-an-unmappable-list-or-metadata-response-is-502.md) | A list or metadata response the proxy cannot map is replaced by 502 `upstream_response_invalid` |
+| [0024](0024-ac6-judges-hit-latency-against-a-quiet-control.md) | P07-AC6 judges hit latency during a resolve storm against a quiet run of the same loop |
+| [0025](0025-query-hit-instruction-and-allocation-budgets.md) | The filter's query-hit budgets are set from P07's first measurement |

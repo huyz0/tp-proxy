@@ -30,6 +30,9 @@ fn create_args_carry_everything_the_service_declares() {
     let image = r.iter().position(|a| a.contains("redpanda:v")).unwrap();
     assert_eq!(r[image + 1], "redpanda", "the command follows the image");
     assert!(create_args(&minifugu(), "n").ends_with(&["tpx-minifugu:0.2.2".to_owned()]));
+    let v = create_args(&mock_tpuf().with_volume("run", "/run/tpx"), "n3");
+    let at = v.iter().position(|a| a == "-v").unwrap();
+    assert_eq!(v[at + 1], "n3-run:/run/tpx");
 }
 
 #[test]
@@ -162,7 +165,8 @@ async fn start_creates_copies_starts_and_reports_logs_when_not_ready() {
             "port cid",
             "logs cid",
             "rm -f",
-            "network rm"
+            "network rm",
+            "volume ls"
         ]
     );
 }

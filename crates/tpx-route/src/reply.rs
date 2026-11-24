@@ -69,6 +69,10 @@ pub const fn local_reply(code: ErrorCode) -> LocalReply {
             "invalid_grant",
             "the tenant resolver returned an unusable grant"
         ),
+        ErrorCode::UpstreamResponseInvalid => body!(
+            "upstream_response_invalid",
+            "the upstream response could not be mapped to the tenant's names"
+        ),
     };
     LocalReply {
         status: code.status(),

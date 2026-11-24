@@ -1,0 +1,124 @@
+//! `EnvoyActions` over the SDK's per-stream filter handle.
+
+use envoy_proxy_dynamic_modules_rust_sdk::{EnvoyHttpFilter, EnvoyHttpFilterScheduler};
+use tpx_filter::{EnvoyActions, Metric, RequestHeaders, Resume};
+use tpx_route::LocalReply;
+
+use crate::metrics::Metrics;
+
+/// The scheduler event a finished resolve commits.
+pub(crate) const EVENT_RESOLVED: u64 = 1;
+
+/// One callback's view of the stream.
+pub struct Actions<'a, EHF: EnvoyHttpFilter> {
+    pub(crate) envoy: &'a mut EHF,
+    pub(crate) metrics: &'a Metrics,
+}
+
+impl<EHF: EnvoyHttpFilter> std::fmt::Debug for Actions<'_, EHF> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Actions").finish_non_exhaustive()
+    }
+}
+
+struct SchedulerResume<S>(S);
+
+impl<S: EnvoyHttpFilterScheduler + 'static> Resume for SchedulerResume<S> {
+    fn resume(self: Box<Self>) {
+        // Delivered only if the stream is still alive (ADR 0016).
+        self.0.commit(EVENT_RESOLVED);
+    }
+}
+
+fn concat(
+    chunks: Option<Vec<envoy_proxy_dynamic_modules_rust_sdk::EnvoyMutBuffer<'_>>>,
+    into: &mut Vec<u8>,
+) {
+    for c in chunks.unwrap_or_default() {
+        into.extend_from_slice(c.as_slice());
+    }
+}
+
+impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
+    fn request_headers(&self) -> RequestHeaders {
+        let headers = self.envoy.get_request_headers();
+        RequestHeaders::from_pairs(headers.iter().map(|(n, v)| (n.as_slice(), v.as_slice())))
+    }
+
+    fn set_request_header(&mut self, name: &str, value: &[u8]) {
+        self.envoy.set_request_header(name, value);
+    }
+
+    fn remove_request_header(&mut self, name: &str) {
+        self.envoy.remove_request_header(name);
+    }
+
+    fn set_filter_state(&mut self, key: &str, value: &[u8]) {
+        self.envoy.set_filter_state_bytes(key.as_bytes(), value);
+    }
+
+    fn clear_route_cache(&mut self) {
+        self.envoy.clear_route_cache();
+    }
+
+    fn send_local_reply(&mut self, reply: LocalReply) {
+        self.envoy.send_response(
+            u32::from(reply.status),
+            vec![("content-type", reply.content_type.as_bytes())],
+            Some(reply.body.as_bytes()),
+            Some("tpx_local_reply"),
+        );
+    }
+
+    fn continue_decoding(&mut self) {
+        self.envoy.continue_decoding();
+    }
+
+    fn resumer(&mut self) -> Box<dyn Resume> {
+        Box::new(SchedulerResume(self.envoy.new_scheduler()))
+    }
+
+    fn response_status(&self) -> Option<u16> {
+        let v = self.envoy.get_response_header_value(":status")?;
+        std::str::from_utf8(v.as_slice()).ok()?.parse().ok()
+    }
+
+    fn response_header(&self, name: &str) -> Option<Vec<u8>> {
+        self.envoy
+            .get_response_header_value(name)
+            .map(|v| v.as_slice().to_vec())
+    }
+
+    fn set_response_header(&mut self, name: &str, value: &[u8]) {
+        self.envoy.set_response_header(name, value);
+    }
+
+    fn remove_response_header(&mut self, name: &str) {
+        self.envoy.remove_response_header(name);
+    }
+
+    fn take_response_body(&mut self) -> Vec<u8> {
+        let buffered = self.envoy.get_buffered_response_body_size();
+        let received = self.envoy.get_received_response_body_size();
+        let mut body = Vec::with_capacity(buffered + received);
+        concat(self.envoy.get_buffered_response_body(), &mut body);
+        concat(self.envoy.get_received_response_body(), &mut body);
+        self.envoy.drain_buffered_response_body(buffered);
+        self.envoy.drain_received_response_body(received);
+        body
+    }
+
+    fn append_response_body(&mut self, body: &[u8]) {
+        // Envoy appends the current chunk to what it buffered when the
+        // filter continues, so the mapped body goes in as the current chunk.
+        // In the trailer callback there is no current chunk, and the body
+        // goes in the buffer Envoy sends with the trailers.
+        if !self.envoy.append_received_response_body(body) {
+            self.envoy.append_buffered_response_body(body);
+        }
+    }
+
+    fn metric(&mut self, metric: Metric) {
+        self.metrics.record(self.envoy, metric);
+    }
+}

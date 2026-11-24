@@ -8,6 +8,8 @@
 //!   image (`deploy/docker/minifugu.Dockerfile`, P02.5).
 //! - `mock-tpuf`: `tpx-mock-tpuf:dev`, a static musl build of
 //!   `crates/tpx-mock-tpuf` on `scratch` (`deploy/docker/mock-tpuf.Dockerfile`).
+//! - `mock-resolver`: `tpx-mock-resolver:dev`, the same for
+//!   `crates/tpx-mock-resolver` (`deploy/docker/mock-resolver.Dockerfile`, P07).
 //!
 //! Behind a TLS-intercepting proxy, set `TPX_BUILD_CA_CERT` to its CA file:
 //! every image build then use the host network, receive `HTTPS_PROXY` and
@@ -42,6 +44,12 @@ pub const SERVICES: &[Service] = &[
         dockerfile: "deploy/docker/mock-tpuf.Dockerfile",
         tag: "tpx-mock-tpuf:dev",
         static_bin: Some("tpx-mock-tpuf"),
+    },
+    Service {
+        name: "mock-resolver",
+        dockerfile: "deploy/docker/mock-resolver.Dockerfile",
+        tag: "tpx-mock-resolver:dev",
+        static_bin: Some("tpx-mock-resolver"),
     },
 ];
 
@@ -242,7 +250,10 @@ mod tests {
     #[test]
     fn unknown_images_fail_naming_every_valid_one() {
         let err = find("nope").unwrap_err();
-        assert!(err.contains("module, probe, minifugu, mock-tpuf"), "{err}");
+        assert!(
+            err.contains("module, probe, minifugu, mock-tpuf, mock-resolver"),
+            "{err}"
+        );
     }
 
     #[test]

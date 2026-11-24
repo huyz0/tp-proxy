@@ -37,11 +37,12 @@ pub const COLD_STORM_RESOLVER_CALLS: u64 = 1;
 /// Tail amplification p99 / p50 across the concurrency sweep.
 pub const TAIL_AMPLIFICATION_MAX: f64 = 5.0;
 
-/// Instruction and allocation budgets for the cache-hit query path. `None`
-/// until P07 records the first measurement; after that they only go down.
-pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = None;
-/// See [`QUERY_HIT_INSTRUCTIONS`].
-pub const QUERY_HIT_ALLOCATIONS: Option<u64> = None;
+/// Instructions for the filter's cache-hit query path, request headers to
+/// routed (`filter_query_hit`). Set in P07 (ADR 0025); only goes down.
+pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = Some(11_800);
+/// Heap allocations for the same hit, held by `tpx-filter/tests/alloc.rs`,
+/// whose own constant a test here keeps equal. Set in P07 (ADR 0025).
+pub const QUERY_HIT_ALLOCATIONS: Option<u64> = Some(3);
 /// Write scan instructions per KiB of number-heavy rows, the steady state of a
 /// large write (`scan_vectors_per_kib`). Set in P04 (ADR 0022).
 pub const WRITE_SCAN_INSTRUCTIONS_PER_KIB: Option<u64> = Some(4_600);
@@ -169,7 +170,20 @@ mod tests {
         assert!(
             table
                 .iter()
-                .any(|(k, v)| *k == "query hit instructions" && v == "unset")
+                .any(|(k, v)| *k == "query hit instructions" && v == "11800")
         );
+    }
+
+    /// The allocation test cannot import this crate, so it carries its own
+    /// copy of the budget; this keeps the two equal.
+    #[test]
+    fn the_allocation_test_holds_the_query_hit_budget() {
+        let root = crate::proc::workspace_root();
+        let text = read(&root.join("crates/tpx-filter/tests/alloc.rs")).unwrap();
+        let want = format!(
+            "const QUERY_HIT_ALLOCATIONS: usize = {};",
+            QUERY_HIT_ALLOCATIONS.unwrap()
+        );
+        assert!(text.contains(&want), "tests/alloc.rs lacks `{want}`");
     }
 }

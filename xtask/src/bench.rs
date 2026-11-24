@@ -123,6 +123,39 @@ pub fn within(root: &Path, budgets: &[(&str, Option<u64>)]) -> Outcome {
     }
 }
 
+/// Where the `perf` tier writes the three-leg latency of a cache hit.
+pub const THREE_LEG: &str = "target/perf/three-leg.json";
+
+/// The gate check: the module's added p50 and p99 over Envoy alone, from the
+/// three-leg record, are within budget. A negative difference is zero.
+pub fn three_leg(root: &Path, p50_budget: u64, p99_budget: u64) -> Outcome {
+    let path = root.join(THREE_LEG);
+    if !path.is_file() {
+        return Err(format!(
+            "three-leg: {THREE_LEG} is missing; run `cargo xtask e2e perf`"
+        ));
+    }
+    let doc: Value = serde_json::from_str(&read(&path)?)
+        .map_err(|e| format!("three-leg: {THREE_LEG} is not JSON: {e}"))?;
+    let get = |leg: &str, p: &str| {
+        doc[leg][p]
+            .as_u64()
+            .ok_or_else(|| format!("three-leg: {THREE_LEG} has no {leg}.{p}"))
+    };
+    let p50 = get("module", "p50_us")?.saturating_sub(get("envoy", "p50_us")?);
+    let p99 = get("module", "p99_us")?.saturating_sub(get("envoy", "p99_us")?);
+    println!(
+        "three-leg: a hit adds p50 {p50} us (budget {p50_budget}), p99 {p99} us (budget {p99_budget})"
+    );
+    if p50 <= p50_budget && p99 <= p99_budget {
+        Ok(())
+    } else {
+        Err(format!(
+            "three-leg: a hit adds p50 {p50} us, p99 {p99} us; budgets {p50_budget} and {p99_budget}"
+        ))
+    }
+}
+
 fn cachegrind(exe: &str, case: &str, n: u64) -> Result<u64, String> {
     let out = Command::new("valgrind")
         .args([
@@ -186,6 +219,37 @@ pub fn run(root: &Path) -> Outcome {
 mod tests {
     use super::*;
     use crate::proc::testutil::write;
+
+    #[test]
+    fn three_leg_judges_the_module_against_envoy_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let err = three_leg(d.path(), 300, 1_000).unwrap_err();
+        assert!(err.contains("missing"), "{err}");
+        let leg = |e50: u64, e99: u64, m50: u64, m99: u64| {
+            json!({"envoy": {"p50_us": e50, "p99_us": e99},
+                   "module": {"p50_us": m50, "p99_us": m99}})
+            .to_string()
+        };
+        write(d.path(), THREE_LEG, &leg(900, 1_700, 1_000, 1_600));
+        assert!(three_leg(d.path(), 300, 1_000).is_ok());
+        write(d.path(), THREE_LEG, &leg(900, 1_700, 1_300, 1_800));
+        let err = three_leg(d.path(), 300, 1_000).unwrap_err();
+        assert!(err.contains("p50 400 us"), "{err}");
+        write(d.path(), THREE_LEG, &leg(900, 1_000, 1_000, 2_100));
+        assert!(three_leg(d.path(), 300, 1_000).is_err());
+        write(d.path(), THREE_LEG, "{}");
+        assert!(
+            three_leg(d.path(), 300, 1_000)
+                .unwrap_err()
+                .contains("no module.p50_us")
+        );
+        write(d.path(), THREE_LEG, "nope");
+        assert!(
+            three_leg(d.path(), 300, 1_000)
+                .unwrap_err()
+                .contains("not JSON")
+        );
+    }
 
     #[test]
     fn parses_cachegrind_summaries() {

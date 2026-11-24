@@ -15,7 +15,7 @@ fn an_undefined_phase_fails_and_names_where_to_define_it() {
         &|_, _| Ok(()),
     )
     .unwrap_err();
-    assert!(err.contains("xtask/src/gates.rs"), "{err}");
+    assert!(err.contains("xtask/src/gate_table.rs"), "{err}");
 }
 
 #[test]
@@ -335,4 +335,24 @@ fn p06_gate_needs_cache_coverage_trace_and_the_hit_bench() {
         &crate::bench::record(&both, "v", "r"),
     );
     run(d, "P06", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap();
+}
+
+#[test]
+fn p07_judges_the_hit_budgets_after_the_perf_tier_writes_them() {
+    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P07") else {
+        panic!("P07 has a gate row")
+    };
+    let e2e = checks
+        .iter()
+        .position(|c| matches!(c, Check::E2e(t) if t.contains(&"perf")));
+    let legs = checks.iter().position(|c| {
+        matches!(
+            c,
+            Check::ThreeLeg {
+                p50_us: 300,
+                p99_us: 1_000
+            }
+        )
+    });
+    assert!(e2e.is_some() && e2e < legs, "{checks:?}");
 }

@@ -1,6 +1,6 @@
-# Workspace-excluded (ADR 0001): this crate will link the Envoy dynamic-modules
-# SDK, which needs libclang and pins an Envoy ABI. Build it on its own from this
-# directory. P01 decides the SDK pin; P07 fills it in.
+# Workspace-excluded (ADR 0001): this crate links the Envoy dynamic-modules
+# SDK, which needs libclang and pins an Envoy ABI. Build it on its own from
+# this directory. The SDK pin is the Envoy tag P01 tested (ADR 0016).
 [package]
 name = "tpx-module-sdk"
 description = "Envoy dynamic-module glue over the tpx filter brain."
@@ -13,5 +13,21 @@ publish = false
 [workspace]
 
 [dependencies]
+envoy-proxy-dynamic-modules-rust-sdk = { git = "https://github.com/envoyproxy/envoy", tag = "v1.37.0" }
 tpx-core = { path = "../tpx-core" }
+tpx-cache = { path = "../tpx-cache" }
 tpx-filter = { path = "../tpx-filter" }
+tpx-resolver = { path = "../tpx-resolver" }
+tpx-route = { path = "../tpx-route" }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time", "net"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"

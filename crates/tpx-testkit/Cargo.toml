@@ -15,6 +15,7 @@ tpx-core.workspace = true
 # Containers start through the `docker` CLI rather than a Docker API crate:
 # no TLS stack, no tar codec, and the same commands a person would type.
 tokio = { workspace = true, features = ["process", "time"] }
+tempfile.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["time", "rt", "rt-multi-thread", "macros", "test-util"] }

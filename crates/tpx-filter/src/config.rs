@@ -1,0 +1,199 @@
+//! The filter config: the JSON in Envoy's `filter_config`, parsed once per
+//! filter config. Parsing is pure; reading the credential files it names is
+//! the module's job.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use serde::Deserialize;
+use tpx_core::SecretString;
+
+/// The filter config as written in `filter_config`. Every field has a
+/// default; an unknown field is an error, so a typo fails at load.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FilterConfig {
+    /// The resolver's Unix socket.
+    pub resolver_socket: String,
+    /// The whole budget for one resolve, in milliseconds.
+    pub resolver_deadline_ms: u64,
+    /// Entries per cache map.
+    pub cache_capacity: usize,
+    /// The cap on every cache TTL, in seconds.
+    pub cache_ttl_cap_secs: u64,
+    /// Request headers that carry a client credential, removed before
+    /// forwarding. `authorization` is always removed as well.
+    pub credential_headers: Vec<String>,
+    /// For each `secret_ref` a grant may name, the file Envoy mounts holding
+    /// that turbopuffer key.
+    pub credential_files: BTreeMap<String, String>,
+    /// The encryption context field name injected into writes (P08).
+    pub context_field: String,
+    /// Add `x-tpx-decision` (route, cache result, region) to responses.
+    pub decision_header: bool,
+    /// Threads in the module's Tokio runtime.
+    pub runtime_threads: usize,
+}
+
+impl Default for FilterConfig {
+    fn default() -> Self {
+        Self {
+            resolver_socket: "/run/tpx/resolver.sock".into(),
+            resolver_deadline_ms: 50,
+            cache_capacity: 100_000,
+            cache_ttl_cap_secs: 300,
+            credential_headers: Vec::new(),
+            credential_files: BTreeMap::new(),
+            context_field: "encryption_context".into(),
+            decision_header: false,
+            runtime_threads: 1,
+        }
+    }
+}
+
+/// Why a filter config was refused. Never carries a credential.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConfigError {
+    /// Not JSON, a wrong type or an unknown field.
+    #[error("filter config: {0}")]
+    Json(String),
+    /// A field out of range.
+    #[error("filter config: {0}")]
+    Invalid(&'static str),
+}
+
+/// Lowercase token characters: what an HTTP/2 header name may hold.
+fn is_header_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b"!#$%&'*+-.^_`|~".contains(&b)
+        })
+}
+
+impl FilterConfig {
+    /// Parse and check `bytes`. Empty input means every default.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] for bad JSON, an unknown field, a zero deadline,
+    /// capacity, TTL cap or thread count, or a credential header that is not
+    /// a lowercase header name.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ConfigError> {
+        let config: Self = if bytes.iter().all(u8::is_ascii_whitespace) {
+            Self::default()
+        } else {
+            serde_json::from_slice(bytes).map_err(|e| ConfigError::Json(e.to_string()))?
+        };
+        if config.resolver_deadline_ms == 0 {
+            return Err(ConfigError::Invalid("resolver_deadline_ms must be above 0"));
+        }
+        if config.cache_capacity == 0 || config.cache_ttl_cap_secs == 0 {
+            return Err(ConfigError::Invalid(
+                "cache_capacity and cache_ttl_cap_secs must be above 0",
+            ));
+        }
+        if config.runtime_threads == 0 {
+            return Err(ConfigError::Invalid("runtime_threads must be above 0"));
+        }
+        if !config.credential_headers.iter().all(|h| is_header_name(h)) {
+            return Err(ConfigError::Invalid(
+                "credential_headers must be lowercase header names",
+            ));
+        }
+        if config.resolver_socket.is_empty() || config.context_field.is_empty() {
+            return Err(ConfigError::Invalid(
+                "resolver_socket and context_field must not be empty",
+            ));
+        }
+        Ok(config)
+    }
+
+    /// The resolve deadline.
+    #[must_use]
+    pub fn resolver_deadline(&self) -> Duration {
+        Duration::from_millis(self.resolver_deadline_ms)
+    }
+
+    /// The cache TTL cap.
+    #[must_use]
+    pub fn cache_ttl_cap(&self) -> Duration {
+        Duration::from_secs(self.cache_ttl_cap_secs)
+    }
+
+    /// What the request path needs at run time, with the keys the module
+    /// read from [`FilterConfig::credential_files`].
+    #[must_use]
+    pub fn settings(&self, credentials: HashMap<String, SecretString>) -> Settings {
+        let mut strip: Vec<Box<str>> = vec!["authorization".into()];
+        for h in &self.credential_headers {
+            if !strip.iter().any(|s| **s == **h) {
+                strip.push(h.as_str().into());
+            }
+        }
+        Settings {
+            strip,
+            credentials,
+            decision_header: self.decision_header,
+        }
+    }
+}
+
+/// The run-time settings the filter reads per request.
+#[derive(Debug, Clone, Default)]
+pub struct Settings {
+    /// Request headers removed before forwarding: `authorization` first,
+    /// then every configured credential header.
+    pub strip: Vec<Box<str>>,
+    /// The turbopuffer key for each `secret_ref`.
+    pub credentials: HashMap<String, SecretString>,
+    /// Add `x-tpx-decision` to responses.
+    pub decision_header: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_is_every_default() {
+        let c = FilterConfig::parse(b"  ").unwrap();
+        assert_eq!(c, FilterConfig::default());
+        assert_eq!(c.resolver_deadline(), Duration::from_millis(50));
+        assert_eq!(c.cache_ttl_cap(), Duration::from_mins(5));
+        assert_eq!(c.runtime_threads, 1);
+    }
+
+    #[test]
+    fn fields_parse_and_settings_strip_authorization_first() {
+        let c = FilterConfig::parse(
+            br#"{"resolver_socket":"/s","resolver_deadline_ms":20,"credential_headers":["x-api-key","authorization"],
+                 "credential_files":{"tpuf-local":"/etc/tpx/key"},"decision_header":true,"runtime_threads":2}"#,
+        )
+        .unwrap();
+        assert_eq!(c.resolver_socket, "/s");
+        assert_eq!(c.credential_files["tpuf-local"], "/etc/tpx/key");
+        let s = c.settings(HashMap::new());
+        let strip: Vec<_> = s.strip.iter().map(|h| &**h).collect();
+        assert_eq!(strip, ["authorization", "x-api-key"]);
+        assert!(s.decision_header);
+    }
+
+    #[test]
+    fn bad_configs_are_refused_by_name() {
+        let bad: &[(&[u8], &str)] = &[
+            (b"{", "filter config"),
+            (br#"{"nope":1}"#, "unknown field"),
+            (br#"{"resolver_deadline_ms":0}"#, "resolver_deadline_ms"),
+            (br#"{"cache_capacity":0}"#, "cache_capacity"),
+            (br#"{"cache_ttl_cap_secs":0}"#, "cache_capacity"),
+            (br#"{"runtime_threads":0}"#, "runtime_threads"),
+            (br#"{"credential_headers":["X-Key"]}"#, "lowercase"),
+            (br#"{"credential_headers":[""]}"#, "lowercase"),
+            (br#"{"resolver_socket":""}"#, "must not be empty"),
+        ];
+        for (input, want) in bad {
+            let err = FilterConfig::parse(input).unwrap_err().to_string();
+            assert!(err.contains(want), "{err}");
+        }
+    }
+}
