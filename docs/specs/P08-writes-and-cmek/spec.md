@@ -1,0 +1,114 @@
+# P08 spec: writes, CMEK and context injection, copy and branch authorization
+
+Source: [docs/plan/phases/P08-writes-and-cmek.md](../../plan/phases/P08-writes-and-cmek.md).
+Decisions: ADR 0008 (injection only), 0009 (sources map through the same
+tenant), 0010 and 0017 (streamed scan and splice), 0021 and 0022 (the
+scanner's strictness and budgets), 0016 (pause and resume).
+
+## Problem
+
+P07 routes every header-only request but answers `Write` and `AsyncCopy`
+with 404, because forwarding a write unscanned would skip CMEK injection and
+let a client name another tenant's namespace as a copy source. The P04
+scanner exists on its own; nothing feeds it a request body.
+
+## Scope
+
+In:
+
+- `tpx-filter`: the request body path for `Write` and `AsyncCopy`. Each
+  received chunk goes through `tpx-json`'s scanner and on to Envoy
+  unbuffered; only a chunk the scanner changes is copied. The encryption
+  member is inserted per the grant, a client `encryption` is refused, copy
+  and branch sources are mapped through the tenant's grants, and
+  `source_api_key` is dropped. `content-length` is removed; a compressed
+  body is 415. A violation found mid-stream ends the request with a local
+  reply.
+- The encryption serializer, the one function that knows the shape.
+- `tpx-json`: a source the map cannot answer yet suspends the scan instead
+  of failing it, so a copy source that misses the cache resolves off the
+  worker like a header miss.
+- `tpx-module-sdk`: the body callbacks in streaming mode.
+- The `write` Docker tier, the write benches and the CMEK latency budget.
+
+Out:
+
+- Capture (P09) and the ext_proc backend (P11).
+- `UpdateSchema` and `PatchMetadata` bodies. The plan's scope line lists
+  them, but the route table gives both "body handling: none" and neither
+  body can carry `encryption` or a source in turbopuffer's API, so they stay
+  header-only. `PatchMetadata` is gated by `allow_patch_metadata` (P07).
+  The plan is amended here rather than routed around.
+- `WatchInvalidations`, still deferred (P07).
+
+## Acceptance criteria
+
+`xtask trace` runs on every commit, so a criterion is declared (bold id) in
+the commit that adds its test; until then it is marked pending.
+
+- P08-AC1 (pending) Given a grant with key K and context C, when the client writes rows, then the mock receives a body whose `encryption` is `{"mode":"customer-managed","key_name":K,"<context_field>":C}` and the rows unchanged.
+- P08-AC2 (pending) Given a grant with key K and no context, when written, then `encryption` has no context field; minifugu metadata shows `cmek.key_name = K`.
+- P08-AC3 (pending) Given a grant with no `kms`, when written, then the upstream body is byte-identical to the client's.
+- P08-AC4 (pending) Given a client body containing `encryption`, for every grant case, then 400 `encryption_is_managed` and the namespace is unchanged.
+- P08-AC5 (pending) Given `copy_from_namespace: "orders"` from tenant `acme`, then the upstream body names `t_acme__orders`; given a source that resolves to another tenant or an unmapped name, then 403 `source_not_permitted`; `source_api_key` never reaches upstream.
+- P08-AC6 (pending) Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
+- P08-AC7 (pending) Given `content-encoding: gzip` on a write, then 415.
+- P08-AC8 (pending) Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
+- P08-AC9 (pending) Given a 1 MiB write, when measured on the three-leg harness, then CMEK injection adds under 0.5 ms p50.
+
+## Decisions made while building
+
+- **The encryption member is built per write.** `encryption::member(kms,
+  context_field)` serializes `"encryption":{"mode":"customer-managed",
+  "key_name":K,"<context_field>":{...}}` with `serde_json` string escaping
+  and the context in key order (a `BTreeMap`), so the same grant always
+  gives the same bytes and captures are reproducible. An empty context
+  omits the field. The member is built once per write request, one small
+  allocation beside a body that is usually far larger; caching it would
+  need a field on `tpx-cache`'s entry for no measurable gain.
+- **`context_field` is checked at load.** It must be a JSON-safe name other
+  than `mode` and `key_name`, which it would otherwise overwrite.
+- **A source maps through the same request's grants.** For
+  `copy_from_namespace` and `branch_from_namespace` in a write, and the
+  source of an async copy, the filter looks the source up in the cache with
+  the request's own headers, exactly as if the client had addressed that
+  namespace. A grant for another tenant, a refusal (the resolver's answer
+  for a name the tenant does not have), or a name that is not a valid
+  namespace is 403 `source_not_permitted`. An unavailable resolver with
+  nothing cached is 503 `resolver_unavailable`. A source in the body
+  needs `allow_copy_and_branch`; without it the write is 403
+  `operation_not_permitted`.
+- **A source that misses the cache suspends the scan.** The scanner's
+  `SourceMap` gains `pending()`: when the map returns `None` and says it is
+  pending, the scanner stops at the end of that value, holding it, and
+  `feed` reports how much of the chunk it consumed. The filter rebuilds the
+  chunk as the output so far followed by the unscanned rest, returns
+  `Watermark` so Envoy holds it and what follows under flow control,
+  resolves the source off the worker, and finishes the scan in
+  `on_scheduled`. A cached source costs nothing extra.
+- **A violation mid-stream is a local reply.** The bytes before it may
+  already be upstream. `send_local_reply` ends the stream, which resets the
+  upstream request; if the response has already started, Envoy resets the
+  stream instead, and the client sees the upstream's answer or a reset.
+  The reply is the callback's last call (the P07 use-after-free rule), and
+  it is counted as a local reply (`Metric::BodyRefused`), not as a second
+  request.
+- **A write with no body is 400 `invalid_body`** at the header phase:
+  every write route needs a JSON object.
+- **`content-length` is always removed on a scanned route**, even when
+  nothing will be inserted, since a source rewrite also changes the
+  length. Envoy re-frames the body: HTTP/2 needs nothing, and the HTTP/1.1
+  test clusters get chunked encoding.
+- **Any `content-encoding` but `identity` is 415**
+  `compressed_body_not_supported`, before the cache lookup.
+- **Trailers end the body.** A trailer phase on a scanned route finishes
+  the scan, so a body cut short before its trailers is `invalid_body`.
+
+## Open questions
+
+- **Key case.** Isolation assumes turbopuffer matches top-level keys
+  exactly (P04). The `write` tier sends `Encryption` to minifugu, which
+  refuses it as an unknown field; real turbopuffer's answer is not known.
+- **Async copy's path** (P03). The documented form, `POST
+  /v2/namespaces/{ns}` with `Prefer: respond-async`, classifies as `Write`
+  and is scanned the same way, so both forms are covered.

@@ -9,6 +9,7 @@
 
 mod actions;
 mod config;
+pub mod encryption;
 pub mod fake;
 mod filter;
 mod headers;
