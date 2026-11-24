@@ -1,9 +1,13 @@
 //! The single task runner. Git hooks, CI and agent hooks all call these
 //! commands, so no check is implemented twice. Run `cargo xtask help`.
 
+mod arch;
 mod budgets;
 mod ci;
+mod crypto;
+mod metadata;
 mod proc;
+mod sansio;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -16,7 +20,10 @@ usage: cargo xtask <command>
   ci                  every per-commit check, in order
   check-crate <name>  fmt, clippy and tests for one crate
   fmt | clippy | test | doc
-  budgets             source file size budget
+  budgets             source file size budget, and every threshold
+  arch                crate dependencies point downward only
+  crypto-free         shipped crates link no TLS, crypto or KMS crate
+  sans-io             pure crates name no socket and read no real clock
 ";
 
 fn main() -> ExitCode {
@@ -44,6 +51,9 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["test"] => ci::test(root, None),
         ["doc"] => ci::doc(root),
         ["budgets"] => budgets::check(root),
+        ["arch"] => arch::check(root),
+        ["crypto-free"] => crypto::check(root),
+        ["sans-io"] => sansio::check(root),
         _ => Err(format!("unknown command `{}`\n{USAGE}", args.join(" "))),
     }
 }
@@ -52,6 +62,9 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
 fn run_ci(root: &Path) -> Outcome {
     ci::fmt(root, None)?;
     budgets::check(root)?;
+    sansio::check(root)?;
+    arch::check(root)?;
+    crypto::check(root)?;
     ci::clippy(root, None)?;
     ci::test(root, None)?;
     ci::doc(root)?;

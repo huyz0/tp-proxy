@@ -31,6 +31,23 @@ pub fn run(dir: &Path, bin: &str, args: &[&str], envs: &[(&str, &str)]) -> Outco
     }
 }
 
+/// Run a command in `dir` and return its stdout, failing with its stderr.
+pub fn capture(dir: &Path, bin: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new(bin)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|e| format!("failed to spawn `{bin}`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`{bin} {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    String::from_utf8(out.stdout).map_err(|e| format!("`{bin}` printed non-UTF-8: {e}"))
+}
+
 /// Read a file to a string, naming it in the error.
 pub fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
@@ -86,6 +103,17 @@ pub mod testutil {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
     }
+
+    /// A minimal library crate manifest with the given path dependencies.
+    pub fn crate_manifest(name: &str, deps: &[(&str, &str)]) -> String {
+        let mut s = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\n"
+        );
+        for (dep, path) in deps {
+            s.push_str(&format!("{dep} = {{ path = \"{path}\" }}\n"));
+        }
+        s
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +133,17 @@ mod tests {
             .map(|p| rel(dir.path(), p))
             .collect();
         assert_eq!(found, vec!["a/src/lib.rs"]);
+    }
+
+    #[test]
+    fn capture_returns_stdout_and_fails_with_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = capture(dir.path(), "git", &["--version"]).unwrap();
+        assert!(out.starts_with("git version"));
+        let err = capture(dir.path(), "git", &["no-such-subcommand"]).unwrap_err();
+        assert!(err.contains("no-such-subcommand"), "{err}");
+        let err = capture(dir.path(), "definitely-not-a-binary", &[]).unwrap_err();
+        assert!(err.contains("failed to spawn"), "{err}");
     }
 
     #[test]
