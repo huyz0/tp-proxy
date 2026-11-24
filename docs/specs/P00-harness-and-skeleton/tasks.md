@@ -12,7 +12,7 @@ One task, one commit, every commit green.
 | P00.6 | `xtask coverage` with per-crate constants | done |
 | P00.7 | Hooks, setup script, CI workflow | done |
 | P00.8 | `AGENTS.md`, `CLAUDE.md`, standards, product docs | done |
-| P00.9 | ADRs 0001 to 0015 | |
+| P00.9 | ADRs 0001 to 0015 | done |
 | P00.10 | Skills and the quality reviewer | |
 
 `xtask sans-io` (P00-AC2) landed with P00.3 because it is the same kind of
