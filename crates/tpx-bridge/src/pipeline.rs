@@ -116,7 +116,11 @@ pub async fn run_join(
                 match ev {
                     None => break,
                     Some(Event::Started { head, reply }) => {
-                        let _ = reply.send(join.mirror_started(head));
+                        let id = join.mirror_started(head, now);
+                        if let (Some(id), Err(_)) = (id, reply.send(id)) {
+                            // The handler is gone: nobody will finish this mirror.
+                            join.mirror_aborted(id, DropReason::MirrorIncomplete, now);
+                        }
                     }
                     Some(Event::Body { id, body }) => join.mirror_body(id, body, now),
                     Some(Event::Aborted { id, reason }) => join.mirror_aborted(id, reason, now),
@@ -179,23 +183,17 @@ pub async fn run_builder(
                 }
             }
         }
-        let n = batch.len() as u64;
+        let (n, main) = (batch.len(), main_routes(&batch));
         let appended = with_spool(&shared.spool, move |s| s.append(&batch).map(|_| level(s))).await;
         match appended {
             Ok(l) => {
                 record_level(&shared.metrics, l);
                 shared.appended.notify_one();
             }
-            Err(SpoolError::Full) => {
-                shared
-                    .metrics
-                    .add("tpx_bridge_dropped_total", &[("reason", "spool_full")], n);
-            }
+            Err(SpoolError::Full) => lost_routes(&shared, "spool_full", n, &main),
             Err(e) => {
                 tracing_like_error("spool append failed", &e);
-                shared
-                    .metrics
-                    .add("tpx_bridge_dropped_total", &[("reason", "spool_error")], n);
+                lost_routes(&shared, "spool_error", n, &main);
             }
         }
     }
@@ -215,6 +213,34 @@ fn level(s: &Spool) -> (u64, u64) {
 fn record_level(m: &Metrics, (bytes, unacked): (u64, u64)) {
     m.set("tpx_bridge_spooled_bytes", bytes);
     m.set("tpx_bridge_unacked", unacked);
+}
+
+/// Records that will never reach Kafka: dropped as `reason`, and each one
+/// bound for the main topic was a successful write, so it is a gap too.
+fn lost(shared: &Shared, reason: &'static str, entries: &[Entry]) {
+    lost_routes(shared, reason, entries.len(), &main_routes(entries));
+}
+
+/// The routes of the records bound for the main topic.
+fn main_routes(entries: &[Entry]) -> Vec<&'static str> {
+    entries
+        .iter()
+        .filter(|e| e.topic == Topic::Mutations)
+        .map(|e| e.record.meta.route.as_str())
+        .collect()
+}
+
+fn lost_routes(shared: &Shared, reason: &'static str, n: usize, main: &[&'static str]) {
+    let m = &shared.metrics;
+    m.add("tpx_bridge_dropped_total", &[("reason", reason)], n as u64);
+    for route in main {
+        if m.gap(route, shared.gap_alert_threshold) {
+            tracing_like_error(
+                "capture gap over the alert threshold",
+                &"successful writes were not captured",
+            );
+        }
+    }
 }
 
 fn count_ack(m: &Metrics, e: &Entry) {
@@ -244,14 +270,10 @@ pub async fn send_round<P: Producer + ?Sized>(producer: &P, shared: &Shared) -> 
     let mut retry_from = None;
     for (seq, e) in batch {
         match producer.enqueue(e.topic, &e.record) {
-            Ok(ack) => queued.push((seq, Some(e), ack)),
-            Err(ProduceError::Rejected(why)) => {
-                tracing_like_error("record rejected by kafka", &why);
-                shared
-                    .metrics
-                    .inc("tpx_bridge_dropped_total", &[("reason", "rejected")]);
-                // Never sendable: release it rather than stall the log.
-                queued.push((seq, None, tpx_core::capture::Ack::ready(Ok(()))));
+            Ok(ack) => queued.push((seq, e, ack)),
+            // Settled with the acks below, in order.
+            Err(r @ ProduceError::Rejected(_)) => {
+                queued.push((seq, e, tpx_core::capture::Ack::ready(Err(r))));
             }
             Err(_) => {
                 retry_from = Some(seq);
@@ -264,9 +286,13 @@ pub async fn send_round<P: Producer + ?Sized>(producer: &P, shared: &Shared) -> 
     for (seq, e, ack) in queued {
         match ack.await {
             Ok(()) => {
-                if let Some(e) = &e {
-                    count_ack(&shared.metrics, e);
-                }
+                count_ack(&shared.metrics, &e);
+                acked.push(seq);
+            }
+            Err(ProduceError::Rejected(why)) => {
+                // Never sendable: release it rather than stall the log.
+                tracing_like_error("record rejected by kafka", &why);
+                lost(shared, "rejected", std::slice::from_ref(&e));
                 acked.push(seq);
             }
             Err(err) => {

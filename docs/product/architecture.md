@@ -54,7 +54,9 @@ flowchart LR
    (ADR 0018). Set
    `x-tpx-cluster: <region>` and clear the route cache so Envoy picks the
    region cluster. Set `x-tpx-tenant`, `x-tpx-logical-ns` and `x-tpx-physical-ns`
-   for the access log and the mirror (never secrets).
+   for the access log and the mirror (never secrets), and on captured routes
+   `x-tpx-route`, which the region routes match to add the mirror policy
+   (P09).
 4. **Request body** (write routes only). Feed chunks through the incremental
    scanner (P04): inject the encryption object before the first token after the opening brace if
    the grant has a key; refuse a client `encryption` key; rewrite
@@ -192,7 +194,7 @@ Kafka topic per environment (default `tpx.mutations`), key = physical namespace.
 | --- | --- |
 | key | physical namespace |
 | headers | `tpx-version` (`1`), `request-id`, `tenant-id`, `logical-ns`, `physical-ns`, `region`, `route`, `method`, `captured-at` (RFC 3339, from the bridge's injected clock), `status` (upstream HTTP status), `content-type`, optional `claim-check` (object URL), optional `body-sha256`; on the dead-letter topic (default `tpx.mutations.dlq`) also `dead-letter-reason` |
-| value | the request body exactly as forwarded upstream (after rewrite and CMEK injection), or empty with a `claim-check` header when over the inline cap (default 8 MiB) |
+| value | the request body exactly as forwarded upstream (after rewrite and CMEK injection), or empty with a `claim-check` header when over the inline cap (default 768 KiB, under a broker's default 1 MiB message limit) |
 | never present | `authorization`, any configured credential header, `source_api_key`, the resolver's `key_headers` values |
 
 ## Error mapping

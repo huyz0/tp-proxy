@@ -180,10 +180,31 @@ fn bad_records_are_refused_with_the_header_named() {
         CaptureRecord::decode(r.key().as_bytes(), not_utf8, Vec::new()),
         Err(DecodeError::Invalid(header::TENANT_ID))
     );
-    let unknown: [(&str, &[u8]); 1] = [("x-other", &[0xff])];
+}
+
+#[test]
+fn a_claim_check_digest_must_be_64_hex_digits() {
     assert_eq!(
-        CaptureRecord::decode(r.key().as_bytes(), unknown, Vec::new()),
-        Err(DecodeError::Invalid("header"))
+        decode_with(|h| {
+            h.push((header::CLAIM_CHECK, "file:///x".into()));
+            h.push((header::BODY_SHA256, "ab".repeat(31)));
+        }),
+        Err(DecodeError::Invalid(header::BODY_SHA256))
+    );
+}
+
+/// A header v1 does not know is ignored, even when it is not UTF-8.
+#[test]
+fn an_unknown_header_that_is_not_utf8_is_ignored() {
+    let r = record();
+    let pairs = r.headers();
+    let with_unknown = pairs
+        .iter()
+        .map(|(k, v)| (*k, v.as_bytes()))
+        .chain([("x-other", &[0xff][..])]);
+    assert_eq!(
+        CaptureRecord::decode(r.key().as_bytes(), with_unknown, r.value.clone()),
+        Ok(r.clone())
     );
 }
 

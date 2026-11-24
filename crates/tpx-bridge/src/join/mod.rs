@@ -44,6 +44,9 @@ struct Entry {
     body: Option<Bytes>,
     aborted: Option<DropReason>,
     status: Option<u16>,
+    /// When the headers arrived: a body that never completes is given up
+    /// [`STALL_FACTOR`] timeouts after.
+    started_at: Timestamp,
     /// When the body completed: the outcome timeout starts then.
     complete_at: Option<Timestamp>,
     duplicate: bool,
@@ -55,6 +58,12 @@ struct Orphan {
     route: Option<Route>,
     since: Timestamp,
 }
+
+/// How many join timeouts a mirror's body may take to arrive before the
+/// mirror is dropped as incomplete. The receiver tells the join when a
+/// mirror breaks off; this bounds an entry whose handler vanished without
+/// saying so, which would otherwise hold its namespace's queue for good.
+pub const STALL_FACTOR: u32 = 12;
 
 /// The pending table.
 #[derive(Debug)]
@@ -106,7 +115,7 @@ impl Join {
 
     /// A mirror's headers arrived. `None` when the table is full: the
     /// mirror is dropped as `overflow` and its body should be discarded.
-    pub fn mirror_started(&mut self, head: MirrorHead) -> Option<MirrorId> {
+    pub fn mirror_started(&mut self, head: MirrorHead, now: Timestamp) -> Option<MirrorId> {
         if self.entries.len() >= self.limits.max_pending {
             self.out.push(Emit::Dropped {
                 route: head.route,
@@ -138,6 +147,7 @@ impl Join {
                 body: None,
                 aborted: None,
                 status,
+                started_at: now,
                 complete_at: None,
                 duplicate,
             },
@@ -208,8 +218,11 @@ impl Join {
             .queues
             .iter()
             .filter(|(_, q)| {
-                q.front()
-                    .is_some_and(|id| self.entries.get(id).is_some_and(|e| self.due(e, now)))
+                q.front().is_some_and(|id| {
+                    self.entries
+                        .get(id)
+                        .is_some_and(|e| self.due(e, now) || self.stalled(e, now))
+                })
             })
             .map(|(ns, _)| ns.clone())
             .collect();
@@ -243,6 +256,13 @@ impl Join {
             .is_some_and(|t| now.saturating_since(t) >= self.limits.timeout)
     }
 
+    fn stalled(&self, e: &Entry, now: Timestamp) -> bool {
+        e.body.is_none()
+            && e.aborted.is_none()
+            && now.saturating_since(e.started_at)
+                >= self.limits.timeout.saturating_mul(STALL_FACTOR)
+    }
+
     /// Emit from the head of `ns`'s queue while the head is decided.
     fn settle(&mut self, ns: &PhysicalNamespace, now: Timestamp) {
         loop {
@@ -254,7 +274,16 @@ impl Join {
                 self.pop(ns, id);
                 continue;
             };
-            let emit = if let Some(reason) = e.aborted {
+            let aborted = e
+                .aborted
+                .or_else(|| self.stalled(e, now).then_some(DropReason::MirrorIncomplete));
+            let emit = if let Some(reason) = aborted {
+                // A write that succeeded and will have no record.
+                if e.status.is_some_and(|s| (200..300).contains(&s)) {
+                    self.out.push(Emit::Gap {
+                        route: Some(e.head.route),
+                    });
+                }
                 Some(Emit::Dropped {
                     route: e.head.route,
                     reason,

@@ -188,17 +188,24 @@ impl Mirrors {
                 }
             }
         }
-        let event = if too_large {
-            pending.finish(|id| Event::Aborted {
-                id,
-                reason: DropReason::BodyTooLarge,
-            })
-        } else {
-            let body = buf.freeze();
-            pending.finish(|id| Event::Body { id, body })
-        };
-        if let Some(ev) = event {
-            let _ = self.events.send(ev).await;
+        // Take a slot first and the id only then, with no wait between: a
+        // handler dropped while waiting for room still holds the id, and
+        // its guard tells the join the mirror broke off.
+        if pending.id.is_some()
+            && let Ok(permit) = self.events.reserve().await
+        {
+            let event = if too_large {
+                pending.finish(|id| Event::Aborted {
+                    id,
+                    reason: DropReason::BodyTooLarge,
+                })
+            } else {
+                let body = buf.freeze();
+                pending.finish(|id| Event::Body { id, body })
+            };
+            if let Some(ev) = event {
+                permit.send(ev);
+            }
         }
         reply(if too_large {
             StatusCode::PAYLOAD_TOO_LARGE

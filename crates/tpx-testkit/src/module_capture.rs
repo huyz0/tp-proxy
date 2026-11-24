@@ -9,7 +9,7 @@ use crate::module_yaml::cluster;
 /// Where the capture bridge listens (P09, ADR 0011).
 #[derive(Debug, Clone, Copy)]
 pub struct Capture<'a> {
-    /// `host:port` of its mirror receiver (HTTP/1.1).
+    /// `host:port` of its mirror receiver (HTTP/2).
     pub mirror: &'a str,
     /// `host:port` of its access-log receiver (gRPC).
     pub access_log: &'a str,

@@ -3,6 +3,7 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
@@ -25,7 +26,12 @@ async fn run(args: &[String]) -> Result<(), String> {
     let config = Config::parse(&text)?;
     let producer = Arc::new(KafkaProducer::new(&config.kafka()).map_err(|e| e.to_string())?);
     let claims = ClaimStore::new(&config.claims()).map_err(|e| e.to_string())?;
-    let bridge = Bridge::start(&config, producer, claims, Arc::new(SystemClock::new()))?;
+    let bridge = Bridge::start(
+        &config,
+        Arc::clone(&producer),
+        claims,
+        Arc::new(SystemClock::new()),
+    )?;
     let bind = |a| async move {
         TcpListener::bind(a)
             .await
@@ -41,9 +47,30 @@ async fn run(args: &[String]) -> Result<(), String> {
     );
     tokio::spawn(serve_mirrors(mirrors, bridge.mirrors.clone()));
     tokio::spawn(serve_admin(admin, Arc::clone(&bridge.shared.metrics)));
-    tokio::select! {
+    let r = tokio::select! {
         r = serve_access_logs(logs, bridge.access_logs.clone()) => r.map_err(|e| e.to_string()),
-        _ = tokio::signal::ctrl_c() => Ok(()),
+        () = stop() => Ok(()),
+    };
+    // Whatever is still in flight stays in the spool and is sent again after
+    // a restart; this only saves the duplicates a clean stop would cause.
+    producer.flush(FLUSH_ON_STOP);
+    r
+}
+
+/// How long a stop waits for Kafka to acknowledge what is in flight.
+const FLUSH_ON_STOP: Duration = Duration::from_secs(5);
+
+/// Resolves on SIGINT, or on SIGTERM, which is how a container is stopped.
+async fn stop() {
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => drop(s.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = term => {}
     }
 }
 

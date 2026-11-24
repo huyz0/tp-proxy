@@ -36,7 +36,8 @@ In:
     watermark, crash recovery;
   - the Kafka producer (`rdkafka`, idempotent, `acks=all`, key = physical
     namespace) and the claim-check store (`ObjectStore`: local filesystem,
-    S3, GCS) for bodies over the inline cap (default 8 MiB);
+    S3, GCS) for bodies over the inline cap (default 768 KiB, so that a record
+    and its headers fit under a broker's default 1 MiB message limit);
   - metrics on an admin port: outcomes seen, published, dropped and
     dead-lettered by reason, spooled bytes, and the capture gap with an
     alert threshold from config.

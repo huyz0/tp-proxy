@@ -104,7 +104,7 @@ with every other client `x-tpx-*` header.
 
 ```rust
 pub struct Capture<'a> {
-    pub mirror: &'a str,           // host:port of the bridge's mirror receiver (HTTP/1.1)
+    pub mirror: &'a str,           // host:port of the bridge's mirror receiver (HTTP/2, prior knowledge)
     pub access_log: &'a str,       // host:port of its access-log receiver (gRPC, HTTP/2)
     pub compare_port: Option<u16>, // a second module listener without capture, for AC7
 }
@@ -128,16 +128,27 @@ The config file, with defaults:
   "brokers": "localhost:9092",
   "topic": "tpx.mutations",
   "dead_letter_topic": "tpx.mutations.dlq",
-  "inline_cap_bytes": 8388608,
+  "inline_cap_bytes": 786432,
   "max_body_bytes": 268435456,
   "join_timeout_ms": 5000,
   "max_pending": 10000,
   "max_pending_bytes": 1073741824,
   "spool_max_bytes": 10737418240,
+  "spool_segment_bytes": 67108864,
   "gap_alert_threshold": 0,
-  "claim_check": { "kind": "local", "dir": "/var/lib/tpx-bridge/claims" }
+  "claim_check": { "kind": "local", "dir": "/var/lib/tpx-bridge/claims" },
+  "kafka": {}
 }
 ```
+
+`kafka` holds extra `librdkafka` settings (TLS, SASL, client id); the
+idempotence and ack settings are applied after it and cannot be overridden.
+The producer's `message.max.bytes` is `inline_cap_bytes` plus 64 KiB for
+headers, and the brokers' message limit (`message.max.bytes`, or the
+topic's `max.message.bytes`) must be at least that. With the default cap it
+fits a broker's default limit of about 1 MiB; raising the cap means raising
+the brokers' limit too, or every large write is rejected and counted as
+`rejected` and a gap.
 
 `claim_check` is `{"kind":"local","dir":...}`, `{"kind":"s3","bucket":...,"prefix":...}`
 or `{"kind":"gcs","bucket":...,"prefix":...}`; S3 and GCS take credentials
@@ -151,9 +162,10 @@ Admin port: `GET /metrics` (Prometheus text) and `GET /ready`.
 | --- | --- |
 | `tpx_bridge_outcomes_total` | `route`, `class` (`2xx`, `other`) |
 | `tpx_bridge_published_total` | `route` |
-| `tpx_bridge_dropped_total` | `reason`: `status`, `mirror_incomplete`, `overflow`, `body_too_large`, `spool_full` |
+| `tpx_bridge_dropped_total` | `reason`: `status`, `mirror_incomplete`, `overflow`, `body_too_large`, `invalid_mirror`, `spool_full`, `spool_error`, `rejected` |
 | `tpx_bridge_dead_letters_total` | `reason` |
 | `tpx_bridge_spooled_bytes` | (gauge) bytes in the spool not yet released |
 | `tpx_bridge_unacked` | (gauge) records in the spool Kafka has not acknowledged |
+| `tpx_bridge_pending` | (gauge) mirrors waiting in the join |
 | `tpx_bridge_gap_total` | `route`: a 2xx outcome whose record was never built |
 | `tpx_bridge_gap_alert` | (gauge) 1 when `gap_total` exceeds `gap_alert_threshold` |

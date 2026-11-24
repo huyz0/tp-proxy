@@ -185,6 +185,28 @@ async fn a_rejected_write_is_counted_and_never_published() {
     );
 }
 
+/// A mirror whose handler is dropped before the join answers it never
+/// holds its namespace: the join learns at once that nobody will finish it.
+#[tokio::test(start_paused = true)]
+async fn a_mirror_dropped_before_the_join_answers_does_not_block_its_namespace() {
+    let r = rig();
+    drop(r.bridge.mirrors.handle(mirror("gone", "orders", b"{}")));
+    r.bridge
+        .access_logs
+        .take(&log(vec![entry("gone", 200)]))
+        .await
+        .unwrap();
+    r.write("b", "orders", b"{}", 200).await;
+    r.until("b", |r| r.ids(Topic::Mutations) == ["b"]).await;
+    assert_eq!(
+        r.metric(
+            "tpx_bridge_dropped_total",
+            &[("reason", "mirror_incomplete")]
+        ),
+        1
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn writes_to_one_namespace_publish_in_order() {
     let r = rig();
@@ -299,6 +321,8 @@ async fn failed_sends_are_retried_and_rejected_records_skipped() {
         r.metric("tpx_bridge_dropped_total", &[("reason", "rejected")]),
         1
     );
+    // c was a successful write that will have no record.
+    assert_eq!(r.metric("tpx_bridge_gap_total", &[("route", "write")]), 1);
 }
 
 #[test]

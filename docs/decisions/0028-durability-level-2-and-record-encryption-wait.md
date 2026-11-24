@@ -18,9 +18,15 @@ The P09 plan lists two options beside the capture bridge:
 
 Level 1, the default, is what P09 builds: Envoy mirrors captured writes
 and logs their outcome, and the bridge joins and publishes without the
-write ever waiting on it. What level 1 can lose is measured: a successful
-write with no record counts in `tpx_bridge_gap_total`, and
-`tpx_bridge_gap_alert` turns 1 past `gap_alert_threshold`.
+write ever waiting on it. What level 1 can lose is measured in two places.
+A successful write whose outcome reached the bridge but whose record was
+never built or never reached Kafka (a mirror that never finished, a full
+spool, a record the brokers refuse) counts in `tpx_bridge_gap_total`, and
+`tpx_bridge_gap_alert` turns 1 past `gap_alert_threshold`. A bridge Envoy
+cannot reach at all sees neither the mirror nor the outcome, so it can
+count nothing; that shows on Envoy's side, in the `tpx_bridge` cluster's
+upstream failure stats (`upstream_cx_connect_fail`, `upstream_rq_5xx`) and
+the gRPC access log's dropped-entry stats.
 
 ## Decision
 
@@ -47,10 +53,12 @@ coordinator relayed to go ahead with level 1 only and record why here.
 
 Nothing in P09 assumes they will never come:
 
-- The record format has `tpx-version` (ADR 0027). An encrypted value is a
-  new version, or a new optional header naming the key and the wrapped
-  data key, which `CaptureRecord::decode` would read; v1 consumers refuse a
-  version they do not know rather than misread it.
+- The record format has `tpx-version` (ADR 0027). An encrypted value must
+  be a new version: v1 `CaptureRecord::decode` ignores headers it does not
+  know, so a v1 consumer handed an encrypted value under version 1 would
+  read ciphertext as a body. Under version 2, with headers naming the key
+  and the wrapped data key, v1 consumers refuse the record rather than
+  misread it.
 - The bridge builds every record in one place,
   `tpx_bridge::record::build`; encryption is a step there, after the claim
   check, configured per tenant from the grant's `kms` fields the mirror
@@ -63,9 +71,10 @@ Nothing in P09 assumes they will never come:
 
 ## Consequences
 
-- A capture gap is possible and visible: an Envoy that cannot reach the
-  bridge, or a bridge that is full, counts a gap rather than slowing
-  writes. Operators watch `tpx_bridge_gap_alert`.
+- A capture gap is possible and visible, never a slower write. A bridge
+  that is full or whose records are refused counts a gap; operators watch
+  `tpx_bridge_gap_alert`. A bridge Envoy cannot reach shows in Envoy's
+  `tpx_bridge` cluster and access-log stats, which operators alert on too.
 - Records in Kafka are as confidential as the broker makes them.
 - The P09 gate does not check either feature.
 

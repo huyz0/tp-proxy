@@ -11,6 +11,18 @@ use rdkafka::message::{Header, OwnedHeaders};
 use rdkafka::producer::{FutureProducer, FutureRecord};
 use tpx_core::capture::{Ack, CaptureRecord, ProduceError, Producer, Topic};
 
+/// Extra `librdkafka` settings. They can hold a SASL password or a key
+/// file's passphrase, so `Debug` names the keys and never the values.
+#[derive(Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(transparent)]
+pub struct Settings(pub BTreeMap<String, String>);
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
 /// What the producer connects to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KafkaConfig {
@@ -25,7 +37,7 @@ pub struct KafkaConfig {
     pub max_message_bytes: usize,
     /// More `librdkafka` settings. The idempotence and ack settings are set
     /// after these and cannot be overridden.
-    pub extra: BTreeMap<String, String>,
+    pub extra: Settings,
 }
 
 /// A Kafka producer.
@@ -49,6 +61,7 @@ impl std::fmt::Debug for KafkaProducer {
 pub fn settings(c: &KafkaConfig) -> Vec<(String, String)> {
     let mut s: Vec<(String, String)> = c
         .extra
+        .0
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
@@ -98,10 +111,18 @@ impl KafkaProducer {
     }
 }
 
-fn queue_error(e: &KafkaError) -> ProduceError {
+/// Only a record no broker will ever take is `Rejected`, which the sender
+/// releases; anything else (a fatal idempotent producer, an unknown topic,
+/// a broker away) is `Failed` and retried, so the spool keeps the record.
+fn produce_error(e: &KafkaError) -> ProduceError {
     match e.rdkafka_error_code() {
         Some(RDKafkaErrorCode::QueueFull) => ProduceError::Full,
-        _ => ProduceError::Rejected(e.to_string()),
+        Some(
+            RDKafkaErrorCode::MessageSizeTooLarge
+            | RDKafkaErrorCode::InvalidMessageSize
+            | RDKafkaErrorCode::InvalidMessage,
+        ) => ProduceError::Rejected(e.to_string()),
+        _ => ProduceError::Failed(e.to_string()),
     }
 }
 
@@ -125,11 +146,11 @@ impl Producer for KafkaProducer {
         let delivery = self
             .inner
             .send_result(r)
-            .map_err(|(e, _)| queue_error(&e))?;
+            .map_err(|(e, _)| produce_error(&e))?;
         Ok(Ack::new(async move {
             match delivery.await {
                 Ok(Ok(_)) => Ok(()),
-                Ok(Err((e, _))) => Err(ProduceError::Failed(e.to_string())),
+                Ok(Err((e, _))) => Err(produce_error(&e)),
                 Err(_) => Err(ProduceError::Failed("the producer was dropped".into())),
             }
         }))
@@ -151,11 +172,13 @@ mod tests {
             topic: "tpx.mutations".into(),
             dead_letter_topic: "tpx.mutations.dlq".into(),
             max_message_bytes: 1_000,
-            extra: [
-                ("client.id".to_owned(), "tpx-bridge-test".to_owned()),
-                ("acks".to_owned(), "0".to_owned()),
-            ]
-            .into(),
+            extra: Settings(
+                [
+                    ("client.id".to_owned(), "tpx-bridge-test".to_owned()),
+                    ("acks".to_owned(), "0".to_owned()),
+                ]
+                .into(),
+            ),
         }
     }
 
@@ -208,16 +231,36 @@ mod tests {
     }
 
     #[test]
+    fn debug_names_settings_but_never_their_values() {
+        let mut c = config();
+        c.extra.0.insert("sasl.password".into(), "hunter2".into());
+        let s = format!("{c:?}");
+        assert!(s.contains("sasl.password"), "{s}");
+        assert!(!s.contains("hunter2"), "{s}");
+    }
+
+    #[test]
     fn a_bad_setting_is_refused() {
         let mut c = config();
-        c.extra.insert("no.such.setting".into(), "1".into());
+        c.extra.0.insert("no.such.setting".into(), "1".into());
         assert!(matches!(
             KafkaProducer::new(&c),
             Err(ProduceError::Rejected(_))
         ));
-        assert_eq!(
-            queue_error(&KafkaError::MessageProduction(RDKafkaErrorCode::QueueFull)),
-            ProduceError::Full
-        );
+        let of = |c| produce_error(&KafkaError::MessageProduction(c));
+        assert_eq!(of(RDKafkaErrorCode::QueueFull), ProduceError::Full);
+        assert!(matches!(
+            of(RDKafkaErrorCode::MessageSizeTooLarge),
+            ProduceError::Rejected(_)
+        ));
+        // Never released: the spool keeps these until they go through.
+        for c in [
+            RDKafkaErrorCode::Fatal,
+            RDKafkaErrorCode::UnknownTopic,
+            RDKafkaErrorCode::UnknownTopicOrPartition,
+            RDKafkaErrorCode::BrokerTransportFailure,
+        ] {
+            assert!(matches!(of(c), ProduceError::Failed(_)), "{c:?}");
+        }
     }
 }

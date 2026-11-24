@@ -46,7 +46,7 @@ fn body(id: &str) -> Bytes {
 
 /// Start a mirror and complete its body at `ms`.
 fn mirror(j: &mut Join, id: &str, ns: &str, ms: u64) -> MirrorId {
-    let m = j.mirror_started(head(id, ns)).unwrap();
+    let m = j.mirror_started(head(id, ns), at(ms)).unwrap();
     j.mirror_body(m, body(id), at(ms));
     m
 }
@@ -83,7 +83,7 @@ fn a_2xx_publishes_the_body_whichever_arrives_first() {
     );
 
     // Outcome before the body.
-    let m = j.mirror_started(head("b", "t_x")).unwrap();
+    let m = j.mirror_started(head("b", "t_x"), at(0)).unwrap();
     j.outcome(outcome("b", 201), at(2));
     assert!(labels(&mut j).is_empty());
     j.mirror_body(m, body("b"), at(3));
@@ -139,12 +139,40 @@ fn p09_ac8_a_mirror_without_outcome_dead_letters_at_the_timeout() {
 #[test]
 fn a_body_still_streaming_is_not_timed_out() {
     let mut j = Join::new(limits());
-    let m = j.mirror_started(head("a", "t_x")).unwrap();
-    j.tick(at(60_000));
+    let m = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
+    j.tick(at(59_999));
     assert!(labels(&mut j).is_empty());
-    j.mirror_body(m, body("a"), at(60_000));
-    j.tick(at(65_000));
+    j.mirror_body(m, body("a"), at(59_999));
+    j.tick(at(64_999));
     assert_eq!(labels(&mut j), ["dead a no_outcome"]);
+}
+
+/// A mirror whose handler vanished without a word holds its namespace
+/// only until `STALL_FACTOR` timeouts have passed, and a success it had
+/// is a gap.
+#[test]
+fn a_mirror_whose_body_never_comes_is_given_up() {
+    let mut j = Join::new(limits());
+    j.mirror_started(head("a", "t_x"), at(0)).unwrap();
+    mirror(&mut j, "b", "t_x", 1);
+    j.outcome(outcome("a", 200), at(2));
+    j.outcome(outcome("b", 200), at(2));
+    j.tick(at(59_999));
+    assert!(labels(&mut j).is_empty(), "b waits behind a");
+    j.tick(at(60_000));
+    assert_eq!(
+        labels(&mut j),
+        ["gap", "drop mirror_incomplete", "publish b 200"]
+    );
+}
+
+#[test]
+fn a_drop_after_its_success_arrived_is_a_gap() {
+    let mut j = Join::new(limits());
+    let m = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
+    j.outcome(outcome("a", 201), at(1));
+    j.mirror_aborted(m, DropReason::BodyTooLarge, at(2));
+    assert_eq!(labels(&mut j), ["gap", "drop body_too_large"]);
 }
 
 #[test]
@@ -191,7 +219,7 @@ fn duplicate_request_ids_dead_letter_both() {
 #[test]
 fn a_broken_mirror_is_dropped_and_its_success_is_a_gap() {
     let mut j = Join::new(limits());
-    let m = j.mirror_started(head("a", "t_x")).unwrap();
+    let m = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
     j.mirror_aborted(m, DropReason::MirrorIncomplete, at(1));
     assert_eq!(labels(&mut j), ["drop mirror_incomplete"]);
     j.outcome(outcome("a", 200), at(2));
@@ -226,8 +254,8 @@ fn the_table_is_bounded_by_count_and_bytes() {
         max_pending_bytes: 20,
     });
     mirror(&mut j, "a", "t_x", 0);
-    let b = j.mirror_started(head("b", "t_y")).unwrap();
-    assert_eq!(j.mirror_started(head("c", "t_z")), None);
+    let b = j.mirror_started(head("b", "t_y"), at(0)).unwrap();
+    assert_eq!(j.mirror_started(head("c", "t_z"), at(0)), None);
     assert_eq!(labels(&mut j), ["drop overflow"]);
     j.mirror_body(b, Bytes::from(vec![b'x'; 11]), at(0));
     assert_eq!(labels(&mut j), ["drop overflow"]);
@@ -292,7 +320,7 @@ proptest! {
             match ev {
                 Ev::Start(i) if !started[i] => {
                     started[i] = true;
-                    ids[i] = j.mirror_started(head(&name(i), &format!("t_{}", ns_of[i])));
+                    ids[i] = j.mirror_started(head(&name(i), &format!("t_{}", ns_of[i])), at(0));
                     start_order[ns_of[i]].push(i);
                 }
                 Ev::Body(i) if started[i] && !has_body[i] => {

@@ -237,11 +237,24 @@ impl CaptureRecord {
         headers: impl IntoIterator<Item = (&'a str, &'a [u8])>,
         value: Vec<u8>,
     ) -> Result<Self, DecodeError> {
-        let mut found: Vec<(&'a str, &'a str)> = Vec::new();
+        let mut found: Vec<(&'static str, &'a str)> = Vec::new();
         for (name, v) in headers {
-            let v = std::str::from_utf8(v).map_err(|_| DecodeError::Invalid(static_name(name)))?;
-            found.push((name, v));
+            // A header v1 does not know is ignored, whatever its bytes.
+            if let Some(known) = static_name(name) {
+                let v = std::str::from_utf8(v).map_err(|_| DecodeError::Invalid(known))?;
+                found.push((known, v));
+            }
         }
+        Self::decode_known(key, &found, value)
+    }
+
+    /// The rest of [`Self::decode`], once the headers v1 knows are found:
+    /// not generic, so it is compiled (and measured) once.
+    fn decode_known(
+        key: &[u8],
+        found: &[(&'static str, &str)],
+        value: Vec<u8>,
+    ) -> Result<Self, DecodeError> {
         let get = |n: &'static str| found.iter().rev().find(|(k, _)| *k == n).map(|(_, v)| *v);
         let need = |n: &'static str| get(n).ok_or(DecodeError::Missing(n));
         let version = need(header::VERSION)?;
@@ -312,9 +325,9 @@ fn nonempty(s: &str, name: &'static str) -> Result<String, DecodeError> {
     }
 }
 
-/// The `'static` spelling of a known header name, for an error; an unknown
-/// header that is not UTF-8 is reported as `header`.
-fn static_name(name: &str) -> &'static str {
+/// The `'static` spelling of a header name v1 knows, or `None` for one it
+/// ignores.
+fn static_name(name: &str) -> Option<&'static str> {
     use header::{
         BODY_SHA256, CAPTURED_AT, CLAIM_CHECK, CONTENT_TYPE, DEAD_LETTER_REASON, LOGICAL_NS,
         METHOD, PHYSICAL_NS, REGION, REQUEST_ID, ROUTE, STATUS, TENANT_ID, VERSION,
@@ -337,5 +350,4 @@ fn static_name(name: &str) -> &'static str {
     ]
     .into_iter()
     .find(|n| *n == name)
-    .unwrap_or("header")
 }

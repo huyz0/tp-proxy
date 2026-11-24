@@ -3,7 +3,6 @@
 //! object stores' credentials come from the environment, as their clients
 //! read them.
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,7 +11,7 @@ use serde::Deserialize;
 
 use crate::claim::ClaimConfig;
 use crate::join::Limits;
-use crate::kafka::KafkaConfig;
+use crate::kafka::{KafkaConfig, Settings};
 use crate::spool::Options;
 
 /// Where claim-checked bodies go, as written in the file.
@@ -80,7 +79,7 @@ pub struct Config {
     /// Where claim-checked bodies go.
     pub claim_check: ClaimFile,
     /// More `librdkafka` settings (never idempotence or acks).
-    pub kafka: BTreeMap<String, String>,
+    pub kafka: Settings,
 }
 
 impl Default for Config {
@@ -93,7 +92,7 @@ impl Default for Config {
             brokers: "localhost:9092".into(),
             topic: "tpx.mutations".into(),
             dead_letter_topic: "tpx.mutations.dlq".into(),
-            inline_cap_bytes: 8 << 20,
+            inline_cap_bytes: 768 << 10,
             max_body_bytes: 256 << 20,
             join_timeout_ms: 5_000,
             max_pending: 10_000,
@@ -104,7 +103,7 @@ impl Default for Config {
             claim_check: ClaimFile::Local {
                 dir: "/var/lib/tpx-bridge/claims".into(),
             },
-            kafka: BTreeMap::new(),
+            kafka: Settings::default(),
         }
     }
 }
@@ -183,7 +182,7 @@ mod tests {
         let c = Config::parse("{}").unwrap();
         assert_eq!(c, Config::default());
         assert_eq!(c.limits().timeout, Duration::from_secs(5));
-        assert_eq!(c.kafka().max_message_bytes, (8 << 20) + (64 << 10));
+        assert_eq!(c.kafka().max_message_bytes, (768 << 10) + (64 << 10));
         assert_eq!(c.spool().max_bytes, 10 << 30);
         assert_eq!(
             c.claims(),
@@ -207,7 +206,7 @@ mod tests {
                 prefix: "p/".into()
             }
         );
-        assert_eq!(c.kafka().extra["client.id"], "bridge-1");
+        assert_eq!(c.kafka().extra.0["client.id"], "bridge-1");
         assert_eq!(c.kafka().brokers, "rp:9092");
         let g = Config::parse(r#"{"claim_check":{"kind":"gcs","bucket":"b"}}"#).unwrap();
         assert_eq!(
