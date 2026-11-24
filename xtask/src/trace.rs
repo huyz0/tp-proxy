@@ -1,6 +1,7 @@
 //! `xtask trace`: every acceptance criterion in a spec has a test.
 //!
-//! Each id like `P07-AC3` listed under `docs/specs/` must appear in at least
+//! A criterion is a list item that opens with its id in bold,
+//! `- **P07-AC3** Given ...`. Each one listed under `docs/specs/` must appear in at least
 //! one test function name (`p07_ac3_...`) or doc comment (`/// P07-AC3: ...`)
 //! somewhere in the Rust sources. This is the defence against docs claiming
 //! behaviour that no test checks.
@@ -29,6 +30,14 @@ pub fn ids(text: &str) -> Vec<String> {
     out
 }
 
+/// The id a criterion line declares: `- **PNN-ACN**` at the start of the line.
+/// Ids mentioned anywhere else are references, not criteria.
+pub fn declared(line: &str) -> Option<String> {
+    let rest = line.trim_start().strip_prefix("- **")?;
+    let id = rest.split("**").next()?;
+    (ids(id).first().map(String::as_str) == Some(id)).then(|| id.to_owned())
+}
+
 /// Every acceptance id in the specs, with the file that lists it first.
 pub fn spec_ids(root: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut files = Vec::new();
@@ -38,7 +47,7 @@ pub fn spec_ids(root: &Path) -> Result<BTreeMap<String, String>, String> {
     files.sort();
     let mut out = BTreeMap::new();
     for f in files {
-        for id in ids(&read(&f)?) {
+        for id in read(&f)?.lines().filter_map(declared) {
             out.entry(id).or_insert_with(|| rel(root, &f));
         }
     }
@@ -131,6 +140,21 @@ mod tests {
         assert!(!traced_in("fn p07_ac31_x() {}\n", "p07_ac3"));
         assert!(!traced_in("// P07-AC3 in a plain comment\n", "P07-AC3"));
         assert!(traced_in("fn p07_ac3_x() {}\n", "P07-AC3"));
+    }
+
+    #[test]
+    fn only_bold_list_items_declare_criteria() {
+        assert_eq!(
+            declared("- **P07-AC3** Given a").as_deref(),
+            Some("P07-AC3")
+        );
+        assert_eq!(
+            declared("  - **P07-AC3** nested").as_deref(),
+            Some("P07-AC3")
+        );
+        assert_eq!(declared("Given `P99-AC1` in a sentence"), None);
+        assert_eq!(declared("- **Note** P07-AC3"), None);
+        assert_eq!(declared("- **P07-AC3 extra** x"), None);
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! The single task runner. Git hooks, CI and agent hooks all call these
 //! commands, so no check is implemented twice. Run `cargo xtask help`.
 
+mod agent_hook;
 mod arch;
 mod budgets;
 mod ci;
+mod commit_msg;
 mod coverage;
 mod crypto;
 mod gates;
@@ -35,18 +37,54 @@ usage: cargo xtask <command>
   tests-kept [--base <rev>] [--staged <message-file>]
                       no test disappears without a `Removes-test:` line
   trace               every acceptance id in docs/specs has a test
+  commit-msg <file>   the commit-msg hook: subject, trailer, tests-kept
+  agent-hook <pre-edit|post-edit>
+                      agent edit hooks; read the hook JSON on stdin
+  e2e | perf | bench | fuzz | images | mutants
+                      not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
+
+/// Commands that exist so nobody wonders, each with the phase that builds it.
+const STUBS: &[(&str, &str)] = &[
+    ("e2e", "P02 (Docker tiers)"),
+    ("images", "P01 (module image) and P02 (minifugu image)"),
+    ("bench", "P07 (instruction and allocation counts)"),
+    ("perf", "P07 (three-leg latency harness)"),
+    ("fuzz", "P04 (tpx-json) and P03 (tpx-route)"),
+    ("mutants", "P12"),
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    match dispatch(&workspace_root(), &args) {
+    let root = workspace_root();
+    if let ["agent-hook", kind] = args.as_slice() {
+        // Claude Code reads exit code 2 as "blocked, tell the agent why".
+        let mut payload = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut payload);
+        return match agent_hook_run(&root, kind, &payload) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(msg) => {
+                eprintln!("xtask: {msg}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    match dispatch(&root, &args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {
             eprintln!("xtask: {msg}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn agent_hook_run(root: &Path, kind: &str, payload: &str) -> Outcome {
+    match kind {
+        "pre-edit" => agent_hook::pre_edit(payload),
+        "post-edit" => agent_hook::post_edit(root, payload, &|k| ci::check_crate(root, k)),
+        other => Err(format!("unknown agent hook `{other}`")),
     }
 }
 
@@ -77,6 +115,14 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["tests-kept", "--staged", message] => tests_kept_staged(root, message),
         ["tests-kept", "--base", base] => {
             tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
+        }
+        ["commit-msg", file] => {
+            commit_msg::check(&proc::read(Path::new(file))?)?;
+            tests_kept_staged(root, file)
+        }
+        [cmd, ..] if STUBS.iter().any(|(c, _)| c == cmd) => {
+            let phase = STUBS.iter().find(|(c, _)| c == cmd).map_or("", |(_, p)| *p);
+            Err(format!("`{cmd}` is not built yet; it arrives in {phase}"))
         }
         _ => Err(format!("unknown command `{}`\n{USAGE}", args.join(" "))),
     }
@@ -131,6 +177,14 @@ mod tests {
         let err = dispatch(Path::new("."), &["frobnicate"]).unwrap_err();
         assert!(err.contains("unknown command `frobnicate`"), "{err}");
         assert!(err.contains("usage:"), "{err}");
+    }
+
+    #[test]
+    fn stubs_fail_and_name_the_phase_that_builds_them() {
+        let err = dispatch(Path::new("."), &["e2e", "read"]).unwrap_err();
+        assert!(err.contains("P02"), "{err}");
+        assert!(agent_hook_run(Path::new("."), "nope", "").is_err());
+        assert!(agent_hook_run(Path::new("."), "pre-edit", "{}").is_ok());
     }
 
     #[test]
