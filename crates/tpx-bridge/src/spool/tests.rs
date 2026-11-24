@@ -115,6 +115,21 @@ async fn p09_ac5_unacknowledged_records_survive_a_crash_and_are_delivered_once()
 }
 
 #[test]
+fn rewind_sends_again_from_a_failed_record_but_not_before_the_watermark() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Spool::open(dir.path(), SMALL).unwrap();
+    append(&mut s, &["a", "b", "c"]);
+    assert_eq!(s.unsent(10).unwrap().len(), 3);
+    s.ack(0);
+    s.rewind(1).unwrap();
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["b", "c"]);
+    s.rewind(0).unwrap();
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["b", "c"]);
+    s.rewind(3).unwrap();
+    assert!(s.unsent(10).unwrap().is_empty());
+}
+
+#[test]
 fn a_torn_tail_is_truncated_and_appends_continue() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Spool::open(dir.path(), OPTS).unwrap();

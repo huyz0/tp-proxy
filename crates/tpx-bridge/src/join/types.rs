@@ -55,6 +55,8 @@ pub enum DropReason {
     MirrorIncomplete,
     /// The pending table was full (count or bytes).
     Overflow,
+    /// The mirror's body was over the bridge's body limit.
+    BodyTooLarge,
 }
 
 impl DropReason {
@@ -65,6 +67,7 @@ impl DropReason {
             Self::Status => "status",
             Self::MirrorIncomplete => "mirror_incomplete",
             Self::Overflow => "overflow",
+            Self::BodyTooLarge => "body_too_large",
         }
     }
 }

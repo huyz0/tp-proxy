@@ -30,6 +30,14 @@ pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MirrorId(u64);
 
+impl MirrorId {
+    /// A handle for tests of the receivers, which never reach a real join.
+    #[cfg(test)]
+    pub(crate) const fn for_test(n: u64) -> Self {
+        Self(n)
+    }
+}
+
 #[derive(Debug)]
 struct Entry {
     head: MirrorHead,
@@ -154,12 +162,13 @@ impl Join {
         self.settle(&ns, now);
     }
 
-    /// A mirror's body broke off.
-    pub fn mirror_aborted(&mut self, id: MirrorId, now: Timestamp) {
+    /// A mirror's body broke off (`MirrorIncomplete`) or was refused
+    /// (`BodyTooLarge`).
+    pub fn mirror_aborted(&mut self, id: MirrorId, reason: DropReason, now: Timestamp) {
         let Some(e) = self.entries.get_mut(&id.0) else {
             return;
         };
-        e.aborted = Some(DropReason::MirrorIncomplete);
+        e.aborted = Some(reason);
         let ns = e.head.physical.clone();
         self.settle(&ns, now);
     }

@@ -192,7 +192,7 @@ fn duplicate_request_ids_dead_letter_both() {
 fn a_broken_mirror_is_dropped_and_its_success_is_a_gap() {
     let mut j = Join::new(limits());
     let m = j.mirror_started(head("a", "t_x")).unwrap();
-    j.mirror_aborted(m, at(1));
+    j.mirror_aborted(m, DropReason::MirrorIncomplete, at(1));
     assert_eq!(labels(&mut j), ["drop mirror_incomplete"]);
     j.outcome(outcome("a", 200), at(2));
     j.tick(at(5_001));
@@ -200,7 +200,7 @@ fn a_broken_mirror_is_dropped_and_its_success_is_a_gap() {
     j.tick(at(5_002));
     assert_eq!(labels(&mut j), ["gap"]);
     // Events for a mirror already gone do nothing.
-    j.mirror_aborted(m, at(3));
+    j.mirror_aborted(m, DropReason::BodyTooLarge, at(3));
     j.mirror_body(m, body("a"), at(3));
     assert!(labels(&mut j).is_empty());
 }

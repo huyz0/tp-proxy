@@ -286,6 +286,20 @@ impl Spool {
         Ok(out)
     }
 
+    /// Make [`Spool::unsent`] start again at `seq` (not before the
+    /// watermark), after a send failed.
+    ///
+    /// # Errors
+    ///
+    /// The segment cannot be read.
+    pub fn rewind(&mut self, seq: u64) -> Result<(), SpoolError> {
+        let seq = seq.clamp(self.acked, self.next);
+        if seq < self.cursor.2 {
+            self.cursor = self.position(seq)?;
+        }
+        Ok(())
+    }
+
     /// Kafka acknowledged record `seq`. Acks may come in any order; the
     /// watermark moves over the acknowledged prefix.
     pub fn ack(&mut self, seq: u64) {

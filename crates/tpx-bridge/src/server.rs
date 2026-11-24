@@ -1,0 +1,167 @@
+//! Wiring: the spool, the tasks, and the three listeners. Each `serve_*`
+//! takes a stream of connections, so the binary passes listener streams
+//! and tier 1 tests pass in-memory duplex streams.
+
+use std::convert::Infallible;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt as _};
+use http_body_util::Full;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
+use tonic::transport::server::Connected;
+use tpx_core::Clock;
+use tpx_core::capture::Producer;
+
+use crate::als::AccessLogs;
+use crate::claim::ClaimStore;
+use crate::config::Config;
+use crate::metrics::Metrics;
+use crate::mirror::Mirrors;
+use crate::pipeline::{Shared, run_builder, run_join, run_sender};
+use crate::spool::Spool;
+
+/// Events in flight from the receivers to the join, at most.
+pub const EVENTS: usize = 4_096;
+
+/// The running pipeline.
+#[derive(Debug)]
+pub struct Bridge {
+    /// The receivers' side.
+    pub mirrors: Mirrors,
+    /// The access-log service.
+    pub access_logs: AccessLogs,
+    /// What the tasks share.
+    pub shared: Shared,
+    /// The join, builder and sender tasks.
+    pub tasks: Vec<JoinHandle<()>>,
+}
+
+impl Bridge {
+    /// Open the spool and start the tasks.
+    ///
+    /// # Errors
+    ///
+    /// The spool cannot be opened.
+    pub fn start<P: Producer + 'static>(
+        config: &Config,
+        producer: Arc<P>,
+        claims: ClaimStore,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, String> {
+        let spool = Spool::open(&config.spool_dir, config.spool())
+            .map_err(|e| format!("spool {}: {e}", config.spool_dir.display()))?;
+        let metrics = Arc::new(Metrics::default());
+        metrics.set("tpx_bridge_spooled_bytes", spool.bytes());
+        let shared = Shared {
+            clock,
+            metrics: Arc::clone(&metrics),
+            spool: Arc::new(Mutex::new(spool)),
+            appended: Arc::new(Notify::new()),
+        };
+        let (events, events_rx) = mpsc::channel(EVENTS);
+        let (records, records_rx) = mpsc::channel(crate::pipeline::BATCH * 4);
+        let tasks = vec![
+            tokio::spawn(run_join(
+                events_rx,
+                config.limits(),
+                shared.clone(),
+                records,
+            )),
+            tokio::spawn(run_builder(
+                records_rx,
+                shared.clone(),
+                config.inline_cap_bytes,
+                claims,
+            )),
+            tokio::spawn(run_sender(producer, shared.clone())),
+        ];
+        Ok(Self {
+            mirrors: Mirrors {
+                events: events.clone(),
+                max_body_bytes: config.max_body_bytes,
+                metrics: Arc::clone(&metrics),
+            },
+            access_logs: AccessLogs { events, metrics },
+            shared,
+            tasks,
+        })
+    }
+}
+
+/// Serve mirrors, HTTP/1.1 or HTTP/2, on every connection `incoming` yields.
+pub async fn serve_mirrors<S, Io>(mut incoming: S, mirrors: Mirrors)
+where
+    S: Stream<Item = io::Result<Io>> + Unpin,
+    Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    while let Some(conn) = incoming.next().await {
+        let Ok(io) = conn else { continue };
+        let mirrors = mirrors.clone();
+        tokio::spawn(async move {
+            let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                let mirrors = mirrors.clone();
+                async move { Ok::<_, Infallible>(mirrors.handle(req).await) }
+            });
+            let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+                .serve_connection(TokioIo::new(io), svc)
+                .await;
+        });
+    }
+}
+
+/// The admin answer for `path`.
+#[must_use]
+pub fn admin_reply(path: &str, metrics: &Metrics) -> (StatusCode, String) {
+    match path {
+        "/metrics" => (StatusCode::OK, metrics.render()),
+        "/ready" => (StatusCode::OK, "ready\n".into()),
+        _ => (StatusCode::NOT_FOUND, String::new()),
+    }
+}
+
+/// Serve `/metrics` and `/ready`.
+pub async fn serve_admin<S, Io>(mut incoming: S, metrics: Arc<Metrics>)
+where
+    S: Stream<Item = io::Result<Io>> + Unpin,
+    Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    while let Some(conn) = incoming.next().await {
+        let Ok(io) = conn else { continue };
+        let metrics = Arc::clone(&metrics);
+        tokio::spawn(async move {
+            let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                let (status, body) = admin_reply(req.uri().path(), &metrics);
+                let mut r = Response::new(Full::new(Bytes::from(body)));
+                *r.status_mut() = status;
+                async move { Ok::<_, Infallible>(r) }
+            });
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(io), svc)
+                .await;
+        });
+    }
+}
+
+/// Serve the access-log gRPC service until `incoming` ends.
+///
+/// # Errors
+///
+/// The gRPC server failed.
+pub async fn serve_access_logs<S, Io>(incoming: S, svc: AccessLogs) -> io::Result<()>
+where
+    S: Stream<Item = io::Result<Io>> + Send + 'static,
+    Io: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
+    Io::ConnectInfo: Clone + Send + Sync + 'static,
+{
+    tonic::transport::Server::builder()
+        .add_service(svc.server())
+        .serve_with_incoming(incoming)
+        .await
+        .map_err(io::Error::other)
+}
