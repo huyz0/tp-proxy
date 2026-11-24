@@ -1,0 +1,49 @@
+# P05 spec: resolver contract, mock resolver, client
+
+Source: [docs/plan/phases/P05-resolver-contract.md](../../plan/phases/P05-resolver-contract.md).
+
+## Problem
+
+P03 fixed the `Resolver` trait the filter calls. Nothing implements it yet over
+the wire. P06 and P07 need three things: a real client for the sidecar that
+fails in the documented way when the sidecar is slow, down or wrong; a fake
+for tier 1 tests; and a mock resolver binary for the Docker tiers. The proto
+the operator implements is a public contract, so it is frozen here.
+
+## Scope
+
+In:
+
+- `proto/tpx/resolver/v1/resolver.proto` with its frozen header, generated at
+  build time by `protox` and `tonic-prost-build` (ADR 0020).
+- `tpx-resolver`: request encoding, response decoding and validation into
+  `tpx-core` types, the gRPC status mapping, and `GrpcResolver`, a tonic client
+  over a Unix socket that implements `Resolver`.
+- `tpx-mock-resolver`: the prefix-driven mock over a Unix socket, with a call
+  counter on a side port.
+- `FakeResolver` in `tpx-testkit`, with the same prefix behaviours.
+- Integration tests over a real socket behind the `integration` feature, and
+  the P05 gate row.
+
+Out:
+
+- Caching, singleflight and `WatchInvalidations` consumption (P06).
+- Calling the client from the filter or the module (P07).
+- Metrics for resolver calls (P07 adds module metrics, ADR 0019).
+
+## Acceptance criteria
+
+`xtask trace` runs on every commit, so each criterion is declared (bold id) in
+the commit that adds its test; until then it is marked pending.
+
+- P05-AC1 (pending, P05.2) Given a response with an empty `key_headers`, when decoded, then it is rejected as `invalid_grant`.
+- P05-AC2 (pending, P05.2) Given `PERMISSION_DENIED`, when mapped, then refused; given `DEADLINE_EXCEEDED` or `UNAVAILABLE`, then unavailable.
+- P05-AC3 (pending, P05.6) Given a resolver that sleeps 200 ms and a 50 ms deadline, when called, then unavailable within 60 ms.
+- P05-AC4 (pending, P05.6) Given the resolver socket absent at startup, when the client starts, then it starts, calls fail as unavailable, and succeed once the socket appears.
+- P05-AC5 (pending, P05.2) Given an `api_key` credential, when the grant is formatted for a log, then the key does not appear.
+- P05-AC6 (pending, P05.5) Given `x-tenant: nokms-acme`, when the mock resolves, then the grant has no `kms`; given `noctx-acme`, then a key and an empty context.
+
+## Decisions made while building
+
+- **Route numbers.** `WRITE = 1` and `QUERY = 2` as the plan gives them, then
+  the rest of the route table in order (ADR 0020).

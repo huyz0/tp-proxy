@@ -1,0 +1,102 @@
+// FROZEN: tpx.resolver.v1 (ADR 0020).
+//
+// This file is a contract between the proxy and a resolver someone else
+// writes. Once a commit depends on it, it changes only by these rules:
+//
+//   1. A field number is never reused and a field is never removed. A field
+//      that is no longer wanted is marked `reserved`, number and name.
+//   2. The zero value of every field is the safe default: an absent field
+//      grants nothing, injects nothing and caches nothing.
+//   3. Additive changes (a new optional field, a new enum value, a new RPC)
+//      stay in v1 and must be safe for a peer that ignores them.
+//   4. Anything else is a breaking change and is a new package,
+//      `tpx.resolver.v2`, served alongside v1 until every resolver moves.
+//
+// The gRPC status mapping is part of the contract: UNAUTHENTICATED,
+// PERMISSION_DENIED, NOT_FOUND and INVALID_ARGUMENT are refusals (403,
+// cached negatively for a few seconds). Every other status, including
+// DEADLINE_EXCEEDED, is unavailability (503, never cached).
+//
+// Every change to this file comes with an ADR in the same commit
+// (docs/standards/contracts.md).
+
+syntax = "proto3";
+package tpx.resolver.v1;
+
+service TenantResolver {
+  rpc Resolve(ResolveRequest) returns (ResolveResponse);
+  // Optional. The proxy keeps working if this is unimplemented.
+  rpc WatchInvalidations(WatchRequest) returns (stream Invalidation);
+}
+
+message Header { string name = 1; bytes value = 2; }
+
+message ResolveRequest {
+  repeated Header headers = 1;        // all request headers, lowercased names
+  string logical_namespace = 2;       // empty for List
+  Route route = 3;
+  string request_id = 4;              // x-request-id, for correlation only
+}
+
+message ResolveResponse {
+  string tenant_id = 1;
+  repeated string key_headers = 2;    // REQUIRED: every header the answer depended on; pseudo-headers
+                                      // such as :authority (Envoy's form of Host) are allowed
+  uint32 fingerprint_ttl_seconds = 3; // bounded by credential expiry
+  Grant grant = 4;
+}
+
+message Grant {
+  string physical_namespace = 1;      // must match [A-Za-z0-9-_.]{1,128}
+  string list_prefix = 2;             // tenant's physical prefix, for List; must not be a prefix of
+                                      // another tenant's (end it with a delimiter, e.g. t_acme__)
+  string region = 3;                  // selects the Envoy cluster
+  Credential upstream = 4;
+  Kms kms = 5;                        // absent: no encryption fields injected
+  Permissions permissions = 6;
+  uint32 ttl_seconds = 7;
+}
+
+message Credential {
+  oneof source {
+    string secret_ref = 1;            // name of a secret Envoy mounts (preferred)
+    bytes api_key = 2;                // held as a non-printable secret
+  }
+}
+
+message Kms {
+  KmsProvider provider = 1;           // UNSPECIFIED is rejected
+  string key_name = 2;                // AWS key ARN or GCP key resource id
+  map<string, string> encryption_context = 3; // empty: context field omitted
+}
+
+enum KmsProvider { KMS_PROVIDER_UNSPECIFIED = 0; AWS = 1; GCP = 2; }
+
+message Permissions {
+  bool allow_delete_namespace = 1;
+  bool allow_patch_metadata = 2;
+  bool allow_copy_and_branch = 3;
+  bool allow_recall = 4;
+}
+
+// One value per row of the route table (docs/product/architecture.md).
+// UNSPECIFIED is never sent; a resolver should refuse it.
+enum Route {
+  ROUTE_UNSPECIFIED = 0;
+  WRITE = 1;
+  QUERY = 2;
+  ASYNC_COPY = 3;
+  EXPLAIN_QUERY = 4;
+  DELETE_NAMESPACE = 5;
+  GET_SCHEMA = 6;
+  UPDATE_SCHEMA = 7;
+  GET_METADATA = 8;
+  PATCH_METADATA = 9;
+  HINT_CACHE_WARM = 10;
+  RECALL = 11;
+  POLL_OPERATION = 12;
+  LIST = 13;
+}
+
+message WatchRequest {}
+message Invalidation { string tenant_id = 1; string logical_namespace = 2; } // empty namespace: whole tenant

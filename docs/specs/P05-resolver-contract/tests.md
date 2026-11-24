@@ -1,0 +1,31 @@
+# P05 test plan
+
+Tier 1 runs in `cargo xtask ci` and drives the client over an in-memory
+duplex stream with Tokio's paused clock: no socket, no port, no real sleep.
+The integration tests bind a real Unix socket in a temporary directory, read
+the wall clock to judge the deadline, and run only with `--features
+integration` from `cargo xtask gate P05`.
+
+| Criterion | Test |
+| --- | --- |
+| P05-AC1 | pending (P05.2) |
+| P05-AC2 | pending (P05.2) |
+| P05-AC3 | pending (P05.6) |
+| P05-AC4 | pending (P05.6) |
+| P05-AC5 | pending (P05.2) |
+| P05-AC6 | pending (P05.5) |
+
+## Rejections named in P05.2
+
+Each is its own case: empty tenant, tenant with a byte outside `!`..`~`, empty
+`key_headers`, a `key_headers` name that is not a header name, no grant, an
+empty or invalid region, an invalid physical namespace, a namespace route
+without a physical namespace, `List` without a list prefix, an invalid list
+prefix, a physical namespace outside the list prefix, no credential, an empty
+`secret_ref`, an empty or non-UTF-8 `api_key`, `kms` with provider
+`UNSPECIFIED` or an unknown number, and `kms` with an empty key name.
+
+## Not tested here
+
+- That Envoy's worker is never blocked by a resolve: P07, on the harness.
+- Resolver latency budgets: P07 and P12, on the harness.
