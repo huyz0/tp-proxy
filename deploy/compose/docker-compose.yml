@@ -28,7 +28,7 @@ services:
     ports: ["8787:8787"]
 
   envoy:
-    image: envoyproxy/envoy:v1.37.0
+    image: mirror.gcr.io/envoyproxy/envoy:v1.37.0
     depends_on: [mock]
     volumes:
       - ./envoy.yaml:/etc/envoy/envoy.yaml:ro

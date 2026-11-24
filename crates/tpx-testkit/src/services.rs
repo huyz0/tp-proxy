@@ -133,19 +133,23 @@ pub fn minifugu() -> Service {
 /// Where Envoy's bootstrap goes; the stock image's `CMD` reads it.
 pub const ENVOY_BOOTSTRAP_PATH: &str = "/etc/envoy/envoy.yaml";
 
+/// Stock Envoy, through Google's Docker Hub mirror.
+pub const STOCK_ENVOY: &str = "mirror.gcr.io/envoyproxy/envoy";
+
 /// Envoy's admin port in every bootstrap from [`crate::envoy`].
 pub const ENVOY_ADMIN_PORT: u16 = 9901;
 
 /// Envoy serving `bootstrap` on `listen_port`, alias `envoy`. With
 /// `module_image` (for example `"tpx-module:dev"`, from `cargo xtask images
-/// module`), that image runs instead of stock `envoyproxy/envoy:v1.37.0`, so
+/// module`; a name without a tag means `:dev`), that image runs instead of
+/// stock Envoy v1.37.0 (from `mirror.gcr.io`, as Docker Hub rate-limits), so
 /// the dynamic module is on its search path. Ready when admin `/ready`
 /// answers.
 #[must_use]
 pub fn envoy(bootstrap: &str, listen_port: u16, module_image: Option<&str>) -> Service {
-    let (image, tag) = module_image
-        .and_then(|i| i.split_once(':'))
-        .unwrap_or(("envoyproxy/envoy", "v1.37.0"));
+    let (image, tag) = module_image.map_or((STOCK_ENVOY, "v1.37.0"), |i| {
+        i.split_once(':').unwrap_or((i, "dev"))
+    });
     let mut s = Service::new(
         image,
         tag,
@@ -217,15 +221,18 @@ mod tests {
     #[test]
     fn envoy_is_stock_unless_a_module_image_is_given() {
         let e = envoy("static_resources: {}", 10000, None);
-        assert_eq!(
-            (e.image.as_str(), e.tag.as_str()),
-            ("envoyproxy/envoy", "v1.37.0")
-        );
+        assert_eq!((e.image.as_str(), e.tag.as_str()), (STOCK_ENVOY, "v1.37.0"));
         assert_eq!(e.files[0].0, ENVOY_BOOTSTRAP_PATH);
         assert_eq!(e.files[0].1, b"static_resources: {}");
         assert_eq!(e.ready, Ready::HttpOn(ENVOY_ADMIN_PORT, "/ready"));
         let m = envoy("x", 10000, Some("tpx-module:dev"));
         assert_eq!((m.image.as_str(), m.tag.as_str()), ("tpx-module", "dev"));
+        let untagged = envoy("x", 10000, Some("tpx-module"));
+        assert_eq!(
+            (untagged.image.as_str(), untagged.tag.as_str()),
+            ("tpx-module", "dev"),
+            "a module image never silently falls back to stock Envoy"
+        );
     }
 
     #[test]

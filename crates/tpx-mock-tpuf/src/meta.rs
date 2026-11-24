@@ -10,7 +10,7 @@ use crate::store::{Namespace, Store};
 use crate::time::rfc3339;
 use crate::write;
 
-/// Default and maximum `page_size` for the list route.
+/// Default `page_size` for the list route; `spec::validate_list` caps it at 1000.
 const PAGE_SIZE: usize = 100;
 
 /// `GET /v2/namespaces/{ns}/metadata`.

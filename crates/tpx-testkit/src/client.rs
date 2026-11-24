@@ -65,8 +65,9 @@ impl Reply {
     }
 }
 
-/// One request, as the client hands it to a [`Transport`].
-#[derive(Debug, Clone, PartialEq)]
+/// One request, as the client hands it to a [`Transport`]. Its `Debug`
+/// redacts the bearer key, so an assertion message never prints it.
+#[derive(Clone, PartialEq)]
 pub struct Request {
     /// The method, uppercase.
     pub method: String,
@@ -138,12 +139,48 @@ impl Transport for Http {
     }
 }
 
-/// A turbopuffer client.
-#[derive(Debug, Clone)]
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("bearer", &self.bearer.as_ref().map(|_| "[redacted]"))
+            .field("body", &self.body)
+            .finish()
+    }
+}
+
+/// A turbopuffer client. Its `Debug` redacts the key.
+#[derive(Clone)]
 pub struct TpufClient {
     base: String,
     api_key: Option<String>,
     transport: Arc<dyn Transport>,
+}
+
+impl std::fmt::Debug for TpufClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TpufClient")
+            .field("base", &self.base)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .finish_non_exhaustive()
+    }
+}
+
+/// `s` percent-encoded for a query value: everything but RFC 3986's
+/// unreserved characters.
+#[must_use]
+pub fn query_value(s: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
 }
 
 impl TpufClient {
@@ -258,7 +295,7 @@ impl TpufClient {
     pub async fn list(&self, prefix: Option<&str>) -> Result<Reply, String> {
         let path = prefix.map_or_else(
             || "/v1/namespaces".to_owned(),
-            |p| format!("/v1/namespaces?prefix={p}"),
+            |p| format!("/v1/namespaces?prefix={}", query_value(p)),
         );
         self.send("GET", &path, None).await
     }

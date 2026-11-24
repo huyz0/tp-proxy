@@ -46,7 +46,7 @@ Out:
 - **P02-AC2** Given a request that violates the OpenAPI schema, when it reaches the mock, then the mock answers 400 with `spec_violation` and records it.
 - **P02-AC3** Given a first write with key K and context C, when a second write sends key K2 or context C2, then the mock answers 400; metadata shows K and C.
 - **P02-AC4** Given namespace `fault-429-x`, when any request targets it, then the mock answers 429.
-- **P02-AC5** Given `MOCK_LATENCY_MS=5`, when 100 queries run, then p50 is between 5 and 6 ms.
+- **P02-AC5** Given `MOCK_LATENCY_MS=5`, when 100 queries run interleaved with 100 against a latency-0 mock, then p50 is at least 5 ms and exceeds the latency-0 p50 by 4.5 to 6 ms.
 - **P02-AC6** Given the minifugu image, when the test client writes and queries a namespace, then the rows come back.
 - **P02-AC7** Given `xtask e2e`, when Docker is absent, then it exits non-zero with a clear message rather than passing vacuously.
 
@@ -62,8 +62,9 @@ Out:
 - The mock image is a static musl binary on `scratch`, built on the host, so
   building it needs no network inside Docker. minifugu needs Rust 1.98, newer
   than the pinned toolchain, so its image is built inside `rust:1.98.0`.
-- Base images come from `mirror.gcr.io`, Google's Docker Hub mirror, because
-  anonymous Docker Hub pulls hit rate limits on shared runners.
+- Base images, stock Envoy included, come from `mirror.gcr.io`, Google's
+  Docker Hub mirror, because anonymous Docker Hub pulls hit rate limits on
+  shared runners.
 
 - The phase file said minifugu answers an unknown write field with 422.
   minifugu 0.2.2 answers 400 `unsupported write field <name>`, checked
@@ -73,9 +74,14 @@ Out:
   timer: tokio's timer rounds up to the next millisecond, which put the
   measured p50 at 6.9 ms for `MOCK_LATENCY_MS=5`. On a thread it lands just
   above 5 ms. Tier 1 switches to tokio's timer so it can pause the clock.
-- Docker has no network aliases through testcontainers, so each container is
-  named `<network>-<alias>` and reached by that name; every test makes its
-  own network, so tests run in parallel.
+- The testkit drives the `docker` CLI rather than testcontainers, which
+  pulls in an unmaintained tar crate (RUSTSEC-2026-0440) that `cargo deny`
+  refuses. Each container is named `<network>-<alias>` and reached by that
+  name; every test makes its own network, so tests run in parallel.
+- The P02 log scan: the Envoy test searches Envoy's and the mock's logs for
+  the API key with `assert_absent`, and its positive control finds the key in
+  the mock's recording. P07 adds the client token and CMEK key name, P09 the
+  Kafka records.
 - Like turbopuffer and minifugu, the mock answers 401 to a request without
   `Authorization: Bearer <key>`. It does not check which key: that is each
   test's assertion, made on the recording.

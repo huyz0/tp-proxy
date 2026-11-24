@@ -129,3 +129,24 @@ async fn the_http_transport_reports_a_refused_connection_as_an_error() {
     };
     assert!(Http::new().unwrap().call(bad).await.is_err());
 }
+
+#[test]
+fn list_prefixes_are_percent_encoded() {
+    assert_eq!(query_value("t_a-b.c~"), "t_a-b.c~");
+    assert_eq!(query_value("a&b=c #+/é"), "a%26b%3Dc%20%23%2B%2F%C3%A9");
+}
+
+#[test]
+fn debug_output_never_prints_the_key() {
+    let c = TpufClient::new("http://t", "tpuf_secret").unwrap();
+    let r = Request {
+        method: "GET".into(),
+        url: "http://t/x".into(),
+        bearer: Some("tpuf_secret".into()),
+        body: None,
+    };
+    for shown in [format!("{c:?}"), format!("{r:?}")] {
+        assert!(!shown.contains("tpuf_secret"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
+    }
+}

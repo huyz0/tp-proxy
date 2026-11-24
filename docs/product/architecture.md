@@ -215,7 +215,7 @@ tp-proxy/
   .githooks/            pre-commit, commit-msg (call xtask)
   .claude/              settings.json (hooks call xtask), agents/quality-reviewer.md
   .agents/skills/       tdd, spec, adr, next-task, review (Agent Skills format)
-  .github/workflows/    ci.yml (xtask ci), e2e.yml (Docker tiers), release.yml
+  .github/workflows/    ci.yml (xtask ci, and the e2e job for the Docker tiers), release.yml
   docs/
     plan/               this plan
     product/            mission.md, architecture.md (living), roadmap.md (phase status)
@@ -236,14 +236,14 @@ tp-proxy/
     tpx-replay/         replayer binary
     tpx-mock-tpuf/      mock turbopuffer server (axum)
     tpx-mock-resolver/  prefix-driven mock resolver (UDS)
-    tpx-testkit/        fakes, Docker harness helpers, golden fixtures
+    tpx-testkit/        Docker harness helpers, test client, log scan
     tpx-bench/          latency summaries and judges (dev only)
     tpx-module-sdk/     Envoy dynamic-module glue (workspace-excluded)
     tpx-module/         the cdylib (workspace-excluded, panic = "abort")
   deploy/
     envoy/              bootstrap configs: module, ext_proc, capture, multi-region
     compose/            local stack: envoy, resolver, bridge, redpanda, minifugu, mock
-    docker/             module image, minifugu image
+    docker/             module, minifugu and mock-tpuf images
   fuzz/                 cargo-fuzz targets for tpx-json and tpx-route
   xtask/                the single task runner: ci, gate, coverage, bench, e2e, images
 ```

@@ -2,8 +2,6 @@
 //! Vector and full-text ranking are not modelled: any other `rank_by` ranks
 //! by `id` ascending, so routing tests still get deterministic rows.
 
-use std::cmp::Ordering;
-
 use serde_json::{Map, Value, json};
 
 use crate::error::ApiError;
@@ -103,10 +101,23 @@ fn rank_rows(hits: &mut [&Doc], rank: &Value) {
     };
     let null = Value::Null;
     hits.sort_by(|a, b| {
-        let o = order(a.get(attr).unwrap_or(&null), b.get(attr).unwrap_or(&null))
-            .unwrap_or(Ordering::Equal);
+        let (x, y) = (a.get(attr).unwrap_or(&null), b.get(attr).unwrap_or(&null));
+        // Values of different kinds order by kind, so the comparator stays a
+        // total order: `sort_by` may panic on one that is not.
+        let o = order(x, y).unwrap_or_else(|| kind(x).cmp(&kind(y)));
         if desc { o.reverse() } else { o }
     });
+}
+
+/// Null, then booleans, numbers, strings, and everything else.
+fn kind(v: &Value) -> u8 {
+    match v {
+        Value::Null => 0,
+        Value::Bool(_) => 1,
+        Value::Number(_) => 2,
+        Value::String(_) => 3,
+        Value::Array(_) | Value::Object(_) => 4,
+    }
 }
 
 /// The attributes a row carries: `id`, plus `include_attributes` (`true` for
@@ -254,5 +265,35 @@ mod tests {
         ] {
             assert_eq!(run(&ns, &q).unwrap_err().status.as_u16(), 400, "{q}");
         }
+    }
+
+    #[test]
+    fn ranking_mixed_kinds_is_a_total_order() {
+        let docs: Vec<Doc> = (0..40)
+            .map(|i| {
+                let v = match i % 4 {
+                    0 => json!(i),
+                    1 => json!(format!("s{i}")),
+                    2 => json!(i % 3 == 0),
+                    _ => json!([i]),
+                };
+                json!({"id": i, "v": v}).as_object().unwrap().clone()
+            })
+            .chain(std::iter::once(
+                json!({"id": 99}).as_object().unwrap().clone(),
+            ))
+            .collect();
+        let mut hits: Vec<&Doc> = docs.iter().collect();
+        rank_rows(&mut hits, &json!(["v", "asc"]));
+        let kinds: Vec<u8> = hits
+            .iter()
+            .map(|d| kind(d.get("v").unwrap_or(&Value::Null)))
+            .collect();
+        assert!(kinds.is_sorted(), "{kinds:?}");
+        assert_eq!(
+            hits[0]["id"], 99,
+            "a missing attribute ranks as null, first"
+        );
+        assert_eq!(hits[1]["v"], json!(false));
     }
 }

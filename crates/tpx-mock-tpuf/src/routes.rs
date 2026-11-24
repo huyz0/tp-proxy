@@ -85,7 +85,7 @@ pub fn classify(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["v2", "namespaces", n, "query"]) => Route::Query(ns(n)?),
         ("POST", ["v2", "namespaces", n, "explain_query"]) => Route::ExplainQuery(ns(n)?),
         ("POST", ["v2", "namespaces", n, "async"]) => Route::AsyncCopy(ns(n)?),
-        ("GET", ["v2", "namespaces", n, "metadata"]) => Route::GetMetadata(ns(n)?),
+        ("GET", ["v1" | "v2", "namespaces", n, "metadata"]) => Route::GetMetadata(ns(n)?),
         ("PATCH", ["v1", "namespaces", n, "metadata"]) => Route::PatchMetadata(ns(n)?),
         ("GET", ["v1", "namespaces", n, "schema"]) => Route::GetSchema(ns(n)?),
         ("POST", ["v1", "namespaces", n, "schema"]) => Route::UpdateSchema(ns(n)?),
@@ -130,6 +130,11 @@ mod tests {
             (
                 "GET",
                 "/v2/namespaces/a/metadata",
+                Route::GetMetadata("a".into()),
+            ),
+            (
+                "GET",
+                "/v1/namespaces/a/metadata",
                 Route::GetMetadata("a".into()),
             ),
             (

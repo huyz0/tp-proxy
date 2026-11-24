@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tpx_testkit::envoy::proxy_bootstrap;
 use tpx_testkit::services::{envoy, minifugu, mock_tpuf};
-use tpx_testkit::{Network, TpufClient, start};
+use tpx_testkit::{Network, TpufClient, assert_absent, start};
 
 const KEY: &str = "tpuf_test_key";
 
@@ -55,28 +55,43 @@ async fn p02_ac6_minifugu_returns_the_rows_the_client_wrote() {
 #[ignore = "docker: cargo xtask e2e mocks"]
 #[allow(clippy::disallowed_methods)] // measuring real latency is the point
 async fn p02_ac5_mock_latency_sets_the_query_p50_in_the_container() {
+    // A latency-0 mock, queried in turn with the slow one, carries the same
+    // host, docker-proxy and contention cost, so the difference is what
+    // MOCK_LATENCY_MS adds, even while other tests start containers.
     let net = Network::create("ac5").await.unwrap();
-    let m = start(mock_tpuf().with_env("MOCK_LATENCY_MS", "5"), &net)
+    let slow = start(mock_tpuf().with_env("MOCK_LATENCY_MS", "5"), &net)
         .await
         .unwrap();
-    let c = TpufClient::new(&m.url().await.unwrap(), KEY).unwrap();
-    c.write("ns", &json!({"upsert_rows": [{"id": 1}]}))
-        .await
-        .unwrap()
-        .ok()
-        .unwrap();
+    let base = start(mock_tpuf().with_alias("base"), &net).await.unwrap();
     let q = json!({"rank_by": ["id", "asc"]});
-    let mut samples = Vec::new();
-    for _ in 0..100 {
-        let t = Instant::now();
-        assert_eq!(c.query("ns", &q).await.unwrap().status, 200);
-        samples.push(t.elapsed());
+    let mut clients = Vec::new();
+    for m in [&slow, &base] {
+        let c = TpufClient::new(&m.url().await.unwrap(), KEY).unwrap();
+        c.write("ns", &json!({"upsert_rows": [{"id": 1}]}))
+            .await
+            .unwrap()
+            .ok()
+            .unwrap();
+        clients.push(c);
     }
-    samples.sort();
-    let p50 = samples[50];
+    let mut samples = [Vec::new(), Vec::new()];
+    for _ in 0..100 {
+        for (c, s) in clients.iter().zip(samples.iter_mut()) {
+            let t = Instant::now();
+            assert_eq!(c.query("ns", &q).await.unwrap().status, 200);
+            s.push(t.elapsed());
+        }
+    }
+    let [p50, base_p50] = samples.map(|mut s| {
+        s.sort();
+        s[50]
+    });
+    let added = p50.saturating_sub(base_p50);
     assert!(
-        p50 >= Duration::from_millis(5) && p50 < Duration::from_millis(6),
-        "p50 {p50:?}"
+        p50 >= Duration::from_millis(5)
+            && added >= Duration::from_micros(4500)
+            && added < Duration::from_millis(6),
+        "p50 {p50:?}, latency-0 p50 {base_p50:?}, added {added:?}"
     );
 }
 
@@ -101,6 +116,12 @@ async fn stock_envoy_forwards_to_the_mock_and_the_recording_shows_it() {
     assert!(has("x-request-id"), "Envoy adds a request id: {headers:?}");
     assert!(headers.contains(&json!(["authorization", format!("Bearer {KEY}")])));
     assert_eq!(rec[0]["body"]["upsert_rows"][0]["id"], 7);
+    // The key never reaches either log. The positive control: the same scan
+    // finds it in the mock's recording, which holds it by design.
+    let recording = serde_json::to_string(&rec).unwrap();
+    assert!(assert_absent("recording", &recording, &[KEY]).is_err());
+    assert_absent("envoy log", &e.logs().await.unwrap(), &[KEY]).unwrap();
+    assert_absent("mock log", &m.logs().await.unwrap(), &[KEY]).unwrap();
 }
 
 #[tokio::test]

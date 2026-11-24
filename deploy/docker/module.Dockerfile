@@ -13,7 +13,7 @@
 # 2.36) can produce a module the stock image refuses to load (P01 findings).
 # The image build itself is not yet run in CI (spikes/p01-envoy/FINDINGS.md,
 # "Image build"); the first step below prints the builder's glibc.
-FROM envoyproxy/envoy:v1.37.0 AS build
+FROM mirror.gcr.io/envoyproxy/envoy:v1.37.0 AS build
 RUN ldd --version | head -1
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl build-essential clang libclang-dev git \
@@ -40,7 +40,7 @@ RUN --mount=type=secret,id=cacert,required=false \
     if [ -f /run/secrets/cacert ]; then export CARGO_HTTP_CAINFO=/run/secrets/cacert; fi; \
     cargo build --release && cp target/release/lib${LIB}.so /lib${LIB}.so
 
-FROM envoyproxy/envoy:v1.37.0
+FROM mirror.gcr.io/envoyproxy/envoy:v1.37.0
 ARG LIB=tpx_module
 COPY --from=build /lib${LIB}.so /usr/local/lib/lib${LIB}.so
 ENV ENVOY_DYNAMIC_MODULES_SEARCH_PATH=/usr/local/lib

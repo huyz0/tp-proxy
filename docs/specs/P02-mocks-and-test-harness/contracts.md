@@ -70,9 +70,14 @@ impl Service {
 }
 
 // containers: start on a per-test network, wait until ready
-pub fn network_name(test: &str) -> String;
-pub async fn start(service: Service, network: &str) -> Result<Running, String>;
-impl Running {
+pub fn network_name(test: &str) -> String;        // "tpx-<test>-<pid>-<n>"
+impl Network {                                    // removed on drop
+    pub async fn create(test: &str) -> Result<Self, String>;
+    pub async fn create_with(test: &str, program: &[&str]) -> Result<Self, String>; // another docker CLI
+    pub fn name(&self) -> &str;
+}
+pub async fn start(service: Service, network: &Network) -> Result<Running, String>;
+impl Running {                                    // removed on drop
     pub fn internal_addr(&self) -> String;           // "<network>-<alias>:<port>"
     pub async fn url(&self) -> Result<String, String>;          // from the host
     pub async fn url_on(&self, port: u16) -> Result<String, String>;
@@ -95,7 +100,13 @@ pub struct Reply { pub status: u16, pub headers: Vec<(String, String)>, pub body
 
 // envoy
 pub fn proxy_bootstrap(listen_port: u16, upstream: &str) -> Result<String, String>;
+
+// scan: pair every call with a positive control
+pub fn assert_absent(label: &str, text: &str, needles: &[&str]) -> Result<(), String>;
 ```
+
+`TpufClient` and `Request` print `[redacted]` for the key in `Debug`.
+`list` percent-encodes the prefix.
 
 `Err` from `send` means the request did not complete; an error status is an
 `Ok` reply.
@@ -107,3 +118,18 @@ pub fn proxy_bootstrap(listen_port: u16, upstream: &str) -> Result<String, Strin
 | `cargo xtask images minifugu\|mock-tpuf` | Build `tpx-minifugu:0.2.2` or `tpx-mock-tpuf:dev`. With `TPX_BUILD_CA_CERT` set, every image build uses the host network, the proxy variables and that CA. |
 | `cargo xtask e2e [mocks\|capture] [--no-build]` | Exit 1 before anything runs when `docker info` fails. Otherwise build each tier's images and run its `#[ignore]`d test target with `--ignored`. No tier: all of them. |
 | `cargo xtask gate P02` | `ci`, coverage of `tpx-mock-tpuf` and `tpx-testkit`, `e2e mocks`, every P02 criterion traced. |
+
+## Known limits
+
+Each is fine for P02's tests and is named here so the phase that needs more
+does not find it by surprise.
+
+- The mock serves HTTP/1.1 only. Architecture step 4 has the proxy speak
+  HTTP/2 to turbopuffer; P07 adds h2c to the mock before testing that leg.
+- The fixed latency sleeps on tokio's blocking pool (512 threads by default),
+  so above that concurrency requests queue and the latency grows. A
+  concurrency sweep past 512 raises `max_blocking_threads` first.
+- An accept error (for example `EMFILE`) ends the mock's server.
+- A body over 256 MiB gets 413 and is not recorded.
+- `start` writes container files through the system temp directory; once a
+  bootstrap carries a secret (P07), that moves to a private temp directory.

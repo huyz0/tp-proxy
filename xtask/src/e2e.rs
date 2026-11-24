@@ -213,6 +213,30 @@ mod tests {
         }
     }
 
+    /// A tier whose target holds no ignored test would pass with nothing
+    /// run, and one with an unignored test would need Docker in tier 1.
+    #[test]
+    fn every_tier_target_holds_only_ignored_tests_and_at_least_one() {
+        let root = crate::proc::workspace_root();
+        for t in TIERS {
+            let file = root
+                .join("crates")
+                .join(t.package)
+                .join("tests")
+                .join(format!("{}.rs", t.test));
+            let text = std::fs::read_to_string(&file).unwrap();
+            let tests = text.matches("#[tokio::test").count() + text.matches("#[test]").count();
+            let ignored = text.matches("#[ignore = \"docker").count();
+            assert!(tests > 0, "{}: no tests", file.display());
+            assert_eq!(
+                tests,
+                ignored,
+                "{}: every test is a Docker test",
+                file.display()
+            );
+        }
+    }
+
     #[test]
     fn docker_probe_fails_cleanly_when_docker_is_missing_or_down() {
         // Whatever this machine has, the probe answers without panicking,

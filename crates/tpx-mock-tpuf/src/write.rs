@@ -193,7 +193,7 @@ fn rows(row_list: &Value, columns: &Value) -> Result<Vec<Doc>, ApiError> {
     let Some(cols) = columns.as_object() else {
         return Ok(out);
     };
-    let n = cols["id"].as_array().map_or(0, Vec::len);
+    let n = cols.get("id").and_then(Value::as_array).map_or(0, Vec::len);
     for (k, v) in cols {
         if v.as_array().map(Vec::len) != Some(n) {
             return Err(ApiError::bad_request(format!(

@@ -7,6 +7,7 @@
 //! - [`client`]: [`TpufClient`], a thin reqwest client for the turbopuffer
 //!   API and the mock's `/_mock/*` routes.
 //! - [`envoy`]: bootstraps for a stock Envoy in front of a test upstream.
+//! - [`scan`]: [`assert_absent`], the secret scan over captured logs.
 //!
 //! `FakeClock`, `FakeActions` and `InMemoryProducer` land with the traits
 //! they fake (P03, P07, P09). Docker tests are `#[ignore]`d and run through
@@ -15,8 +16,10 @@
 pub mod client;
 pub mod containers;
 pub mod envoy;
+pub mod scan;
 pub mod services;
 
 pub use client::{Reply, Request, TpufClient, Transport};
 pub use containers::{Network, Running, network_name, start};
+pub use scan::assert_absent;
 pub use services::Service;
