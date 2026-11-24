@@ -9,6 +9,7 @@ mod ci;
 mod commit_msg;
 mod coverage;
 mod crypto;
+mod fuzz;
 mod gates;
 mod images;
 mod metadata;
@@ -45,7 +46,9 @@ usage: cargo xtask <command>
   bench               instruction counts for the hot-path cases, recorded
   images <module|probe>
                       build the module image (or the P01 probe image)
-  e2e | perf | fuzz | mutants
+  fuzz [target] [--seconds N]
+                      the cargo-fuzz targets in fuzz/, 60 s each by default
+  e2e | perf | mutants
                       not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
@@ -54,7 +57,6 @@ usage: cargo xtask <command>
 const STUBS: &[(&str, &str)] = &[
     ("e2e", "P02 (Docker tiers)"),
     ("perf", "P07 (three-leg latency harness)"),
-    ("fuzz", "P04 (tpx-json, then a tpx-route target)"),
     ("mutants", "P12"),
 ];
 
@@ -121,6 +123,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
         }
         ["images", name] => images::build(root, name),
+        ["fuzz", rest @ ..] => fuzz::run(root, &fuzz::parse(rest)?),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;
             tests_kept_staged(root, file)
