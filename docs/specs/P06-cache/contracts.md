@@ -44,3 +44,18 @@ pub enum Lookup {
 `(tenant, namespace)` and the fingerprint for the answer's `key_headers`
 under the request's values; it is what a resolve does with an answer, public
 so benches and tests can fill a cache directly.
+
+## Resolving a miss
+
+```rust
+impl Cache {
+    pub async fn resolve<R: Resolver>(&self, resolver: &R, req: ResolveRequest)
+        -> Result<Arc<CachedGrant>, ResolveError>; // Send; singleflight per key
+}
+```
+
+The key is the namespace plus the values of the union of every set seen.
+One caller leads; the rest wait on a `tokio::sync::watch` and then re-read
+the cache. A follower returns the leader's error only for
+`Unavailable::DeadlineExceeded` or `Unavailable::NotConnected`. Dropping the
+leader's future wakes every follower, and one claims the key again.

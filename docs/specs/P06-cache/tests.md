@@ -6,8 +6,8 @@ Tokio's paused clock where a resolve must wait. No socket, no real sleep.
 
 | Criterion | Test |
 | --- | --- |
-| P06-AC1 | pending |
-| P06-AC2 | pending |
+| P06-AC1 | `flight::tests::p06_ac1_a_thousand_concurrent_misses_cost_one_resolve` |
+| P06-AC2 | `flight::tests::p06_ac2_a_dropped_leader_hands_over_and_no_follower_hangs` |
 | P06-AC3 | `fingerprint::tests::p06_ac3_named_headers_change_the_fingerprint_and_others_do_not` |
 | P06-AC4 | pending |
 | P06-AC5 | pending |

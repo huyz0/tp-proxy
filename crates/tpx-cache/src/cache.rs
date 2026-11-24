@@ -157,6 +157,7 @@ pub(crate) struct Inner {
     pub(crate) fingerprints: Sharded<FpKey, Arc<GrantKey>>,
     pub(crate) grants: Sharded<Arc<GrantKey>, GrantEntry>,
     pub(crate) evictions: AtomicU64,
+    pub(crate) flights: crate::flight::Flights,
     hasher: RandomState,
 }
 
@@ -187,6 +188,7 @@ impl Cache {
                 fingerprints: Sharded::new(config.capacity),
                 grants: Sharded::new(config.capacity),
                 evictions: AtomicU64::new(0),
+                flights: crate::flight::Flights::default(),
                 hasher: RandomState::new(),
             }),
         }

@@ -1817,6 +1817,7 @@ name = "tpx-cache"
 version = "0.0.0"
 dependencies = [
  "sha2",
+ "tokio",
  "tpx-core",
  "tpx-testkit",
 ]

@@ -4,6 +4,7 @@
 
 mod cache;
 mod fingerprint;
+mod flight;
 mod shard;
 
 pub use cache::{Cache, CacheConfig, CachedGrant, Lookup};

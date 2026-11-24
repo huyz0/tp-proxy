@@ -31,8 +31,8 @@ Out:
 `xtask trace` runs on every commit, so each criterion is declared (bold id) in
 the commit that adds its test; until then it is marked pending.
 
-- P06-AC1 (pending) Given 1,000 concurrent lookups for one uncached key, when resolved through a counting `FakeResolver`, then exactly one resolve happens and all 1,000 get the grant.
-- P06-AC2 (pending) Given a leader whose future is dropped mid-resolve, when followers wait, then one becomes the next leader and none hangs.
+- **P06-AC1** Given 1,000 concurrent lookups for one uncached key, when resolved through a counting `FakeResolver`, then exactly one resolve happens and all 1,000 get the grant.
+- **P06-AC2** Given a leader whose future is dropped mid-resolve, when followers wait, then one becomes the next leader and none hangs.
 - **P06-AC3** Given two requests that differ only in a header named in `key_headers`, when looked up, then they get different fingerprints; differing only in an unnamed header, then the same.
 - P06-AC4 (pending) Given a grant past `fresh_until` but before `stale_until`, when looked up, then it is returned immediately and exactly one background refresh starts.
 - P06-AC5 (pending) Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.

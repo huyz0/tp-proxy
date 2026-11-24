@@ -11,9 +11,11 @@ publish.workspace = true
 [dependencies]
 tpx-core.workspace = true
 sha2.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 tpx-testkit.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 
 [lints]
 workspace = true
