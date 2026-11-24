@@ -16,5 +16,6 @@ P04.5 and P04.6 follow as P04.2 and P04.3.
 | P04.2 | cargo-fuzz targets and `xtask fuzz`: no panic on any input; for valid input, output parses and equals input plus the insertion (plan P04.5) | done |
 | P04.3 | Benches: instructions per KiB for pass-through and for insertion, the write-scan budget, the P04 gate row (plan P04.6) | done |
 | P04.4 | Review: redacting `Debug` on `Scanner` and `Output`, empty insertion, fuzzing the rewrite rules and duplicate keys in order, bench bodies all validated, doc claims narrowed to what the code checks | done |
+| P04.5 | `xtask fuzz` builds for the toolchain's host, since a prebuilt cargo-fuzz defaults to musl, and reports a build failure as one | done |
 
 The spec, contracts and test plan land with P04.1.

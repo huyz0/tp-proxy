@@ -37,6 +37,14 @@ pub fn targets(manifest: &str) -> Vec<String> {
     out
 }
 
+/// The `host:` triple from `rustc -vV`.
+pub fn host_triple(version: &str) -> Option<&str> {
+    version
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .map(str::trim)
+}
+
 /// What `xtask fuzz` was asked for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request<'a> {
@@ -86,8 +94,18 @@ pub fn run(root: &Path, req: &Request<'_>) -> Outcome {
     if capture(root, "cargo", &["fuzz", "--version"]).is_err() {
         return Err("fuzz: cargo-fuzz not found (cargo install cargo-fuzz)".into());
     }
+    // cargo-fuzz defaults to the target it was itself built for, which for a
+    // prebuilt binary is musl; build for the toolchain's host instead.
+    let host = host_triple(&capture(root, "rustc", &["-vV"])?)
+        .ok_or("fuzz: `rustc -vV` names no host")?
+        .to_owned();
+    let env = [("RUSTC_BOOTSTRAP", "1")];
     let time = format!("-max_total_time={}", req.seconds);
     for t in chosen {
+        let common = ["--sanitizer", "none", "--target", host.as_str()];
+        let mut build = vec!["fuzz", "build", t];
+        build.extend(common);
+        spawn(&dir, "cargo", &build, &env).map_err(|e| format!("fuzz: {t} did not build\n{e}"))?;
         let corpus = format!("corpus/{t}");
         std::fs::create_dir_all(dir.join(&corpus)).map_err(|e| format!("fuzz: {e}"))?;
         spawn(
@@ -99,13 +117,15 @@ pub fn run(root: &Path, req: &Request<'_>) -> Outcome {
                 t,
                 "--sanitizer",
                 "none",
+                "--target",
+                &host,
                 &corpus,
                 "seeds",
                 "--",
                 &time,
                 "-dict=json.dict",
             ],
-            &[("RUSTC_BOOTSTRAP", "1")],
+            &env,
         )
         .map_err(|e| {
             format!("fuzz: {t} found a failure; the input is in fuzz/artifacts/{t}/\n{e}")
@@ -126,6 +146,13 @@ mod tests {
         assert_eq!(targets(m), ["a", "b"]);
         let real = targets(&read(&workspace_root().join("fuzz/Cargo.toml")).unwrap());
         assert_eq!(real, ["scan_any", "scan_roundtrip"]);
+    }
+
+    #[test]
+    fn the_host_triple_comes_from_rustc() {
+        let v = "rustc 1.97.0 (2d8144b78 2026-07-07)\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.0\n";
+        assert_eq!(host_triple(v), Some("x86_64-unknown-linux-gnu"));
+        assert_eq!(host_triple("rustc 1.97.0"), None);
     }
 
     #[test]
