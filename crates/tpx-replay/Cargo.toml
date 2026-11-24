@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
 # Claim-checked bodies: the filesystem, S3 and GCS, read by URL, the same
 # library the bridge writes them with.
 object_store = { version = "0.14", default-features = false, features = ["fs", "aws", "gcp"] }
@@ -17,13 +20,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { workspace = true }
 thiserror = "2"
+tokio = { workspace = true, features = ["rt", "time", "net"] }
 tpx-core.workspace = true
 tpx-json.workspace = true
 url = "2"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "io-util", "net"] }
+tpx-route.workspace = true
 tempfile.workspace = true
 
 [lints]

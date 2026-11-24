@@ -2735,6 +2735,9 @@ name = "tpx-replay"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "object_store",
  "proptest",
  "serde",
@@ -2745,6 +2748,7 @@ dependencies = [
  "tokio",
  "tpx-core",
  "tpx-json",
+ "tpx-route",
  "url",
 ]
 
