@@ -370,3 +370,23 @@ fn p08_judges_the_cmek_budget_after_the_write_tier_records_it() {
         .position(|c| matches!(c, Check::CmekWrite { p50_us: 500 }));
     assert!(e2e.is_some() && e2e < cmek, "{checks:?}");
 }
+
+#[test]
+fn p11_compares_the_backends_after_both_perf_tiers_and_needs_both_records() {
+    let checks = GATES.iter().find(|(p, _)| *p == "P11").unwrap().1;
+    let e2e = checks.iter().position(|c| {
+        matches!(c, Check::E2e(t) if t.contains(&"perf --backend extproc") && t.contains(&"perf"))
+    });
+    let cmp = checks
+        .iter()
+        .position(|c| matches!(c, Check::BackendComparison));
+    assert!(e2e.is_some() && e2e < cmp, "{checks:?}");
+    let dir = tempfile::tempdir().unwrap();
+    let rec =
+        |leg| format!(r#"{{"envoy":{{"p50_us":9,"p99_us":9}},"{leg}":{{"p50_us":9,"p99_us":9}}}}"#);
+    write(dir.path(), crate::bench::THREE_LEG, &rec("module"));
+    let err = backend_comparison(dir.path()).unwrap_err();
+    assert!(err.contains("three-leg-extproc.json is missing"), "{err}");
+    write(dir.path(), crate::bench::THREE_LEG_EXTPROC, &rec("extproc"));
+    assert!(backend_comparison(dir.path()).is_ok());
+}

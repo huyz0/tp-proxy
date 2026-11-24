@@ -90,3 +90,23 @@ Out:
 - **One config for both backends.** The binary reads the module's filter
   config JSON from `--config`; `runtime_threads` sizes the service's
   runtime, which here runs every stream rather than only resolves.
+
+## Measured: the backend comparison
+
+The `perf` tier's three-leg method on each backend, 2,000 interleaved cache
+hits per leg on this sandbox (one Docker host, 2026-11-24). The two runs are
+separate stacks, so compare each brain with its own Envoy-alone leg:
+
+| Backend | Envoy alone p50 / p99 | With the brain p50 / p99 | Added p50 / p99 |
+| --- | --- | --- | --- |
+| module | 703 / 1,762 us | 739 / 2,011 us | 36 / 249 us |
+| ext_proc | 818 / 2,166 us | 1,321 / 3,507 us | 503 / 1,341 us |
+
+ext_proc costs about half a millisecond more per request than the module:
+a gRPC stream over a Unix socket per request, and one round trip per
+message Envoy sends. That is the price of crash isolation and an
+independent deploy; the module stays the default and the one with a
+latency budget (`ThreeLeg`). The gate records the comparison
+(`Check::BackendComparison`) rather than budgeting ext_proc. P12 can
+profile the service's share (the musl allocator, the single runtime thread,
+tonic's per-stream setup) before deciding whether ext_proc gets a budget.

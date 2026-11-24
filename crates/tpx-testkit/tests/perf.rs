@@ -14,7 +14,7 @@ mod stack;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use stack::{CLIENT_TOKEN, up};
+use stack::{Backend, CLIENT_TOKEN, up};
 
 async fn query(
     http: &reqwest::Client,
@@ -210,13 +210,19 @@ fn percentile(sorted: &[Duration], p: usize) -> u64 {
 }
 
 /// The three-leg method: direct to the mock, Envoy alone, Envoy with the
-/// module on a cache hit, interleaved on warm connections so each leg sees
-/// the same host noise. Writes `target/perf/three-leg.json` for the gate.
+/// brain on a cache hit, interleaved on warm connections so each leg sees
+/// the same host noise. Writes `target/perf/three-leg.json` for the gate,
+/// or `three-leg-extproc.json` on the ext_proc backend, whose third leg is
+/// `extproc` (P11.5), for the backend comparison.
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e perf"]
 async fn three_leg_latency_of_a_cache_hit_is_recorded() {
     const N: usize = 2000;
     let s = up("legs", true).await;
+    let (leg, file) = match s.backend {
+        Backend::Module => ("module", "three-leg.json"),
+        Backend::ExtProc => ("extproc", "three-leg-extproc.json"),
+    };
     let direct = s.mock.url().await.unwrap();
     let plain = s.plain.clone().unwrap();
     let mock = s.direct_mock().await;
@@ -230,7 +236,7 @@ async fn three_leg_latency_of_a_cache_hit_is_recorded() {
     let legs: [(&str, &str, &str, Option<&str>); 3] = [
         ("direct", &direct, "ns", None),
         ("envoy", &plain, "ns", None),
-        ("module", &s.proxy, "ns", Some("region-b-leg")),
+        (leg, &s.proxy, "ns", Some("region-b-leg")),
     ];
     let clients: Vec<_> = legs.iter().map(|_| reqwest::Client::new()).collect();
     let mut samples: Vec<Vec<Duration>> = (0..3).map(|_| Vec::with_capacity(N)).collect();
@@ -256,5 +262,5 @@ async fn three_leg_latency_of_a_cache_hit_is_recorded() {
     eprintln!("three-leg: {text}");
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/perf");
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(format!("{dir}/three-leg.json"), text).unwrap();
+    std::fs::write(format!("{dir}/{file}"), text).unwrap();
 }

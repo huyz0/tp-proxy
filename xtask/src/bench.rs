@@ -144,6 +144,10 @@ pub fn three_leg(root: &Path, p50_budget: u64, p99_budget: u64) -> Outcome {
     }
 }
 
+/// Where the `perf` tier writes the same record on the ext_proc backend,
+/// whose third leg is `extproc` (P11.5).
+pub const THREE_LEG_EXTPROC: &str = "target/perf/three-leg-extproc.json";
+
 /// Where the `write` tier records the latency a key adds to a 1 MiB write
 /// (P08-AC9).
 pub const CMEK_WRITE: &str = "target/perf/cmek-write.json";
@@ -167,7 +171,10 @@ pub fn cmek_write(root: &Path, p50_budget: u64) -> Outcome {
 }
 
 /// A latency record's reader: `get(leg, percentile)` in microseconds.
-fn legs(root: &Path, file: &str) -> Result<impl Fn(&str, &str) -> Result<u64, String>, String> {
+pub(crate) fn legs(
+    root: &Path,
+    file: &str,
+) -> Result<impl Fn(&str, &str) -> Result<u64, String>, String> {
     let path = root.join(file);
     if !path.is_file() {
         return Err(format!(
