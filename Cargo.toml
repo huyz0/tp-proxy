@@ -41,6 +41,22 @@ tpx-resolver = { path = "crates/tpx-resolver" }
 tpx-testkit = { path = "crates/tpx-testkit" }
 tpx-bench = { path = "crates/tpx-bench" }
 
+# The resolver contract (P05). No TLS features anywhere: the resolver is a
+# sidecar on a Unix socket, and crypto-free holds the Envoy-side graph to it.
+bytes = "1.10"
+prost = "0.14"
+tonic = { version = "0.14", default-features = false }
+tonic-prost = "0.14"
+tonic-prost-build = { version = "0.14", default-features = false }
+protox = "0.10"
+tokio = { version = "1", default-features = false }
+tower = { version = "0.5", default-features = false }
+hyper = { version = "1", default-features = false }
+hyper-util = { version = "0.1", default-features = false }
+http-body-util = "0.1"
+tokio-stream = { version = "0.1", default-features = false }
+tempfile = "3"
+
 # A panic in the dynamic module crashes an Envoy worker, so library code is
 # panic-free and every crate opts in with `[lints] workspace = true`.
 [workspace.lints.rust]

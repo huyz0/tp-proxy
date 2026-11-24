@@ -32,7 +32,7 @@ when Docker is absent rather than passing vacuously.
 - **Fakes, not mocks.** Working in-memory implementations (`FakeResolver`,
   `FakeClock`, `FakeActions`, `InMemoryProducer`) live beside or below the
   trait they fake, and land in the same commit as the trait (`FakeClock`
-  with `Clock` in `tpx-core`, P03). A fake
+  with `Clock` in `tpx-core`, P03; `FakeResolver` in `tpx-testkit`, P05). A fake
   behaves like the real thing; a mock that only counts calls passes while the
   integration is broken.
 - **No wall clock in tier 1.** Use `FakeClock` or `tokio::time::pause`. No

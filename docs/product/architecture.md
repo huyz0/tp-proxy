@@ -236,7 +236,7 @@ tp-proxy/
     tpx-replay/         replayer binary
     tpx-mock-tpuf/      mock turbopuffer server (axum)
     tpx-mock-resolver/  prefix-driven mock resolver (UDS)
-    tpx-testkit/        Docker harness helpers, test client, log scan
+    tpx-testkit/        Docker harness helpers, test client, log scan, FakeResolver
     tpx-bench/          latency summaries and judges (dev only)
     tpx-module-sdk/     Envoy dynamic-module glue (workspace-excluded)
     tpx-module/         the cdylib (workspace-excluded, panic = "abort")
