@@ -9,6 +9,7 @@
 mod actions;
 mod config;
 pub mod fake;
+mod filter;
 mod headers;
 
 pub use actions::{
@@ -16,4 +17,7 @@ pub use actions::{
     route_label,
 };
 pub use config::{ConfigError, FilterConfig, Settings};
+pub use filter::{
+    Brain, CLUSTER_HEADER, Filter, LOGICAL_HEADER, OWN_PREFIX, PHYSICAL_HEADER, TENANT_HEADER,
+};
 pub use headers::RequestHeaders;
