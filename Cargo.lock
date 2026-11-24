@@ -371,6 +371,7 @@ dependencies = [
 name = "tpx-route"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "tpx-core",
 ]
 

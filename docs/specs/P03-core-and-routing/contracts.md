@@ -185,3 +185,20 @@ impl ErrorCode {
     pub const fn message(self) -> &'static str; // fixed text, never request data
 }
 ```
+
+## `tpx-route`
+
+```rust
+pub struct Classified {
+    pub route: Route,
+    pub namespace: Option<LogicalNamespace>, // None only for List
+    pub operation: Option<OperationToken>,   // PollOperation only
+}
+/// `path` is `:path` with its query. None means a local 404.
+pub fn classify(method: &str, path: &str) -> Option<Classified>;
+```
+
+Matching is exact and case-sensitive on method and segments, with no
+decoding. A `%`, `.` or `..` as a namespace, an empty segment, a trailing
+slash, a `#` or an extra segment gives `None`. `GetMetadata` is accepted on
+`/v1/` and `/v2/`.
