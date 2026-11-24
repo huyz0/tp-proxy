@@ -11,11 +11,11 @@ use tpx_cache::{Cache, CachedGrant, Lookup};
 use tpx_core::{
     Clock, Credential, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, Timestamp,
 };
+use tpx_json::Rules;
 use tpx_route::{Classified, classify, local_reply};
 
-use crate::actions::{
-    BodyStatus, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn,
-};
+use crate::actions::{CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
+use crate::body::Body;
 use crate::{RequestHeaders, Settings};
 
 /// Set on the forwarded request for the access log and the mirror. Never
@@ -48,6 +48,8 @@ pub struct Brain<R> {
     spawner: Arc<dyn Spawn>,
     clock: Arc<dyn Clock>,
     pub(crate) settings: Settings,
+    /// What a scanned body may not carry and which sources it maps.
+    pub(crate) rules: Arc<Rules>,
 }
 
 impl<R> std::fmt::Debug for Brain<R> {
@@ -71,6 +73,7 @@ impl<R: Resolver + 'static> Brain<R> {
             spawner,
             clock,
             settings,
+            rules: Arc::new(Rules::turbopuffer_write()),
         })
     }
 
@@ -86,6 +89,7 @@ impl<R: Resolver + 'static> Brain<R> {
         Filter {
             brain: Arc::clone(self),
             state: State::Start,
+            ended: false,
         }
     }
 }
@@ -95,9 +99,11 @@ pub(crate) struct Routed {
     pub(crate) grant: Arc<CachedGrant>,
     pub(crate) cache: CacheResult,
     pub(crate) buffering: bool,
+    /// The scanner, on a scanned route.
+    pub(crate) body: Option<Box<Body>>,
 }
 
-enum State {
+pub(crate) enum State {
     Start,
     Resolving {
         answer: oneshot::Receiver<Answer>,
@@ -111,7 +117,9 @@ enum State {
 /// One stream's filter.
 pub struct Filter<R> {
     pub(crate) brain: Arc<Brain<R>>,
-    state: State,
+    pub(crate) state: State,
+    /// The client has sent the whole request: end of stream or trailers.
+    pub(crate) ended: bool,
 }
 
 impl<R> std::fmt::Debug for Filter<R> {
@@ -200,19 +208,24 @@ impl<R: Resolver + 'static> Filter<R> {
         HeadersStatus::Stop
     }
 
-    /// The request header phase.
-    pub fn on_request_headers(&mut self, a: &mut impl EnvoyActions) -> HeadersStatus {
+    /// The request header phase. `end_of_stream` means the request has no
+    /// body.
+    pub fn on_request_headers(
+        &mut self,
+        a: &mut impl EnvoyActions,
+        end_of_stream: bool,
+    ) -> HeadersStatus {
         if !matches!(self.state, State::Start) {
             return HeadersStatus::Continue;
         }
+        self.ended = end_of_stream;
         let headers = a.request_headers();
         let Some(c) = classified(&headers) else {
             return self.reply(a, None, ErrorCode::RouteNotSupported);
         };
-        // Body routes need the write scanner (P08); forwarding them unscanned
-        // would skip CMEK injection and the source checks.
-        if c.route.scans_body() {
-            return self.reply(a, Some(c.route), ErrorCode::RouteNotSupported);
+        // Every scanned route needs a JSON object.
+        if c.route.scans_body() && end_of_stream {
+            return self.reply(a, Some(c.route), ErrorCode::InvalidBody);
         }
         let brain = Arc::clone(&self.brain);
         match brain.cache.lookup(c.namespace, &headers) {
@@ -270,6 +283,7 @@ impl<R: Resolver + 'static> Filter<R> {
         match answer.try_recv() {
             Ok(Ok(grant)) => {
                 if self.route(a, &headers, &c, grant, CacheResult::Miss) == HeadersStatus::Continue
+                    && (!c.route.scans_body() || self.scan_held(a))
                 {
                     a.continue_decoding();
                 }
@@ -280,26 +294,6 @@ impl<R: Resolver + 'static> Filter<R> {
             Err(_) => {
                 self.reply(a, Some(c.route), ErrorCode::ResolverUnavailable);
             }
-        }
-    }
-
-    /// The request body phase: held under flow control while resolving.
-    pub fn on_request_body(&mut self) -> BodyStatus {
-        if self.is_resolving() {
-            BodyStatus::Watermark
-        } else {
-            BodyStatus::Continue
-        }
-    }
-
-    /// The request trailer phase. Trailers that arrive while resolving are
-    /// held too: Envoy would otherwise release the stopped headers with
-    /// them, unrewritten and unstripped.
-    pub fn on_request_trailers(&mut self) -> HeadersStatus {
-        if self.is_resolving() {
-            HeadersStatus::Stop
-        } else {
-            HeadersStatus::Continue
         }
     }
 
@@ -354,6 +348,11 @@ impl<R: Resolver + 'static> Filter<R> {
             // (ADR 0023).
             a.remove_request_header("accept-encoding");
         }
+        let body = route.scans_body().then(|| {
+            // The scanned body may change length (ADR 0010).
+            a.remove_request_header("content-length");
+            Body::new(&brain.rules, g, &brain.settings.context_field)
+        });
         apply(a, headers, &new_path, &grant, c, physical);
         a.clear_route_cache();
         a.metric(Metric::Request {
@@ -365,6 +364,7 @@ impl<R: Resolver + 'static> Filter<R> {
             grant,
             cache,
             buffering: false,
+            body,
         });
         HeadersStatus::Continue
     }
@@ -377,3 +377,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "filter_cred_tests.rs"]
 mod cred_tests;
+
+#[cfg(test)]
+#[path = "body_tests.rs"]
+mod body_tests;

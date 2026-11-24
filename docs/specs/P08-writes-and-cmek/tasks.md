@@ -5,7 +5,7 @@ One task, one commit, every commit green.
 | ID | Task | Status |
 | --- | --- | --- |
 | P08.1 | Encryption serializer and config | done |
-| P08.2 | Streaming body path in the filter with fakes, including mid-stream violation | todo |
+| P08.2 | Streaming body path in the filter with fakes, including mid-stream violation | done |
 | P08.3 | Copy, branch and async copy source mapping and permission checks | todo |
 | P08.4 | Compressed-body refusal and content-length handling | todo |
 | P08.5 | Module body callbacks in streaming mode | todo |

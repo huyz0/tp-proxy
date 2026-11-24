@@ -42,7 +42,7 @@ pub(crate) fn brain(cache: Cache) -> Arc<Brain<FakeResolver>> {
 pub(crate) fn query_hit(brain: &Arc<Brain<FakeResolver>>) {
     let mut a = NullActions::new(std::hint::black_box(HEADERS));
     let mut f = brain.filter();
-    if f.on_request_headers(&mut a) != HeadersStatus::Continue || a.replied.is_some() {
+    if f.on_request_headers(&mut a, false) != HeadersStatus::Continue || a.replied.is_some() {
         std::process::exit(4);
     }
     std::hint::black_box((f, a));

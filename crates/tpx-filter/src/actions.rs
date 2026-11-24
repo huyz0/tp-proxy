@@ -33,6 +33,17 @@ pub enum BodyStatus {
     /// Hold the chunk under flow control (request body while resolving,
     /// ADR 0016: `Continue` here would release the stopped headers).
     Watermark,
+    /// Hold nothing: a local reply was sent from the body phase.
+    Stop,
+}
+
+/// One of the two request body buffers the SDK exposes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyPart {
+    /// The bytes of the current body event.
+    Received,
+    /// What earlier `Buffer` or `Watermark` returns held.
+    Buffered,
 }
 
 /// Wakes the paused stream on its own worker (the SDK scheduler). Sent to
@@ -112,6 +123,9 @@ pub enum Metric {
     },
     /// One per miss this request waited on, from pause to resume.
     ResolverLatency(Duration),
+    /// A local reply sent from the body or trailer phase, after the request
+    /// was already counted as routed: a violation found in the body.
+    BodyRefused(ErrorCode),
 }
 
 /// The label for a route, `unknown` for none.
@@ -156,6 +170,10 @@ pub trait EnvoyActions {
     fn append_response_body(&mut self, body: &[u8]);
     /// Record a metric event.
     fn metric(&mut self, metric: Metric);
+    /// Call `f` once with every slice of the request body `part`, in order.
+    fn with_request_body(&mut self, part: BodyPart, f: &mut dyn FnMut(&[&[u8]]));
+    /// Replace the whole request body `part` with `body`.
+    fn replace_request_body(&mut self, part: BodyPart, body: &[u8]);
 }
 
 #[cfg(test)]

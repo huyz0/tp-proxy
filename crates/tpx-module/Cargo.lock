@@ -1171,6 +1171,9 @@ dependencies = [
 name = "tpx-json"
 version = "0.0.0"
 dependencies = [
+ "memchr",
+ "serde_json",
+ "thiserror",
  "tpx-core",
 ]
 

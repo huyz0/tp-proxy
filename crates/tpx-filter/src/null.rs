@@ -8,7 +8,7 @@
 use tpx_route::LocalReply;
 
 use crate::RequestHeaders;
-use crate::actions::{EnvoyActions, Metric, Resume};
+use crate::actions::{BodyPart, EnvoyActions, Metric, Resume};
 
 /// One request header, name and value.
 type Pair = (Box<[u8]>, Box<[u8]>);
@@ -76,6 +76,10 @@ impl EnvoyActions for NullActions {
     }
     fn append_response_body(&mut self, _: &[u8]) {}
     fn metric(&mut self, _: Metric) {}
+    fn with_request_body(&mut self, _: BodyPart, f: &mut dyn FnMut(&[&[u8]])) {
+        f(&[]);
+    }
+    fn replace_request_body(&mut self, _: BodyPart, _: &[u8]) {}
 }
 
 #[cfg(test)]
@@ -102,7 +106,7 @@ mod tests {
         );
         let mut a = NullActions::new(&head);
         let mut f = rig.brain.filter();
-        assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Continue);
+        assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Continue);
         assert_eq!(a.replied, None);
         assert!(a.edits > 0);
         assert_eq!(a.request_headers().get("x-tenant"), Some(&b"acme"[..]));
@@ -118,7 +122,7 @@ mod tests {
         a.append_response_body(b"z");
         a.metric(Metric::ResolverLatency(std::time::Duration::ZERO));
         let mut nope = NullActions::new(&[(":method", "GET"), (":path", "/nope")]);
-        rig.brain.filter().on_request_headers(&mut nope);
+        rig.brain.filter().on_request_headers(&mut nope, false);
         assert_eq!(nope.replied, Some(404));
     }
 }

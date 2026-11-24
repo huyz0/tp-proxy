@@ -78,7 +78,7 @@ fn p07_ac8_a_hit_allocates_within_its_budget() {
             let region = Region::new(GLOBAL);
             for a in &mut streams {
                 let mut f = brain.filter();
-                assert_eq!(f.on_request_headers(a), HeadersStatus::Continue);
+                assert_eq!(f.on_request_headers(a, false), HeadersStatus::Continue);
                 assert_eq!(a.replied, None);
             }
             let used = region.change();
