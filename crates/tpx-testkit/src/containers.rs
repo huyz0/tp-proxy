@@ -9,7 +9,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use crate::services::Service;
+use crate::services::{Ready, Service};
+pub use crate::wait::{wait_http, wait_until};
 
 /// A fresh network name for one test: `tpx-<test>-<pid>-<n>`.
 #[must_use]
@@ -229,7 +230,56 @@ impl Running {
         docker(&self.program, &args).await.map(drop)
     }
 
+    /// Start a job and wait for it to exit, at most `within`: its exit
+    /// status and everything it wrote. Starting it again runs the same
+    /// command in the same filesystem, as a restarted job would.
+    ///
+    /// # Errors
+    ///
+    /// Docker refused, or the job did not exit in time (it is killed).
+    pub async fn run_once(&self, within: Duration) -> Result<(i32, String), String> {
+        self.verb("start").await?;
+        let waited = tokio::time::timeout(within, self.verb("wait")).await;
+        let Ok(code) = waited else {
+            let _ = self.verb("kill").await;
+            let logs = self.logs().await.unwrap_or_default();
+            return Err(format!(
+                "{}: still running after {within:?}\n{logs}",
+                self.host
+            ));
+        };
+        let code = code?;
+        let code: i32 = code
+            .trim()
+            .parse()
+            .map_err(|_| format!("docker wait: {code:?}"))?;
+        Ok((code, self.logs().await?))
+    }
+
+    /// The contents of `path` inside the container, running or not.
+    ///
+    /// # Errors
+    ///
+    /// The file does not exist or Docker refused.
+    pub async fn read_file(&self, path: &str) -> Result<Vec<u8>, String> {
+        let dir = tempfile::tempdir().map_err(|e| format!("temp dir: {e}"))?;
+        let to = dir.path().join("out");
+        docker(
+            &self.program,
+            &[
+                "cp".into(),
+                format!("{}:{path}", self.id),
+                to.display().to_string(),
+            ],
+        )
+        .await?;
+        std::fs::read(&to).map_err(|e| format!("{}: {e}", to.display()))
+    }
+
     async fn ready(&self) -> Result<(), String> {
+        if self.service.ready == Ready::Exits {
+            return Ok(());
+        }
         let (port, path) = self.service.ready_target();
         let url = format!("{}{path}", self.url_on(port).await?);
         if let Err(e) = wait_http(&url, self.service.ready_within, self.service.ready_bearer).await
@@ -259,8 +309,10 @@ pub fn create_args(service: &Service, network: &str) -> Vec<String> {
         "--network".into(),
         network.into(),
     ];
-    for p in std::iter::once(service.port).chain(service.extra_ports.iter().copied()) {
-        args.extend(["-p".into(), format!("127.0.0.1::{p}")]);
+    if service.ready != Ready::Exits {
+        for p in std::iter::once(service.port).chain(service.extra_ports.iter().copied()) {
+            args.extend(["-p".into(), format!("127.0.0.1::{p}")]);
+        }
     }
     for (k, v) in &service.env {
         args.extend(["-e".into(), format!("{k}={v}")]);
@@ -291,6 +343,20 @@ pub fn parse_port(out: &str) -> Option<u16> {
 /// The image is missing (build it with `cargo xtask images`), the container
 /// does not start, or it is not ready in time; the message carries its logs.
 pub async fn start(service: Service, network: &Network) -> Result<Running, String> {
+    let running = create(service, network).await?;
+    running.verb("start").await?;
+    running.ready().await?;
+    Ok(running)
+}
+
+/// Create `service` on `network` with its files copied in, not started:
+/// for a job ([`crate::services::Ready::Exits`]) run with
+/// [`Running::run_once`].
+///
+/// # Errors
+///
+/// The image is missing, or a file could not be copied in.
+pub async fn create(service: Service, network: &Network) -> Result<Running, String> {
     let host = service.host_on(network.name());
     let program = network.program.clone();
     let id = docker(&program, &create_args(&service, network.name()))
@@ -320,66 +386,7 @@ pub async fn start(service: Service, network: &Network) -> Result<Running, Strin
         let _ = std::fs::remove_file(&tmp);
         copied?;
     }
-    running.verb("start").await?;
-    running.ready().await?;
     Ok(running)
-}
-
-/// Call `probe` every `step` until it succeeds or `within` has passed.
-///
-/// # Errors
-///
-/// The last failure, once `within` has passed.
-pub async fn wait_until<F, Fut>(
-    mut probe: F,
-    within: Duration,
-    step: Duration,
-) -> Result<(), String>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<(), String>>,
-{
-    let mut waited = Duration::ZERO;
-    loop {
-        let last = match probe().await {
-            Ok(()) => return Ok(()),
-            Err(e) => e,
-        };
-        if waited >= within {
-            return Err(format!("not ready after {within:?}: {last}"));
-        }
-        tokio::time::sleep(step).await;
-        waited += step;
-    }
-}
-
-/// Poll `url` until it answers 2xx, with a placeholder bearer key when
-/// `bearer` is set.
-///
-/// # Errors
-///
-/// No 2xx within `within`.
-pub async fn wait_http(url: &str, within: Duration, bearer: bool) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(2))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let probe = || {
-        let mut req = client.get(url);
-        if bearer {
-            req = req.bearer_auth("readiness");
-        }
-        async move {
-            match req.send().await {
-                Ok(r) if r.status().is_success() => Ok(()),
-                Ok(r) => Err(format!("status {}", r.status())),
-                Err(e) => Err(e.to_string()),
-            }
-        }
-    };
-    wait_until(probe, within, Duration::from_millis(100))
-        .await
-        .map_err(|e| format!("{url}: {e}"))
 }
 
 #[cfg(test)]

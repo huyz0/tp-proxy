@@ -2734,7 +2734,24 @@ dependencies = [
 name = "tpx-replay"
 version = "0.0.0"
 dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "object_store",
+ "proptest",
+ "rdkafka",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
  "tpx-core",
+ "tpx-json",
+ "tpx-route",
+ "url",
 ]
 
 [[package]]

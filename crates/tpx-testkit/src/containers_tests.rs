@@ -113,7 +113,7 @@ fn fake_docker(
         "echo cid"
     };
     let script = format!(
-        "echo \"$*\" >> '{}'\ncase \"$1\" in\n  create) {create} ;;\n  port) printf '{port_out}' ;;\n  logs) echo 'the logs' ;;\nesac\n",
+        "echo \"$*\" >> '{}'\ncase \"$1\" in\n  create) {create} ;;\n  port) printf '{port_out}' ;;\n  logs) echo 'the logs' ;;\n  wait) echo 3 ;;\nesac\n",
         calls.display()
     );
     let script_path = dir.join("docker.sh");
@@ -246,5 +246,28 @@ async fn a_running_container_can_be_killed_cut_off_and_started_again() {
         "start cid",
     ] {
         assert!(all.contains(want), "{want}: {all}");
+    }
+}
+
+/// A job is created without published ports, runs to its exit and reports
+/// its status and logs.
+#[tokio::test]
+async fn a_job_runs_once_and_reports_its_exit_status() {
+    let (log, program) = fake_docker("job", "", false);
+    let net = Network::create_with("job", &args(&program)).await.unwrap();
+    let job = crate::services::replay("{}");
+    assert!(!create_args(&job, "n").iter().any(|a| a == "-p"));
+    let r = create(job, &net).await.unwrap();
+    let (code, logs) = r.run_once(Duration::from_secs(5)).await.unwrap();
+    assert_eq!((code, logs.as_str()), (3, "the logs\n"));
+    assert!(
+        r.read_file("/etc/tpx/report.jsonl").await.is_err(),
+        "the fake copies nothing"
+    );
+    drop(r);
+    drop(net);
+    let all = calls(&log);
+    for want in ["create --name", "cp", "start cid", "wait cid", "logs cid"] {
+        assert!(all.iter().any(|c| c == want), "{want}: {all:?}");
     }
 }

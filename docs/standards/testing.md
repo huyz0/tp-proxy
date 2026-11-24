@@ -11,7 +11,7 @@ is the rules.
 | 1 | Unit, sans-I/O, property tests, golden fixtures | `cargo xtask ci`, every commit |
 | 2 | Contract tests against minifugu | `cargo xtask e2e` (P02) |
 | 3 | Mock turbopuffer: exact upstream requests, faults | `cargo xtask e2e` (P02) |
-| 4 | Capture with Redpanda | `cargo xtask e2e capture` (P09) |
+| 4 | Capture with Redpanda | `cargo xtask e2e capture` (P09), `cargo xtask e2e replay` (P10) |
 | 5 | Envoy latency and scale, three-leg harness | `cargo xtask perf` (P07) |
 | 6 | Fuzz `tpx-json` and `tpx-route` | `cargo xtask fuzz` (P03, P04) |
 | 7 | Real turbopuffer smoke, BYOC | manual, outside every gate |

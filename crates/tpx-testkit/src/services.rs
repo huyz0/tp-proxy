@@ -10,6 +10,10 @@ pub enum Ready {
     Http(&'static str),
     /// An HTTP GET to this path on another container port answers 2xx.
     HttpOn(u16, &'static str),
+    /// A job that runs to completion: never polled and no port published.
+    /// Create it with [`crate::containers::create`] and run it with
+    /// [`crate::Running::run_once`].
+    Exits,
 }
 
 /// One container to start.
@@ -100,6 +104,7 @@ impl Service {
         match self.ready {
             Ready::Http(path) => (self.port, path),
             Ready::HttpOn(port, path) => (port, path),
+            Ready::Exits => (self.port, ""),
         }
     }
 
@@ -324,6 +329,24 @@ pub fn bridge(config: &str) -> Service {
     .with_file(BRIDGE_CONFIG_PATH, config.as_bytes());
     s.extra_ports.push(BRIDGE_ADMIN_PORT);
     s.cmd = vec!["--config".into(), BRIDGE_CONFIG_PATH.into()];
+    s
+}
+
+/// Where the replayer's job config is copied (`cargo xtask images
+/// replay` builds the image, P10).
+pub const REPLAY_CONFIG_PATH: &str = "/etc/tpx/replay.json";
+
+/// The replayer, a job that runs to its stop position and exits. It
+/// mounts the bridge's volume, so it reads the claim-checked objects the
+/// bridge on the same network wrote (`file:///var/lib/tpx-bridge/...`).
+/// Add the job's secret files with [`Service::with_file`] under
+/// `/etc/tpx/`.
+#[must_use]
+pub fn replay(config: &str) -> Service {
+    let mut s = Service::new("tpx-replay", "dev", "replay", 0, Ready::Exits)
+        .with_volume("bridge", "/var/lib/tpx-bridge")
+        .with_file(REPLAY_CONFIG_PATH, config.as_bytes());
+    s.cmd = vec!["--config".into(), REPLAY_CONFIG_PATH.into()];
     s
 }
 

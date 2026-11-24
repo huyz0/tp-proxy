@@ -26,7 +26,7 @@ fn module_image_builds_the_module_crate_from_the_repo_root() {
 fn unknown_images_fail_naming_every_valid_one() {
     let err = find("nope").unwrap_err();
     assert!(
-        err.contains("module, probe, minifugu, mock-tpuf, mock-resolver, extproc, bridge"),
+        err.contains("module, probe, minifugu, mock-tpuf, mock-resolver, extproc, bridge, replay"),
         "{err}"
     );
 }
@@ -137,4 +137,18 @@ fn build_refuses_a_missing_crate_before_calling_docker() {
             .contains("Cargo.toml is missing")
     );
     assert!(build(dir.path(), "nope").is_err());
+}
+
+#[test]
+fn the_replayer_builds_like_the_bridge() {
+    let replay = SERVICES.iter().find(|s| s.name == "replay").unwrap();
+    let steps = service_steps(replay, &[]);
+    assert_eq!(steps[1].envs[0], ("CC".to_owned(), "musl-gcc".to_owned()));
+    assert!(steps[1].args.contains(&"tpx-replay".to_string()));
+    assert!(steps[4].args.contains(&"tpx-replay:dev".to_string()));
+    assert!(
+        steps[4]
+            .args
+            .contains(&"deploy/docker/replay.Dockerfile".to_string())
+    );
 }

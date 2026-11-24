@@ -88,3 +88,17 @@ fn the_bridge_reads_its_config_and_keeps_its_spool_in_a_volume() {
     assert_eq!(b.ready_target(), (BRIDGE_ADMIN_PORT, "/ready"));
     assert_eq!(b.volumes[0].1, "/var/lib/tpx-bridge");
 }
+
+#[test]
+fn the_replayer_is_a_job_sharing_the_bridges_volume() {
+    let r = replay("{}");
+    assert_eq!(r.image, "tpx-replay");
+    assert_eq!(r.ready, Ready::Exits);
+    assert_eq!(r.cmd, ["--config", REPLAY_CONFIG_PATH]);
+    assert_eq!(r.files, [(REPLAY_CONFIG_PATH.to_owned(), b"{}".to_vec())]);
+    assert_eq!(
+        r.volumes,
+        [("bridge".to_owned(), "/var/lib/tpx-bridge".to_owned())]
+    );
+    assert_eq!(r.ready_target(), (0, ""));
+}

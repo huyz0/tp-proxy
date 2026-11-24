@@ -1,0 +1,63 @@
+[
+  {
+    "topic": "tpx.mutations",
+    "key": "t_region-b-acme__orders",
+    "headers": [
+      {"key": "tpx-version", "value": "1"},
+      {"key": "request-id", "value": "5d7c2a4e-0b1f-4c39-9e0a-6f1d2b3c4d5e"},
+      {"key": "tenant-id", "value": "region-b-acme"},
+      {"key": "logical-ns", "value": "orders"},
+      {"key": "physical-ns", "value": "t_region-b-acme__orders"},
+      {"key": "region", "value": "b"},
+      {"key": "route", "value": "write"},
+      {"key": "method", "value": "POST"},
+      {"key": "captured-at", "value": "2026-11-24T16:02:11.482Z"},
+      {"key": "status", "value": "200"},
+      {"key": "content-type", "value": "application/json"}
+    ],
+    "value": "{\"encryption\":{\"mode\":\"customer-managed\",\"key_name\":\"arn:aws:kms:local:000000000000:key/region-b-acme\",\"encryption_context\":{\"tenant\":\"region-b-acme\"}},\"upsert_rows\":[{\"id\":7,\"v\":\"a\"}]}",
+    "partition": 0,
+    "offset": 0
+  },
+  {
+    "topic": "tpx.mutations",
+    "key": "t_region-b-acme__big",
+    "headers": [
+      {"key": "tpx-version", "value": "1"},
+      {"key": "request-id", "value": "0f3e9b1c-7a2d-4e8f-b6c5-1a2b3c4d5e6f"},
+      {"key": "tenant-id", "value": "region-b-acme"},
+      {"key": "logical-ns", "value": "big"},
+      {"key": "physical-ns", "value": "t_region-b-acme__big"},
+      {"key": "region", "value": "b"},
+      {"key": "route", "value": "write"},
+      {"key": "method", "value": "POST"},
+      {"key": "captured-at", "value": "2026-11-24T16:02:12.009Z"},
+      {"key": "status", "value": "200"},
+      {"key": "content-type", "value": "application/json"},
+      {"key": "claim-check", "value": "file:///var/lib/tpx-bridge/claims/t_region-b-acme__big/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},
+      {"key": "body-sha256", "value": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}
+    ],
+    "value": "",
+    "partition": 1,
+    "offset": 0
+  },
+  {
+    "topic": "tpx.mutations",
+    "key": "t_region-b-acme__orders",
+    "headers": [
+      {"key": "tpx-version", "value": "1"},
+      {"key": "request-id", "value": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"},
+      {"key": "tenant-id", "value": "region-b-acme"},
+      {"key": "logical-ns", "value": "orders"},
+      {"key": "physical-ns", "value": "t_region-b-acme__orders"},
+      {"key": "region", "value": "b"},
+      {"key": "route", "value": "delete_namespace"},
+      {"key": "method", "value": "DELETE"},
+      {"key": "captured-at", "value": "2026-11-24T16:02:13.000Z"},
+      {"key": "status", "value": "200"}
+    ],
+    "value": "",
+    "partition": 0,
+    "offset": 1
+  }
+]

@@ -14,6 +14,8 @@
 //!   (`deploy/docker/extproc.Dockerfile`, P11).
 //! - `bridge`: `tpx-bridge:dev`, the same for `crates/tpx-bridge`, with
 //!   `musl-gcc` compiling librdkafka (`deploy/docker/bridge.Dockerfile`, P09).
+//! - `replay`: `tpx-replay:dev`, the replayer, built the same way as the
+//!   bridge (`deploy/docker/replay.Dockerfile`, P10).
 //!
 //! Behind a TLS-intercepting proxy, set `TPX_BUILD_CA_CERT` to its CA file:
 //! every image build then use the host network, receive `HTTPS_PROXY` and
@@ -73,6 +75,13 @@ pub const SERVICES: &[Service] = &[
         dockerfile: "deploy/docker/bridge.Dockerfile",
         tag: "tpx-bridge:dev",
         static_bin: Some("tpx-bridge"),
+        links_c: true,
+    },
+    Service {
+        name: "replay",
+        dockerfile: "deploy/docker/replay.Dockerfile",
+        tag: "tpx-replay:dev",
+        static_bin: Some("tpx-replay"),
         links_c: true,
     },
 ];

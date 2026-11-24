@@ -37,7 +37,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P07](phases/P07-filter-and-module-routing.md) | Filter brain and dynamic module: read routes end to end | P01, P02, P06 | done |
 | [P08](phases/P08-writes-and-cmek.md) | Writes: CMEK and context injection, copy and branch authorization | P04, P07 | done |
 | [P09](phases/P09-capture-bridge.md) | Capture bridge: mirror, outcome join, spool, Kafka | P08 | done |
-| [P10](phases/P10-replay.md) | Replayer | P09 | not started |
+| [P10](phases/P10-replay.md) | Replayer | P09 | done |
 | [P11](phases/P11-extproc-backend.md) | ext_proc backend | P08 | done |
 | [P12](phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | not started |
 

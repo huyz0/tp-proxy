@@ -55,11 +55,13 @@ pub async fn capturing_alone(test: &str) -> (Stack, SemaphorePermit<'static>) {
 }
 
 pub async fn capturing(test: &str) -> (Stack, SemaphorePermit<'static>) {
+    capturing_with(test, json!({"join_timeout_ms": 2000})).await
+}
+
+/// A capture stack whose bridge reads `bridge_config`, holding one slot.
+pub async fn capturing_with(test: &str, bridge_config: Value) -> (Stack, SemaphorePermit<'static>) {
     let slot = SLOTS.acquire().await.unwrap();
-    (
-        up_capturing(test, json!({"join_timeout_ms": 2000})).await,
-        slot,
-    )
+    (up_capturing(test, bridge_config).await, slot)
 }
 
 pub fn physical(ns: &str) -> String {
