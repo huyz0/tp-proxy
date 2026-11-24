@@ -158,3 +158,36 @@ fn the_resolve_future_is_send() {
     let f = c.resolve(&r, req("acme", None));
     send(&f);
 }
+
+#[tokio::test(start_paused = true)]
+async fn every_counter_counts_what_it_names() {
+    let (c, clock) = cache(1);
+    let r = Arc::new(FakeResolver::new());
+    assert_eq!(c.stats(), crate::CacheStats::default());
+    assert!(matches!(
+        c.lookup(ns("orders"), &hdrs("slow-5-acme", "1")),
+        Lookup::Miss
+    ));
+    for t in storm(&c, &r, "slow-5-acme", 4) {
+        t.await.unwrap().unwrap();
+    }
+    let _ = c.lookup(ns("orders"), &hdrs("slow-5-acme", "1"));
+    clock.advance(Duration::from_mins(1));
+    let _ = c.lookup(ns("orders"), &hdrs("slow-5-acme", "1"));
+    c.resolve(&*r, req("refuse-x", Some("orders")))
+        .await
+        .unwrap_err();
+    let _ = c.lookup(ns("orders"), &hdrs("refuse-x", "1"));
+    // Capacity 1 is one slot per shard; fill until a live entry goes.
+    let mut i = 0;
+    while c.stats().evictions == 0 {
+        c.resolve(&*r, req(&format!("t{i}"), Some("orders")))
+            .await
+            .unwrap();
+        i += 1;
+    }
+    let s = c.stats();
+    assert_eq!((s.hits, s.stale_hits, s.misses), (1, 1, 1));
+    assert_eq!((s.negative_hits, s.joins, s.refresh_errors), (1, 3, 0));
+    assert!(s.evictions >= 1);
+}

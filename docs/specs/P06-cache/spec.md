@@ -38,7 +38,7 @@ the commit that adds its test; until then it is marked pending.
 - **P06-AC5** Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.
 - **P06-AC6** Given a refusal, when looked up again within 5 s, then refused without a resolve; given unavailability, then a resolve every time.
 - **P06-AC7** Given a full cache, when a new entry arrives, then an old one is evicted and the new one is stored.
-- P06-AC8 (pending) Given a hit, when measured, then zero heap allocations.
+- **P06-AC8** Given a hit, when measured, then zero heap allocations.
 
 ## Decisions made while building
 
@@ -97,3 +97,9 @@ the commit that adds its test; until then it is marked pending.
   Some(ns))` drops one grant and `invalidate(tenant, None)` every grant
   the tenant holds, `List` included. Fingerprints that pointed there miss
   on their next lookup and resolve again.
+- **The allocation test counts with `stats_alloc`.** The workspace forbids
+  `unsafe`, so the test cannot write its own `GlobalAlloc`; `stats_alloc`
+  (MIT, dev-only) is the counting allocator, in its own test binary with one
+  test and a positive control. It covers a fresh hit and a stale one.
+- **Counters are relaxed atomics, counted by `lookup` only.** Re-reads inside
+  a resolve do not count as lookups; a follower counts as a join.

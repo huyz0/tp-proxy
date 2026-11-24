@@ -71,3 +71,12 @@ One caller leads; the rest wait on a `tokio::sync::watch` and then re-read
 the cache. A follower returns the leader's error only for
 `Unavailable::DeadlineExceeded` or `Unavailable::NotConnected`. Dropping the
 leader's future wakes every follower, and one claims the key again.
+
+## Counters
+
+```rust
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheStats { pub hits: u64, pub stale_hits: u64, pub misses: u64, pub negative_hits: u64,
+                        pub joins: u64, pub evictions: u64, pub refresh_errors: u64 }
+impl Cache { pub fn stats(&self) -> CacheStats; }
+```

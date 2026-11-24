@@ -6,13 +6,13 @@
 //! next lookup try.
 
 use std::fmt;
-use std::sync::atomic::Ordering;
 
 use tpx_core::{LogicalNamespace, ResolveError, ResolveRequest, Resolver};
 
 use crate::cache::{Cache, FpKey};
 use crate::fingerprint::fingerprint;
 use crate::shard::Prehashed;
+use crate::stats::bump;
 
 /// The right to refresh one stale grant. Send it with the request to
 /// [`Cache::refresh`] on a runtime; dropping it gives the right back.
@@ -70,7 +70,7 @@ impl Cache {
                 }
             }
             Err(ResolveError::Unavailable(_) | ResolveError::InvalidGrant(_)) => {
-                self.inner.refresh_errors.fetch_add(1, Ordering::Relaxed);
+                bump(&self.inner.counters.refresh_errors, 1);
             }
         }
         drop(ticket);

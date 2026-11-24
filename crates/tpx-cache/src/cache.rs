@@ -17,6 +17,7 @@ use tpx_core::{
 use crate::fingerprint::{HeaderSource, KeySets, Remembered, fingerprint};
 use crate::refresh::Refresh;
 use crate::shard::{Prehashed, Sharded};
+use crate::stats::{CacheStats, Counters, bump};
 
 /// How long a refusal is remembered (ADR 0006): long enough to absorb a
 /// retry storm, short enough that a fix on the resolver shows quickly.
@@ -190,8 +191,7 @@ pub(crate) struct Inner {
     pub(crate) fingerprints: Sharded<FpKey, FpEntry>,
     pub(crate) grants: Sharded<Arc<GrantKey>, GrantEntry>,
     pub(crate) negatives: Sharded<FpKey, Refusal>,
-    pub(crate) evictions: AtomicU64,
-    pub(crate) refresh_errors: AtomicU64,
+    pub(crate) counters: Counters,
     generations: AtomicU64,
     pub(crate) flights: crate::flight::Flights,
     pub(crate) hasher: RandomState,
@@ -224,8 +224,7 @@ impl Cache {
                 fingerprints: Sharded::new(config.capacity),
                 grants: Sharded::new(config.capacity),
                 negatives: Sharded::new(config.capacity),
-                evictions: AtomicU64::new(0),
-                refresh_errors: AtomicU64::new(0),
+                counters: Counters::default(),
                 generations: AtomicU64::new(0),
                 flights: crate::flight::Flights::default(),
                 hasher: RandomState::new(),
@@ -242,6 +241,24 @@ impl Cache {
 
     /// Look a request up. Allocates nothing and never waits on I/O.
     pub fn lookup<H: HeaderSource + ?Sized>(
+        &self,
+        namespace: Option<LogicalNamespaceRef<'_>>,
+        headers: &H,
+    ) -> Lookup {
+        let found = self.find(namespace, headers);
+        let c = &self.inner.counters;
+        let counter = match &found {
+            Lookup::Fresh(_) => &c.hits,
+            Lookup::Stale { .. } => &c.stale_hits,
+            Lookup::Refused(_) => &c.negative_hits,
+            Lookup::Miss => &c.misses,
+        };
+        bump(counter, 1);
+        found
+    }
+
+    /// [`Cache::lookup`] without counting, for re-reads inside a resolve.
+    pub(crate) fn find<H: HeaderSource + ?Sized>(
         &self,
         namespace: Option<LogicalNamespaceRef<'_>>,
         headers: &H,
@@ -360,9 +377,13 @@ impl Cache {
     }
 
     pub(crate) fn count_evictions(&self, n: u64) {
-        if n > 0 {
-            self.inner.evictions.fetch_add(n, Ordering::Relaxed);
-        }
+        bump(&self.inner.counters.evictions, n);
+    }
+
+    /// The counters so far.
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        self.inner.counters.snapshot()
     }
 
     /// Entries in the grant map, live or not yet swept.

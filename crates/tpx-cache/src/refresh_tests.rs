@@ -1,6 +1,5 @@
 //! Stale-while-revalidate and serve-stale-on-outage.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tpx_core::{ResolveError, Unavailable};
@@ -89,7 +88,7 @@ async fn p06_ac5_an_outage_serves_stale_until_stale_until_then_unavailable() {
         assert_eq!(grant.tenant().as_str(), "acme");
         c.refresh(&resolver, r.clone(), refresh.unwrap()).await;
     }
-    assert_eq!(c.inner.refresh_errors.load(Ordering::Relaxed), 3);
+    assert_eq!(c.stats().refresh_errors, 3);
     // stale_until is fresh_until plus the cap.
     clock.advance(Duration::from_mins(5));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));

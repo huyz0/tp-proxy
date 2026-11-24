@@ -229,7 +229,7 @@ fn p06_ac7_a_full_cache_evicts_and_stores_the_new_entry() {
         );
     }
     assert!(c.grants_len() <= crate::shard::SHARDS);
-    assert!(c.inner.evictions.load(Ordering::Relaxed) > 0);
+    assert!(c.stats().evictions > 0);
     let misses = stored
         .iter()
         .filter(|t| matches!(c.lookup(ns("orders"), &hdrs(t, "r")), Lookup::Miss))

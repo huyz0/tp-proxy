@@ -22,6 +22,7 @@ use tpx_core::{
 
 use crate::cache::{Cache, CachedGrant, Lookup};
 use crate::fingerprint::fingerprint;
+use crate::stats::bump;
 
 /// What a finished flight tells its followers.
 #[derive(Debug, Clone, Copy)]
@@ -131,6 +132,7 @@ impl Cache {
                     return result;
                 }
                 Claim::Follower(mut rx) => {
+                    bump(&self.inner.counters.joins, 1);
                     // An error means the leader was dropped; re-read either way.
                     if rx.changed().await.is_ok()
                         && let Flight::Failed(e) = *rx.borrow()
@@ -151,7 +153,7 @@ impl Cache {
             .logical_namespace
             .as_ref()
             .map(LogicalNamespace::borrowed);
-        match self.lookup(ns, &req.headers) {
+        match self.find(ns, &req.headers) {
             Lookup::Fresh(g) | Lookup::Stale { grant: g, .. } => Some(Ok(g)),
             Lookup::Refused(r) => Some(Err(ResolveError::Refused(r))),
             Lookup::Miss => None,
