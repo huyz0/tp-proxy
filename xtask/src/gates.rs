@@ -21,19 +21,39 @@ pub enum Check {
     Adrs(usize),
     /// These skills exist and every skill has valid frontmatter.
     Skills(&'static [&'static str]),
+    /// `cargo xtask bench` has recorded a count for each of these cases.
+    Benches(&'static [&'static str]),
 }
 
 /// The gate table.
-pub const GATES: &[(&str, &[Check])] = &[(
-    "P00",
-    &[
-        Check::Ci,
-        Check::Coverage(&["xtask"]),
-        Check::Traced,
-        Check::Adrs(15),
-        Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
-    ],
-)];
+pub const GATES: &[(&str, &[Check])] = &[
+    (
+        "P00",
+        &[
+            Check::Ci,
+            Check::Coverage(&["xtask"]),
+            Check::Traced,
+            Check::Adrs(15),
+            Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
+        ],
+    ),
+    (
+        "P03",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-core", "tpx-route"]),
+            Check::Traced,
+            Check::Benches(&[
+                "classify_query",
+                "classify_poll_operation",
+                "classify_list",
+                "classify_unknown",
+                "rewrite_query",
+                "rewrite_list",
+            ]),
+        ],
+    ),
+];
 
 /// Run the gate for `phase`.
 pub fn run(
@@ -58,6 +78,7 @@ pub fn run(
             Check::Traced => traced(root, phase)?,
             Check::Adrs(n) => adrs(root, *n)?,
             Check::Skills(required) => skills(root, required)?,
+            Check::Benches(cases) => crate::bench::recorded(root, cases)?,
         }
     }
     println!("\nxtask: gate {phase} passed");
@@ -252,6 +273,32 @@ mod tests {
             );
         }
         run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn p03_gate_needs_coverage_trace_and_recorded_benches() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let covered = std::cell::RefCell::new(Vec::new());
+        let cov = |_: &Path, c: &str| {
+            covered.borrow_mut().push(c.to_owned());
+            Ok(())
+        };
+        write(d, "docs/specs/P03-x/spec.md", "- **P03-AC1** Given x.\n");
+        write(
+            d,
+            "crates/tpx-route/src/lib.rs",
+            "/// P03-AC1\n#[test]\nfn x() {}\n",
+        );
+        let err = run(d, "P03", &|_| Ok(()), &cov).unwrap_err();
+        assert!(err.contains("instructions.json is missing"), "{err}");
+        assert_eq!(*covered.borrow(), ["tpx-core", "tpx-route"]);
+        let Check::Benches(cases) = GATES[1].1[3] else {
+            panic!("P03's fourth check is the bench record")
+        };
+        let counts = cases.iter().map(|c| ((*c).to_owned(), 1)).collect();
+        write(d, crate::bench::RECORD, &crate::bench::record(&counts, "v"));
+        run(d, "P03", &|_| Ok(()), &cov).unwrap();
     }
 
     #[test]

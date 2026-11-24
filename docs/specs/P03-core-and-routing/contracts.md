@@ -239,3 +239,20 @@ pub struct LocalReply { pub status: u16, pub content_type: &'static str, pub bod
 /// {"status":"error","error":"<code>: <message>"}, a compile-time constant.
 pub const fn local_reply(code: ErrorCode) -> LocalReply;
 ```
+
+## `cargo xtask bench`
+
+Builds `crates/tpx-bench/benches/instructions.rs` in the release profile and
+runs each case under `valgrind --tool=cachegrind --cache-sim=no` at 0 and at
+1,000 iterations; the difference over 1,000 is the per-call count. It writes
+`crates/tpx-bench/baselines/instructions.json`:
+
+```json
+{ "cases": { "classify_query": 878, ... }, "iterations": 1000,
+  "tool": "cachegrind --cache-sim=no", "unit": "instructions per call",
+  "valgrind": "valgrind-3.22.0" }
+```
+
+The bench binary takes `<case> <iterations>` or `--list`. A later phase adds a
+case by adding a row to `CASES` there and its name to its gate's
+`Check::Benches`. P03 records counts and sets no budget; P07 sets the first.

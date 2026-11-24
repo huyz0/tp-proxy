@@ -40,4 +40,6 @@ anything under `/v3`).
 
 - That turbopuffer accepts the rewritten paths: tier 2 and 3 (P07).
 - The bench binary's numbers: they are recorded, not asserted, until P07 sets
-  budgets. `xtask bench`'s parsing of valgrind output has unit tests.
+  budgets. `xtask bench`'s parsing of valgrind and cargo output, the per-call
+  arithmetic and the gate's record check have unit tests; the process
+  spawning does not, like the other cargo wrappers in `xtask`.

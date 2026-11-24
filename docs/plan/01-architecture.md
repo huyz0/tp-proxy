@@ -70,7 +70,7 @@ flowchart LR
 | `ExplainQuery` | `POST /v2/namespaces/{ns}/explain_query` | none | no |
 | `DeleteNamespace` | `DELETE /v2/namespaces/{ns}` | none | yes |
 | `GetSchema` / `UpdateSchema` | `GET` / `POST /v1/namespaces/{ns}/schema` | none | update only |
-| `GetMetadata` | `GET /v2/namespaces/{ns}/metadata` | response name mapping | no |
+| `GetMetadata` | `GET /v1/namespaces/{ns}/metadata` or `GET /v2/namespaces/{ns}/metadata` (turbopuffer documents v1) | response name mapping | no |
 | `PatchMetadata` | `PATCH /v1/namespaces/{ns}/metadata` | none | yes |
 | `HintCacheWarm` | `GET /v1/namespaces/{ns}/hint_cache_warm` | none | no |
 | `Recall` | `POST /v1/namespaces/{ns}/_debug/recall` | none | no |

@@ -1,0 +1,14 @@
+{
+  "cases": {
+    "classify_list": 365,
+    "classify_poll_operation": 1497,
+    "classify_query": 878,
+    "classify_unknown": 619,
+    "rewrite_list": 2152,
+    "rewrite_query": 395
+  },
+  "iterations": 1000,
+  "tool": "cachegrind --cache-sim=no",
+  "unit": "instructions per call",
+  "valgrind": "valgrind-3.22.0"
+}

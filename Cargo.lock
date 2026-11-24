@@ -288,6 +288,7 @@ name = "tpx-bench"
 version = "0.0.0"
 dependencies = [
  "tpx-core",
+ "tpx-route",
 ]
 
 [[package]]
