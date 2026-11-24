@@ -15,6 +15,9 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+# The init macro names the SDK crate, so the cdylib depends on it directly,
+# at the same pin as tpx-module-sdk.
+envoy-proxy-dynamic-modules-rust-sdk = { git = "https://github.com/envoyproxy/envoy", tag = "v1.37.0" }
 tpx-module-sdk = { path = "../tpx-module-sdk" }
 
 [profile.release]

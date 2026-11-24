@@ -133,3 +133,29 @@ else passes through unbuffered.
 
 `ErrorCode` gains `UpstreamResponseInvalid` (502, `upstream_response_invalid`);
 `ErrorCode::ALL` is `[Self; 10]` (ADR 0023).
+
+## `tpx-module-sdk` and `tpx-module`
+
+`libtpx_module.so`, loaded as `dynamic_module_config: { name: tpx_module }`
+with any `filter_name`. The SDK is `envoy-proxy-dynamic-modules-rust-sdk` at
+git tag `v1.37.0`.
+
+```rust
+pub fn new_http_filter_config<EC: EnvoyHttpFilterConfig, EHF: EnvoyHttpFilter>(
+    envoy: &mut EC, name: &str, config: &[u8]) -> Option<Box<dyn HttpFilterConfig<EHF>>>;
+pub struct Actions<'a, EHF>;   // EnvoyActions over the SDK handle
+pub struct RuntimeSpawner;     // Spawn onto the filter config's Tokio runtime
+```
+
+Per filter config: parse `FilterConfig`, read `credential_files` (trimmed,
+non-empty, UTF-8; the error names the ref and path, never the contents),
+start a multi-thread Tokio runtime of `runtime_threads` threads, start
+`GrpcResolver` on it, build the cache and the brain. Any failure is logged
+and fails the config load. A miss's resume is the SDK scheduler's commit of
+event 1.
+
+Metrics (ADR 0019): `tpx_requests_total{route,outcome}`,
+`tpx_local_replies_total{code}`, histogram `tpx_resolver_latency_us`, and
+gauges `tpx_cache_hits`, `_stale_hits`, `_misses`, `_negative_hits`,
+`_joins`, `_evictions`, `_refresh_errors`, set from `CacheStats` at most
+once a second when a stream completes.
