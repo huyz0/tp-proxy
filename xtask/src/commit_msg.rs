@@ -72,11 +72,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .args(args)
-                .current_dir(d)
-                .output()
-                .unwrap();
+            let out = crate::proc::command(d, "git").args(args).output().unwrap();
             assert!(
                 out.status.success(),
                 "{}",
@@ -92,9 +88,8 @@ mod tests {
         ] {
             crate::proc::testutil::write(d, f, &std::fs::read_to_string(root.join(f)).unwrap());
         }
-        let out = std::process::Command::new("sh")
+        let out = crate::proc::command(d, "sh")
             .arg("scripts/setup-hooks.sh")
-            .current_dir(d)
             .output()
             .unwrap();
         assert!(

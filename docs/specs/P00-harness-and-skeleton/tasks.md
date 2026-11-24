@@ -16,6 +16,7 @@ One task, one commit, every commit green.
 | P00.10 | Skills and the quality reviewer | done |
 | P00.11 | Review: trace counts only tests, the clock marker only in `clock.rs` | done |
 | P00.12 | Review: tighter crypto, ignore and sleep checks, CI on push, stated limits | done |
+| P00.13 | Fix: xtask tests run git without the hook's `GIT_DIR` and index | done |
 
 `xtask sans-io` (P00-AC2) landed with P00.3 because it is the same kind of
 check. The commit-msg check, the agent hooks and the stub commands landed
