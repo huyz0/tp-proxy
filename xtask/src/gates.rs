@@ -21,19 +21,34 @@ pub enum Check {
     Adrs(usize),
     /// These skills exist and every skill has valid frontmatter.
     Skills(&'static [&'static str]),
+    /// These ADRs (by number) are `Status: Accepted` and each records a
+    /// `Measured result`, for phases that decide by experiment (P01).
+    Measured(&'static [&'static str]),
 }
 
 /// The gate table.
-pub const GATES: &[(&str, &[Check])] = &[(
-    "P00",
-    &[
-        Check::Ci,
-        Check::Coverage(&["xtask"]),
-        Check::Traced,
-        Check::Adrs(15),
-        Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
-    ],
-)];
+pub const GATES: &[(&str, &[Check])] = &[
+    (
+        "P00",
+        &[
+            Check::Ci,
+            Check::Coverage(&["xtask"]),
+            Check::Traced,
+            Check::Adrs(15),
+            Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
+        ],
+    ),
+    // P01 is a spike: its probes need Docker and run with `--ignored`
+    // (spikes/p01-envoy), so the gate checks the decisions that record them.
+    (
+        "P01",
+        &[
+            Check::Ci,
+            Check::Adrs(19),
+            Check::Measured(&["0016", "0017", "0018", "0019"]),
+        ],
+    ),
+];
 
 /// Run the gate for `phase`.
 pub fn run(
@@ -58,6 +73,7 @@ pub fn run(
             Check::Traced => traced(root, phase)?,
             Check::Adrs(n) => adrs(root, *n)?,
             Check::Skills(required) => skills(root, required)?,
+            Check::Measured(numbers) => measured(root, numbers)?,
         }
     }
     println!("\nxtask: gate {phase} passed");
@@ -128,6 +144,39 @@ pub fn adrs(root: &Path, at_least: usize) -> Outcome {
         Ok(())
     } else {
         Err(format!("adrs:\n{}", errors.join("\n")))
+    }
+}
+
+/// Each numbered ADR exists, is accepted, and names its measured result.
+pub fn measured(root: &Path, numbers: &[&str]) -> Outcome {
+    let files = adr_files(root);
+    let mut errors = Vec::new();
+    for n in numbers {
+        let prefix = format!("{n}-");
+        let Some(f) = files.iter().find(|f| {
+            f.file_name()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x.starts_with(&prefix))
+        }) else {
+            errors.push(format!("  ADR {n} is missing"));
+            continue;
+        };
+        let text = read(f)?;
+        if !text.lines().any(|l| l.trim() == "Status: Accepted") {
+            errors.push(format!("  {}: not `Status: Accepted`", rel(root, f)));
+        }
+        if !text.contains("Measured result") {
+            errors.push(format!("  {}: names no `Measured result`", rel(root, f)));
+        }
+    }
+    if errors.is_empty() {
+        println!(
+            "measured: ADRs {} accepted with results",
+            numbers.join(", ")
+        );
+        Ok(())
+    } else {
+        Err(format!("measured:\n{}", errors.join("\n")))
     }
 }
 
@@ -252,6 +301,38 @@ mod tests {
             );
         }
         run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn p01_gate_needs_19_adrs_with_0016_to_0019_accepted_and_measured() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        for i in 1..=19 {
+            write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
+        }
+        let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+        assert!(
+            err.contains("0016-t.md: names no `Measured result`"),
+            "{err}"
+        );
+        let measured_adr = format!("{ADR}Measured result: 1 ms.\n");
+        for i in 16..=19 {
+            write(d, &format!("docs/decisions/{i:04}-t.md"), &measured_adr);
+        }
+        write(
+            d,
+            "docs/decisions/0019-t.md",
+            &measured_adr.replace("Accepted", "Proposed"),
+        );
+        let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+        assert!(err.contains("0019-t.md: not `Status: Accepted`"), "{err}");
+        write(d, "docs/decisions/0019-t.md", &measured_adr);
+        run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap();
+        assert!(
+            measured(d, &["0042"])
+                .unwrap_err()
+                .contains("ADR 0042 is missing")
+        );
     }
 
     #[test]

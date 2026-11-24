@@ -21,3 +21,7 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0013](0013-replay-goes-back-through-the-proxy.md) | Replay sends records back through the proxy with the target's identity |
 | [0014](0014-test-against-minifugu-and-our-own-mock.md) | Test against minifugu and our own mock; real turbopuffer only later |
 | [0015](0015-thresholds-are-constants.md) | Coverage, performance and secret-leak thresholds are constants; changing one needs an ADR |
+| [0016](0016-async-resume-uses-the-sdk-scheduler.md) | A cache miss resumes through the SDK scheduler from the module's runtime |
+| [0017](0017-routing-and-streamed-body-rewrite-in-the-module.md) | Region routing by header and route-cache clear; write bodies rewritten chunk by chunk |
+| [0018](0018-upstream-credential-is-an-upstream-filter-fed-by-filter-state.md) | The upstream credential is added by an upstream filter on the turbopuffer clusters, fed from filter state |
+| [0019](0019-access-log-and-sdk-metrics.md) | Request outcomes come from Envoy's gRPC access log; module metrics use the SDK |
