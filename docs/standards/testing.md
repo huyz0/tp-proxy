@@ -49,7 +49,14 @@ floors are constants (ADR 0015): 95% for the pure crates, 85% for binaries, I/O
 shells and `xtask`. A crate with no code yet passes. If coverage is short, write
 tests; never add an exclusion.
 
-## Removing a test
+The workspace-excluded crates (`tpx-module-sdk`, `tpx-module`) are not
+measured; they hold only glue and are covered by the e2e tiers. The post-edit
+agent hook does not check them either, since they build only on a host with
+libclang.
 
-Only with a `Removes-test: <name>` line in the commit message saying it is
-deliberate (`xtask tests-kept`), and a reason in the body.
+## Removing or silencing a test
+
+Only with a `Removes-test: <name>` line in the commit message, or for a test
+newly `#[ignore]`d or put behind a `#[cfg]`, an `Ignores-test: <name>` line
+(`xtask tests-kept`), and a reason in the body. Tests added already ignored,
+such as the Docker tiers, need neither.

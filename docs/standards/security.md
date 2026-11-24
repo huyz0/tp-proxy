@@ -11,6 +11,10 @@ Secrets are the upstream turbopuffer API key, client credentials, resolver
 - No `expose()` result reaches a formatting or logging macro (`xtask secrets`):
   not directly, and not through a variable bound from it in the same file.
 - Never derive `Debug` on a type holding a secret.
+- The static check reads one file at a time. It does not follow a destructured
+  binding, a struct field set from `expose()`, or a getter that returns an
+  exposed value and is then formatted. Review covers those, which is why the e2e
+  scan with a positive control is the check that actually proves the property.
 - The e2e suites (P02, P09) search every component's logs and every Kafka
   record for the test API key, the client token and the CMEK key name, with a
   positive control that plants one on purpose so a clean result means
@@ -31,7 +35,9 @@ and must see the test fail.
 ## Crypto boundary
 
 The crates that run inside Envoy link no TLS stack, crypto provider, AEAD crate
-or KMS client (`xtask crypto-free`). TLS is Envoy's; KMS calls are
+or KMS client (`xtask crypto-free`). For the workspace crates the whole linked
+tree is checked. The excluded module crates are checked by their direct
+dependencies only until P07 gives them a lockfile to resolve offline. TLS is Envoy's; KMS calls are
 turbopuffer's. A plain digest for cache fingerprints (`sha2`, D5) is not wire
 crypto and is allowed.
 

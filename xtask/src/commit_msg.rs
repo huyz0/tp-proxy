@@ -1,5 +1,5 @@
-//! `xtask commit-msg <file>`: the commit-msg hook. The subject names a plan task
-//! (`P07.3: lowercase summary`) or is a `Merge`/`Revert`, and the message
+//! `xtask commit-msg <file>`: the commit-msg hook. The subject has the form of
+//! a plan task id (`P07.3: lowercase summary`; the id itself is not looked up) or is a `Merge`/`Revert`, and the message
 //! carries a `Co-Authored-By:` trailer.
 
 /// Check one commit message. Lines starting with `#` are git's comments.

@@ -37,8 +37,13 @@ pub const FORBIDDEN: &[&str] = &[
     "boring-*",
     "native-tls",
     "tokio-native-tls",
-    "aes-gcm",
-    "chacha20poly1305",
+    "aead",
+    "aes",
+    "aes-*",
+    "chacha20*",
+    "webpki*",
+    "security-framework",
+    "schannel",
     "aws-sdk-kms",
     "google-cloud-kms*",
 ];
@@ -180,6 +185,9 @@ mod tests {
         assert!(forbidden("google-cloud-kms-v1"));
         assert!(!forbidden("sha2"));
         assert!(!forbidden("ringbuf"));
+        assert!(forbidden("aead"));
+        assert!(forbidden("chacha20poly1305"));
+        assert!(!forbidden("aesthetic"));
     }
 
     #[test]

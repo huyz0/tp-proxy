@@ -37,14 +37,17 @@ read-only reviewer in [.claude/agents/quality-reviewer.md](.claude/agents/qualit
 
 ## Non-negotiables
 
-Each names what enforces it. Rule 3 has no script, and cannot have one.
+Each names what enforces it. Rule 3 has no script, and cannot have one; the
+threshold-ADR half of rule 2 has none yet.
 
 1. **One task, one commit, a green tree.** The subject is `P07.3: lowercase
-   summary` with a `Co-Authored-By:` trailer (`xtask commit-msg`); green means
-   `cargo xtask ci` passes (the pre-commit hook).
+   summary` with a `Co-Authored-By:` trailer (`xtask commit-msg`, a local
+   hook, so `--no-verify` skips it); green means `cargo xtask ci` passes (the
+   pre-commit hook, and CI).
 2. **Never lower a threshold or delete a test to pass.** Thresholds are
-   constants in `xtask/src/budgets.rs` and changing one needs an ADR; a removed
-   test needs a `Removes-test:` line (`xtask tests-kept`).
+   constants in `xtask/src/budgets.rs` and changing one needs an ADR (held by
+   review; no script checks it yet). A removed test needs a `Removes-test:`
+   line and a newly ignored one an `Ignores-test:` line (`xtask tests-kept`).
 3. **Never claim a check passed without running it.** No script enforces this.
    Every other rule rests on it.
 4. **Every acceptance criterion has a test** that names its id (`xtask trace`).

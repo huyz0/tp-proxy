@@ -30,6 +30,10 @@ jobs:
       # P00-AC1: a fresh clone, the hook setup, then the full per-commit gate.
       - run: scripts/setup-hooks.sh
       - run: cargo xtask ci
+      # On a push to main, HEAD is origin/main and ci has nothing to compare,
+      # so compare the pushed range explicitly.
+      - if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        run: cargo xtask tests-kept --base ${{ github.event.before }}
 
   coverage:
     name: xtask coverage

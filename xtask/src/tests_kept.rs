@@ -24,6 +24,9 @@ const TEST_ATTRS: &[&str] = &["#[test]", "#[tokio::test", "#[rstest", "#[test_ca
 /// The trailer that names a deliberately removed test.
 pub const TRAILER: &str = "Removes-test:";
 
+/// The trailer that names a test deliberately `#[ignore]`d or `cfg`'d out.
+pub const IGNORE_TRAILER: &str = "Ignores-test:";
+
 /// Compare `base` with `head`. `message` is the text of the commit being made,
 /// if any, and its `Removes-test:` lines count too.
 pub fn check(root: &Path, base: &str, head: &Head, message: Option<&str>) -> Outcome {
@@ -41,19 +44,25 @@ pub fn check(root: &Path, base: &str, head: &Head, message: Option<&str>) -> Out
         messages.push('\n');
         messages.push_str(m);
     }
-    let declared = declared_removals(&messages);
-    let missing: Vec<String> = before
-        .iter()
-        .filter(|(name, n)| after.get(*name).copied().unwrap_or(0) < **n)
-        .map(|(name, _)| name.clone())
-        .filter(|name| !declared.contains(name))
-        .collect();
+    let removed_ok = declared(&messages, TRAILER);
+    let ignored_ok = declared(&messages, IGNORE_TRAILER);
+    let mut missing = Vec::new();
+    for (name, (all, active)) in &before {
+        let (all_now, active_now) = after.get(name).copied().unwrap_or((0, 0));
+        if all_now < *all && !removed_ok.contains(name) {
+            missing.push(format!("{name} (removed; needs `{TRAILER} {name}`)"));
+        } else if active_now < *active && !ignored_ok.contains(name) && !removed_ok.contains(name) {
+            missing.push(format!(
+                "{name} (now ignored or cfg'd out; needs `{IGNORE_TRAILER} {name}`)"
+            ));
+        }
+    }
     if missing.is_empty() {
         println!("tests-kept: no test removed since {base} without a `{TRAILER}` line");
         Ok(())
     } else {
         Err(format!(
-            "tests-kept: tests removed since {base} with no `{TRAILER} <name>` line in a commit message:\n  {}",
+            "tests-kept: tests removed or silenced since {base} without saying so in a commit message:\n  {}",
             missing.join("\n  ")
         ))
     }
@@ -79,7 +88,10 @@ enum Source<'a> {
     Index,
 }
 
-fn tests_at(root: &Path, source: &Source<'_>) -> Result<BTreeMap<String, usize>, String> {
+/// Per name: how many tests exist, and how many of them run.
+type Counts = BTreeMap<String, (usize, usize)>;
+
+fn tests_at(root: &Path, source: &Source<'_>) -> Result<Counts, String> {
     let files = match source {
         Source::Rev(r) => capture(root, "git", &["ls-tree", "-r", "--name-only", r])?,
         Source::Index => capture(root, "git", &["ls-files", "--cached"])?,
@@ -90,22 +102,38 @@ fn tests_at(root: &Path, source: &Source<'_>) -> Result<BTreeMap<String, usize>,
             Source::Rev(r) => format!("{r}:{file}"),
             Source::Index => format!(":{file}"),
         };
-        for name in test_names(&capture(root, "git", &["show", &spec])?) {
-            *names.entry(name).or_insert(0) += 1;
+        for (name, silenced) in tests_in(&capture(root, "git", &["show", &spec])?) {
+            let e = names.entry(name).or_insert((0, 0));
+            e.0 += 1;
+            e.1 += usize::from(!silenced);
         }
     }
     Ok(names)
 }
 
 /// Names of the test functions in `src`.
+#[cfg(test)]
 pub fn test_names(src: &str) -> Vec<String> {
+    tests_in(src).into_iter().map(|(n, _)| n).collect()
+}
+
+/// Test functions in `src`, each with whether it is silenced: `#[ignore]`d or
+/// behind a `#[cfg(...)]` attribute, either of which stops it running in tier 1.
+pub fn tests_in(src: &str) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let mut pending = false;
+    let mut silenced = false;
     for line in src.lines().map(str::trim) {
         if TEST_ATTRS.iter().any(|a| line.starts_with(a)) {
             pending = true;
         }
+        if line.starts_with("#[ignore") || line.starts_with("#[cfg(") {
+            silenced = true;
+        }
         if !pending {
+            if !line.starts_with("#[") && !line.starts_with("///") {
+                silenced = false;
+            }
             continue;
         }
         if let Some(at) = line.find("fn ") {
@@ -113,17 +141,18 @@ pub fn test_names(src: &str) -> Vec<String> {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
-            out.push(name);
+            out.push((name, silenced));
             pending = false;
+            silenced = false;
         }
     }
     out
 }
 
-fn declared_removals(messages: &str) -> Vec<String> {
+fn declared(messages: &str, trailer: &str) -> Vec<String> {
     messages
         .lines()
-        .filter_map(|l| l.trim().strip_prefix(TRAILER))
+        .filter_map(|l| l.trim().strip_prefix(trailer))
         .flat_map(|rest| rest.split([',', ' ']))
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
@@ -195,6 +224,30 @@ mod tests {
     }
 
     #[test]
+    fn ignoring_an_existing_test_needs_its_own_trailer() {
+        let (dir, base) = repo_with_one_test();
+        let d = dir.path();
+        write(
+            d,
+            "crates/a/src/lib.rs",
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore]\n    fn keeps_the_cap() {}\n    #[test]\n    #[ignore]\n    fn new_docker_test() {}\n}\n",
+        );
+        git(d, &["add", "-A"]);
+        let err = check(d, &base, &Head::Index, None).unwrap_err();
+        assert!(err.contains("keeps_the_cap (now ignored"), "{err}");
+        assert!(!err.contains("new_docker_test"), "{err}");
+        assert!(
+            check(
+                d,
+                &base,
+                &Head::Index,
+                Some("x\n\nIgnores-test: keeps_the_cap\n")
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn moving_a_test_to_another_file_is_not_a_removal() {
         let (dir, base) = repo_with_one_test();
         let d = dir.path();
@@ -216,6 +269,9 @@ mod tests {
         let src =
             "#[test]\n#[should_panic]\nfn a() {}\nfn helper() {}\n#[rstest]\nfn b(x: u8) {}\n";
         assert_eq!(test_names(src), vec!["a", "b"]);
-        assert_eq!(declared_removals("x\nRemoves-test: a, b\n"), vec!["a", "b"]);
+        assert_eq!(declared("x\nRemoves-test: a, b\n", TRAILER), vec!["a", "b"]);
+        let src = "#[test]\n#[ignore = \"docker\"]\nfn a() {}\n#[cfg(any())]\n#[test]\nfn b() {}\n#[test]\nfn c() {}\n";
+        let silenced: Vec<bool> = tests_in(src).into_iter().map(|(_, s)| s).collect();
+        assert_eq!(silenced, vec![true, true, false]);
     }
 }
