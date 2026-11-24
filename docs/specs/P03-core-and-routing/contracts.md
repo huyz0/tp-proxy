@@ -68,3 +68,120 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock; // the one real clock, crates/tpx-core/src/clock.rs
 pub struct FakeClock;   // new(), at_wall(t), advance(d); never reads the real clock
 ```
+
+## Routes
+
+```rust
+pub enum Route { // exhaustive on purpose
+    Write, AsyncCopy, Query, ExplainQuery, DeleteNamespace, GetSchema, UpdateSchema,
+    GetMetadata, PatchMetadata, HintCacheWarm, Recall, PollOperation, List,
+}
+impl Route {
+    pub const ALL: [Self; 13];
+    pub const fn as_str(self) -> &'static str;    // snake_case, stable
+    pub const fn has_namespace(self) -> bool;     // all but List
+    pub const fn is_captured(self) -> bool;       // Write, AsyncCopy, DeleteNamespace, UpdateSchema, PatchMetadata
+    pub const fn scans_body(self) -> bool;        // Write, AsyncCopy
+    pub const fn maps_response(self) -> bool;     // GetMetadata, List
+}
+```
+
+## Grants
+
+```rust
+pub enum Credential { SecretRef(String), ApiKey(SecretString) }
+pub enum KmsProvider { Aws, Gcp } // UNSPECIFIED is refused at decode
+pub struct Kms; // private fields; Debug hides key_name and context values
+impl Kms {
+    pub fn new(provider: KmsProvider, key_name: String,
+               encryption_context: BTreeMap<String, String>) -> Result<Self, EmptyKeyName>;
+    pub fn provider(&self) -> KmsProvider;
+    pub fn key_name(&self) -> &str;
+    pub fn encryption_context(&self) -> &BTreeMap<String, String>;
+}
+#[derive(Default)] // zero value permits none of the governed routes
+pub struct Permissions {
+    pub allow_delete_namespace: bool, // DeleteNamespace
+    pub allow_patch_metadata: bool,   // PatchMetadata
+    pub allow_copy_and_branch: bool,  // AsyncCopy, and copy or branch in a Write body (P08)
+    pub allow_recall: bool,           // Recall
+}
+impl Permissions {
+    pub const ALL: Self;
+    pub const fn permits(&self, route: Route) -> bool;
+}
+pub struct Grant {
+    pub physical_namespace: Option<PhysicalNamespace>, // None only for List
+    pub list_prefix: Option<ListPrefix>,               // None: cannot serve List
+    pub region: Region,
+    pub upstream: Credential,
+    pub kms: Option<Kms>,
+    pub permissions: Permissions,
+    pub ttl: Duration,
+}
+```
+
+## Resolver
+
+```rust
+pub struct Header { pub name: Box<str>, pub value: SecretBytes } // name lowercased
+pub struct ResolveRequest {
+    pub headers: Vec<Header>,
+    pub logical_namespace: Option<LogicalNamespace>, // None for List
+    pub route: Route,
+    pub request_id: Option<String>,
+}
+pub struct KeyHeaders; // lowercased, sorted, deduplicated, never empty
+impl KeyHeaders {
+    pub fn new<I: IntoIterator<Item = S>, S: AsRef<str>>(names: I) -> Result<Self, KeyHeadersError>;
+    pub fn names(&self) -> &[Box<str>];
+}
+pub enum KeyHeadersError { Empty, InvalidName }
+pub struct Fingerprint([u8; 32]); // from_bytes, as_bytes; Debug shows 4 bytes
+pub struct Resolved {
+    pub tenant: TenantId,
+    pub key_headers: KeyHeaders,
+    pub fingerprint_ttl: Duration,
+    pub grant: Grant,
+}
+pub enum Refusal { Unauthenticated, PermissionDenied, NotFound, InvalidArgument }
+pub enum Unavailable { DeadlineExceeded, NotConnected, Status(i32) }
+pub enum GrantDefect {
+    Id(InvalidId), KeyHeaders(KeyHeadersError), MissingPhysicalNamespace, MissingListPrefix,
+    MissingCredential, ApiKeyNotUtf8, KmsProviderUnspecified, EmptyKmsKeyName,
+}
+pub enum ResolveError { Refused(Refusal), Unavailable(Unavailable), InvalidGrant(GrantDefect) }
+impl ResolveError {
+    pub const fn code(&self) -> ErrorCode; // TenantRefused, ResolverUnavailable, InvalidGrant
+    pub const fn is_cacheable(&self) -> bool; // refusals only
+}
+pub trait Resolver: Send + Sync {
+    fn resolve(&self, req: ResolveRequest)
+        -> impl Future<Output = Result<Resolved, ResolveError>> + Send;
+}
+```
+
+No error variant carries request data or a resolver's message, so every
+error is safe to log.
+
+## Error codes
+
+```rust
+pub enum ErrorCode {
+    RouteNotSupported,          // 404
+    TenantRefused,              // 403
+    ResolverUnavailable,        // 503
+    OperationNotPermitted,      // 403
+    EncryptionIsManaged,        // 400
+    SourceNotPermitted,         // 403
+    CompressedBodyNotSupported, // 415
+    InvalidBody,                // 400
+    InvalidGrant,               // 502
+}
+impl ErrorCode {
+    pub const ALL: [Self; 9];
+    pub const fn status(self) -> u16;
+    pub const fn as_str(self) -> &'static str;  // the code, e.g. "tenant_refused"
+    pub const fn message(self) -> &'static str; // fixed text, never request data
+}
+```
