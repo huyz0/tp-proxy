@@ -33,6 +33,7 @@ pub struct Output<'a> {
     pub(crate) unchanged: bool,
     pub(crate) names: &'a str,
     pub(crate) keys: &'a [KeyRecord],
+    pub(crate) suspended: Option<usize>,
 }
 
 impl<'a> Output<'a> {
@@ -49,6 +50,14 @@ impl<'a> Output<'a> {
     #[must_use]
     pub const fn is_unchanged(&self) -> bool {
         self.unchanged
+    }
+
+    /// `Some(n)` when the scan suspended after the first `n` bytes of the
+    /// chunk, holding a source the map could not answer yet: the rest of
+    /// the chunk is unscanned and is fed again, after the answer is ready.
+    #[must_use]
+    pub const fn suspended(&self) -> Option<usize> {
+        self.suspended
     }
 
     /// The top-level keys whose values ended in this chunk, in body order.
@@ -68,6 +77,7 @@ impl fmt::Debug for Output<'_> {
             .field("len", &self.bytes.len())
             .field("unchanged", &self.unchanged)
             .field("keys", &self.keys.len())
+            .field("suspended", &self.suspended)
             .finish()
     }
 }

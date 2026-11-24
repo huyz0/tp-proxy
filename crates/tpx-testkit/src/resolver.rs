@@ -12,7 +12,17 @@
 //! | `nokms-*` | a grant without `kms` |
 //! | `noctx-*` | a key with an empty encryption context |
 //! | `region-<r>-*` | the answer for `*`'s shape, in region `<r>` |
+//! | `noperm-*` | the full grant with no permissions |
 //! | anything else | the full grant |
+//!
+//! The logical namespace can change the answer too, so a copy or branch
+//! source can be one the tenant does not have (P08):
+//!
+//! | Namespace | Answer |
+//! | --- | --- |
+//! | `unmapped-*` | refused, `NOT_FOUND` |
+//! | `down-*` | unavailable (`UNAVAILABLE`) |
+//! | `foreign-*` | a grant for tenant `foreign`, `t_foreign__<logical>` |
 //!
 //! The tenant id is the whole header value. The full grant has physical
 //! namespace `t_<tenant>__<logical>`, list prefix `t_<tenant>__`, region
@@ -67,7 +77,11 @@ pub fn prefix_plan(req: &ResolveRequest) -> Plan {
     if tenant.starts_with("refuse-") {
         return refused(Refusal::PermissionDenied);
     }
-    if tenant.starts_with("boom-") {
+    let ns = req.logical_namespace.as_ref().map_or("", |n| n.as_str());
+    if ns.starts_with("unmapped-") {
+        return refused(Refusal::NotFound);
+    }
+    if tenant.starts_with("boom-") || ns.starts_with("down-") {
         return Plan {
             delay: Duration::ZERO,
             outcome: Err(ResolveError::Unavailable(Unavailable::NotConnected)),
@@ -103,6 +117,12 @@ fn full(tenant: &str, shape: &str, req: &ResolveRequest) -> Option<Resolved> {
         }
         None => ("local", shape),
     };
+    // A `foreign-` namespace belongs to another tenant.
+    let foreign = req
+        .logical_namespace
+        .as_ref()
+        .is_some_and(|n| n.as_str().starts_with("foreign-"));
+    let tenant = if foreign { "foreign" } else { tenant };
     let prefix = format!("t_{tenant}__");
     let physical_namespace = match &req.logical_namespace {
         Some(ns) => Some(PhysicalNamespace::parse(&format!("{prefix}{ns}")).ok()?),
@@ -129,7 +149,11 @@ fn full(tenant: &str, shape: &str, req: &ResolveRequest) -> Option<Resolved> {
             region: Region::parse(region).ok()?,
             upstream: Credential::SecretRef(MOCK_SECRET_REF.to_owned()),
             kms,
-            permissions: Permissions::ALL,
+            permissions: if shape.starts_with("noperm-") {
+                Permissions::default()
+            } else {
+                Permissions::ALL
+            },
             ttl: MOCK_TTL,
         },
     })

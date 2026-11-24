@@ -8,14 +8,13 @@ use std::sync::Arc;
 
 use tokio::sync::oneshot;
 use tpx_cache::{Cache, CachedGrant, Lookup};
-use tpx_core::{
-    Clock, Credential, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, Timestamp,
-};
+use tpx_core::{Clock, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, Timestamp};
 use tpx_json::Rules;
 use tpx_route::{Classified, classify, local_reply};
 
-use crate::actions::{CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
-use crate::body::Body;
+use crate::actions::{BodyPart, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
+use crate::body::{Body, Step};
+use crate::sources::Sources;
 use crate::{RequestHeaders, Settings};
 
 /// Set on the forwarded request for the access log and the mirror. Never
@@ -83,6 +82,45 @@ impl<R: Resolver + 'static> Brain<R> {
         &self.cache
     }
 
+    pub(crate) fn clock_now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
+    /// Resolve `req` on the runtime and wake the stream with the answer.
+    pub(crate) fn spawn_resolve(
+        &self,
+        req: ResolveRequest,
+        tx: oneshot::Sender<Answer>,
+        resume: Box<dyn crate::Resume>,
+    ) {
+        let reply = crate::wake::Reply {
+            tx: Some(tx),
+            resume: Some(resume),
+        };
+        let (cache, resolver) = (self.cache.clone(), Arc::clone(&self.resolver));
+        self.spawner.spawn(Box::pin(async move {
+            reply.send(cache.resolve(&*resolver, req).await);
+        }));
+    }
+
+    /// The scanner state for a scanned request under `grant`.
+    pub(crate) fn body(
+        &self,
+        headers: &RequestHeaders,
+        grant: &CachedGrant,
+        route: Route,
+    ) -> Box<Body> {
+        let g = grant.grant();
+        let sources = Sources::new(
+            self.cache.clone(),
+            headers.clone(),
+            grant.tenant().clone(),
+            route,
+            g.permissions.allow_copy_and_branch,
+        );
+        Body::new(&self.rules, g, &self.settings.context_field, sources)
+    }
+
     /// A filter for one new stream.
     #[must_use]
     pub fn filter(self: &Arc<Self>) -> Filter<R> {
@@ -146,7 +184,7 @@ fn resolve_request(headers: &RequestHeaders, c: &Classified<'_>) -> ResolveReque
 }
 
 /// Write the routing decision into the request headers.
-fn apply(
+pub(crate) fn apply(
     a: &mut impl EnvoyActions,
     headers: &RequestHeaders,
     new_path: &str,
@@ -193,7 +231,7 @@ impl<R: Resolver + 'static> Filter<R> {
     /// Answer locally. The reply is the last call: sent outside a filter
     /// callback (from `on_scheduled`), it can end the stream and free this
     /// filter before it returns, so nothing may touch `self` or Envoy after.
-    fn reply(
+    pub(crate) fn reply(
         &mut self,
         a: &mut impl EnvoyActions,
         route: Option<Route>,
@@ -242,16 +280,8 @@ impl<R: Resolver + 'static> Filter<R> {
             }
             Lookup::Refused(_) => self.reply(a, Some(c.route), ErrorCode::TenantRefused),
             Lookup::Miss => {
-                let req = resolve_request(&headers, &c);
                 let (tx, rx) = oneshot::channel();
-                let reply = crate::wake::Reply {
-                    tx: Some(tx),
-                    resume: Some(a.resumer()),
-                };
-                let (cache, resolver) = (brain.cache.clone(), Arc::clone(&brain.resolver));
-                brain.spawner.spawn(Box::pin(async move {
-                    reply.send(cache.resolve(&*resolver, req).await);
-                }));
+                brain.spawn_resolve(resolve_request(&headers, &c), tx, a.resumer());
                 self.state = State::Resolving {
                     answer: rx,
                     headers,
@@ -262,8 +292,13 @@ impl<R: Resolver + 'static> Filter<R> {
         }
     }
 
-    /// The resume after a miss, on the stream's worker.
+    /// The resume after a header miss or a source miss, on the stream's
+    /// worker.
     pub fn on_scheduled(&mut self, a: &mut impl EnvoyActions) {
+        if self.waits_on_source() {
+            self.resume_source(a);
+            return;
+        }
         let State::Resolving {
             mut answer,
             headers,
@@ -283,7 +318,7 @@ impl<R: Resolver + 'static> Filter<R> {
         match answer.try_recv() {
             Ok(Ok(grant)) => {
                 if self.route(a, &headers, &c, grant, CacheResult::Miss) == HeadersStatus::Continue
-                    && (!c.route.scans_body() || self.scan_held(a))
+                    && matches!(self.advance(a, BodyPart::Buffered), Step::Continue)
                 {
                     a.continue_decoding();
                 }
@@ -295,78 +330,6 @@ impl<R: Resolver + 'static> Filter<R> {
                 self.reply(a, Some(c.route), ErrorCode::ResolverUnavailable);
             }
         }
-    }
-
-    /// Apply `grant` to the request and continue, or reply.
-    fn route(
-        &mut self,
-        a: &mut impl EnvoyActions,
-        headers: &RequestHeaders,
-        c: &Classified<'_>,
-        grant: Arc<CachedGrant>,
-        cache: CacheResult,
-    ) -> HeadersStatus {
-        let route = c.route;
-        let g = grant.grant();
-        if !g.permissions.permits(route) {
-            return self.reply(a, Some(route), ErrorCode::OperationNotPermitted);
-        }
-        let path = headers.get_str(":path").unwrap_or_default();
-        let rewritten = if route == Route::List {
-            g.list_prefix()
-                .ok()
-                .and_then(|p| tpx_route::rewrite_list_path(path, p))
-                .map(|p| (p, None))
-        } else {
-            g.physical_for(route).ok().and_then(|phys| {
-                tpx_route::rewrite_path(route, path, phys).map(|p| (p, Some(phys)))
-            })
-        };
-        let Some((new_path, physical)) = rewritten else {
-            return self.reply(a, Some(route), ErrorCode::InvalidGrant);
-        };
-        let brain = Arc::clone(&self.brain);
-        let key = match &g.upstream {
-            Credential::ApiKey(k) => k.expose().as_bytes(),
-            Credential::SecretRef(name) => brain
-                .settings
-                .credentials
-                .get(name)
-                .map_or(&[][..], |k| k.expose().as_bytes()),
-        };
-        // A ref the config does not hold, or an empty key, is a grant this
-        // proxy cannot serve: never forward without the tenant's key.
-        if key.is_empty() {
-            return self.reply(a, Some(route), ErrorCode::InvalidGrant);
-        }
-        for name in &brain.settings.strip {
-            a.remove_request_header(name);
-        }
-        a.set_filter_state(CREDENTIAL_STATE, key);
-        if route.maps_response() {
-            // The response is mapped as bytes; a compressed one could not be
-            // (ADR 0023).
-            a.remove_request_header("accept-encoding");
-        }
-        let body = route.scans_body().then(|| {
-            // The scanned body may change length (ADR 0010).
-            a.remove_request_header("content-length");
-            Body::new(&brain.rules, g, &brain.settings.context_field)
-        });
-        apply(a, headers, &new_path, &grant, c, physical);
-        a.clear_route_cache();
-        a.metric(Metric::Request {
-            route: Some(route),
-            outcome: Outcome::Routed(cache),
-        });
-        self.state = State::Routed(Routed {
-            route,
-            grant,
-            cache,
-            buffering: false,
-            body,
-        });
-        HeadersStatus::Continue
     }
 }
 
@@ -381,3 +344,7 @@ mod cred_tests;
 #[cfg(test)]
 #[path = "body_tests.rs"]
 mod body_tests;
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod source_tests;

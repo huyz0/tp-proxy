@@ -8,3 +8,4 @@ minifugu (region `local`) and the mock (region `b`).
 
 | Criterion | Test |
 | --- | --- |
+| P08-AC5 | tier 1, `filter::source_tests::p08_ac5_a_copy_source_maps_to_the_tenants_namespace_at_every_split` and the other `source_tests` (another tenant, unmapped, invalid, no permission, resolver down) |

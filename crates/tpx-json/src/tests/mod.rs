@@ -5,6 +5,7 @@ mod keys;
 mod lexer;
 mod props;
 mod rewrite;
+mod suspend;
 
 use std::sync::Arc;
 

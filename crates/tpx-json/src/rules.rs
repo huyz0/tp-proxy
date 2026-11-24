@@ -60,6 +60,13 @@ pub trait SourceMap {
         key: &str,
         logical: LogicalNamespaceRef<'_>,
     ) -> Option<PhysicalNamespace>;
+
+    /// Asked after [`SourceMap::physical`] returned `None`: true when the
+    /// answer is not known yet rather than a refusal. The scanner then
+    /// suspends ([`crate::Output::suspended`]) and asks again when fed.
+    fn pending(&self) -> bool {
+        false
+    }
 }
 
 impl<F> SourceMap for F

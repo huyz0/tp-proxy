@@ -50,7 +50,7 @@ the commit that adds its test; until then it is marked pending.
 - P08-AC2 (pending) Given a grant with key K and no context, when written, then `encryption` has no context field; minifugu metadata shows `cmek.key_name = K`.
 - P08-AC3 (pending) Given a grant with no `kms`, when written, then the upstream body is byte-identical to the client's.
 - P08-AC4 (pending) Given a client body containing `encryption`, for every grant case, then 400 `encryption_is_managed` and the namespace is unchanged.
-- P08-AC5 (pending) Given `copy_from_namespace: "orders"` from tenant `acme`, then the upstream body names `t_acme__orders`; given a source that resolves to another tenant or an unmapped name, then 403 `source_not_permitted`; `source_api_key` never reaches upstream.
+- **P08-AC5** Given `copy_from_namespace: "orders"` from tenant `acme`, then the upstream body names `t_acme__orders`; given a source that resolves to another tenant or an unmapped name, then 403 `source_not_permitted`; `source_api_key` never reaches upstream.
 - P08-AC6 (pending) Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
 - P08-AC7 (pending) Given `content-encoding: gzip` on a write, then 415.
 - P08-AC8 (pending) Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
@@ -78,6 +78,14 @@ the commit that adds its test; until then it is marked pending.
   nothing cached is 503 `resolver_unavailable`. A source in the body
   needs `allow_copy_and_branch`; without it the write is 403
   `operation_not_permitted`.
+- **A stale source serves, and is not refreshed.** The write that names it
+  does not spend a refresh ticket on a namespace it only reads from; the
+  next request that addresses the namespace refreshes it.
+- **The mock resolver answers by namespace too.** For sources a tenant does
+  not have, `unmapped-*` is `NOT_FOUND`, `down-*` is unavailable and
+  `foreign-*` is a grant for tenant `foreign`; `noperm-*` tenants get no
+  permissions. `FakeResolver` and the mock binary share the table
+  (`tpx_testkit::resolver`).
 - **A source that misses the cache suspends the scan.** The scanner's
   `SourceMap` gains `pending()`: when the map returns `None` and says it is
   pending, the scanner stops at the end of that value, holding it, and
