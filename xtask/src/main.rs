@@ -17,6 +17,7 @@ mod metadata;
 mod mutants;
 mod perf;
 mod proc;
+mod release;
 mod sansio;
 mod secrets;
 mod tests_kept;
@@ -56,6 +57,9 @@ usage: cargo xtask <command>
                       the cargo-fuzz targets in fuzz/, 60 s each by default
   mutants [crate]     cargo-mutants over the pure crates; fails on a
                       survivor not triaged in docs/product/mutants.md
+  release --dry-run | --version <v>
+                      host-arch release artifacts, SHA256SUMS, and the
+                      module loaded in stock Envoy v1.37.0 (target/dist)
   perf                not built yet; names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
@@ -137,6 +141,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["mutants"] => mutants::run(root, None),
         ["mutants", krate] => mutants::run(root, Some(krate)),
         ["e2e", rest @ ..] => e2e_run(root, rest),
+        ["release", rest @ ..] => release::run(root, rest),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;
             tests_kept_staged(root, file)

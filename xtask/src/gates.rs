@@ -2,6 +2,7 @@
 //! phase. A phase adds its own row in its pull request; a phase without a row
 //! has no gate yet and fails, so nobody can claim one passed.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::proc::{Outcome, read, rel, walk};
@@ -74,6 +75,13 @@ pub enum Check {
     },
     /// The cold-start storm called the resolver exactly this many times.
     ColdStorm(u64),
+    /// Every earlier phase's gate, each distinct check run once (P12).
+    Previous,
+    /// `cargo xtask e2e --prove`: every security check fails on its broken
+    /// case (P12-AC4).
+    Prove,
+    /// `cargo xtask release --dry-run` (P12-AC6).
+    ReleaseDryRun,
     /// The record the `capture` tier writes holds a write's added p50 with
     /// capture on over capture off within these microseconds.
     CaptureWrite {
@@ -85,6 +93,10 @@ pub enum Check {
 #[path = "gate_table.rs"]
 mod table;
 pub use table::GATES;
+
+#[path = "gate_run.rs"]
+mod checks;
+use checks::{Runners, one};
 
 /// Run the gate for `phase`.
 pub fn run(
@@ -99,53 +111,17 @@ pub fn run(
             "gate {phase} is not defined: {phase} adds its row to GATES in xtask/src/gate_table.rs"
         ));
     };
+    let fns = Runners { ci, cov, e2e };
+    let mut done = BTreeSet::new();
     for check in *checks {
-        match check {
-            Check::Ci => ci(root)?,
-            Check::Coverage(crates) => {
-                for c in *crates {
-                    cov(root, c)?;
+        if let Check::Previous = check {
+            for (earlier, rows) in GATES.iter().take_while(|(p, _)| *p != phase) {
+                for c in *rows {
+                    one(root, earlier, c, &fns, &mut done)?;
                 }
             }
-            Check::Traced => traced(root, phase)?,
-            Check::Adrs(n) => adrs(root, *n)?,
-            Check::Skills(required) => skills(root, required)?,
-            Check::Benches(cases) => crate::bench::recorded(root, cases)?,
-            Check::BenchBudgets(budgets) => crate::bench::within(root, budgets)?,
-            Check::Fuzz(seconds) => crate::fuzz::run(
-                root,
-                &crate::fuzz::Request {
-                    target: None,
-                    seconds: *seconds,
-                },
-            )?,
-            Check::Measured(numbers) => measured(root, numbers)?,
-            Check::E2e(tiers) => {
-                for t in *tiers {
-                    e2e(root, t)?;
-                }
-            }
-            Check::FrozenProto(path) => frozen_proto(root, path)?,
-            Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
-            Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
-            Check::BackendComparison => backend_comparison(root)?,
-            Check::CaptureWrite { p50_us } => crate::bench::capture_write(root, *p50_us)?,
-            Check::Sweep { p99_us, tail } => crate::perf::sweep(root, *p99_us, *tail)?,
-            Check::Soak {
-                seconds,
-                growth_pct,
-            } => crate::perf::soak(root, *seconds, *growth_pct)?,
-            Check::ColdStorm(calls) => crate::perf::cold_storm(root, *calls)?,
-            Check::Integration(crates) => {
-                for c in *crates {
-                    crate::proc::run(
-                        root,
-                        "cargo",
-                        &["test", "-p", c, "--features", "integration"],
-                        &[],
-                    )?;
-                }
-            }
+        } else {
+            one(root, phase, check, &fns, &mut done)?;
         }
     }
     println!("\nxtask: gate {phase} passed");

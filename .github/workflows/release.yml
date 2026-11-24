@@ -1,0 +1,101 @@
+name: release
+
+# P12-AC6: a `v*` tag builds the release on each architecture with the same
+# `cargo xtask release` the P12 gate dry-runs (artifacts, SHA256SUMS, the
+# module loaded in a stock Envoy v1.37.0 container), pushes the images, and
+# attaches everything to a GitHub release whose notes are the tag's
+# CHANGELOG.md section.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: release ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo xtask release --version "${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.arch }}
+          path: target/dist
+          if-no-files-found: error
+      - name: Push the images, tagged by version and architecture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          version="${GITHUB_REF_NAME#v}"
+          for name in tpx-module tpx-extproc tpx-bridge tpx-replay tpx-mock-resolver; do
+            docker tag "$name:dev" "$owner/$name:$version-${{ matrix.arch }}"
+            docker push "$owner/$name:$version-${{ matrix.arch }}"
+          done
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-x86_64
+          path: dist/x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-aarch64
+          path: dist/aarch64
+      - name: One SHA256SUMS for both architectures, checked
+        run: |
+          mkdir out
+          for arch in x86_64 aarch64; do
+            (cd "dist/$arch" && sha256sum --check --strict SHA256SUMS)
+            cat "dist/$arch/SHA256SUMS" >> out/SHA256SUMS
+            find "dist/$arch" -type f ! -name SHA256SUMS -exec mv {} out/ \;
+          done
+          (cd out && sha256sum --check --strict SHA256SUMS)
+      - name: Multi-architecture image manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          version="${GITHUB_REF_NAME#v}"
+          for name in tpx-module tpx-extproc tpx-bridge tpx-replay tpx-mock-resolver; do
+            docker buildx imagetools create -t "$owner/$name:$version" \
+              "$owner/$name:$version-x86_64" "$owner/$name:$version-aarch64"
+          done
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## [$version]" 'index($0, v) == 1 {on=1; next} /^## \[/ {on=0} on' \
+            CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag

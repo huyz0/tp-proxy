@@ -56,7 +56,7 @@ Out:
 - **P12-AC3** Given the resolver stopped for 2 minutes during the soak, when it returns, then cached tenants saw no errors and new tenants got 503 only during the outage.
 - **P12-AC4** Given `xtask e2e --prove`, when run, then every security check fails on its deliberately broken case and passes otherwise.
 - **P12-AC5** Given every config file referenced by the guide, when the docs test runs, then each loads in Envoy and serves a request.
-- P12-AC6 (pending, declared with its test) Given a `v0.1.0` tag, when the release workflow runs, then artifacts and checksums are attached and the module loads in a stock Envoy v1.37.0 container.
+- **P12-AC6** Given a `v0.1.0` tag, when the release workflow runs, then artifacts and checksums are attached and the module loads in a stock Envoy v1.37.0 container.
 
 ## Decisions
 

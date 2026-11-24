@@ -200,15 +200,20 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::BackendComparison,
         ],
     ),
-    // P12: the scale tier on both backends writes the sweep, storm and
-    // soak records, judged after it (ADR 0029).
+    // P12: every earlier gate (each distinct check once), prove mode, the
+    // guide's configs, the release dry run, and the scale tier on both
+    // backends writing the sweep, storm and soak records judged after it
+    // (ADR 0029).
     (
         "P12",
         &[
             Check::Ci,
+            Check::Previous,
             Check::Coverage(&["tpx-replay", "tpx-bridge", "tpx-testkit", "xtask"]),
             Check::Traced,
-            Check::E2e(&["scale", "scale --backend extproc"]),
+            Check::Prove,
+            Check::E2e(&["docs", "scale", "scale --backend extproc"]),
+            Check::ReleaseDryRun,
             Check::Sweep {
                 p99_us: CACHE_HIT_ADDED_P99_US,
                 tail: TAIL_AMPLIFICATION_MAX,
