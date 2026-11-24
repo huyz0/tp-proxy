@@ -110,24 +110,60 @@ fn reply(status: StatusCode) -> Response<http_body_util::Empty<Bytes>> {
 
 impl Mirrors {
     /// Handle one mirrored request.
-    pub async fn handle<B>(&self, req: Request<B>) -> Response<http_body_util::Empty<Bytes>>
+    ///
+    /// The mirror joins the queue for its namespace when this is called,
+    /// not when the answer is polled: hyper calls a connection's service in
+    /// the order its requests arrived, so two mirrors on one connection keep
+    /// that order whatever order their tasks later run in (P09-AC4). A join
+    /// too far behind to take it at once refuses it (503, `overflow`)
+    /// rather than wait and lose the order.
+    pub fn handle<B>(
+        &self,
+        req: Request<B>,
+    ) -> impl Future<Output = Response<http_body_util::Empty<Bytes>>> + use<B>
     where
         B: Body<Data = Bytes> + Unpin,
     {
-        let Ok(head) = head(req.method().as_str(), req.headers()) else {
+        let started = self.begin(req.method().as_str(), req.headers());
+        let this = self.clone();
+        async move {
+            match started {
+                Ok(rx) => this.read(rx, req.into_body()).await,
+                Err(status) => reply(status),
+            }
+        }
+    }
+
+    fn begin(
+        &self,
+        method: &str,
+        headers: &HeaderMap,
+    ) -> Result<oneshot::Receiver<Option<MirrorId>>, StatusCode> {
+        let Ok(head) = head(method, headers) else {
             self.metrics
                 .inc("tpx_bridge_dropped_total", &[("reason", "invalid_mirror")]);
-            return reply(StatusCode::BAD_REQUEST);
+            return Err(StatusCode::BAD_REQUEST);
         };
         let (tx, rx) = oneshot::channel();
-        if self
-            .events
-            .send(Event::Started { head, reply: tx })
-            .await
-            .is_err()
-        {
-            return reply(StatusCode::SERVICE_UNAVAILABLE);
+        match self.events.try_send(Event::Started { head, reply: tx }) {
+            Ok(()) => Ok(rx),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                self.metrics
+                    .inc("tpx_bridge_dropped_total", &[("reason", "overflow")]);
+                Err(StatusCode::SERVICE_UNAVAILABLE)
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(StatusCode::SERVICE_UNAVAILABLE),
         }
+    }
+
+    async fn read<B>(
+        &self,
+        rx: oneshot::Receiver<Option<MirrorId>>,
+        mut body: B,
+    ) -> Response<http_body_util::Empty<Bytes>>
+    where
+        B: Body<Data = Bytes> + Unpin,
+    {
         let Ok(id) = rx.await else {
             return reply(StatusCode::SERVICE_UNAVAILABLE);
         };
@@ -135,7 +171,6 @@ impl Mirrors {
             id,
             events: self.events.clone(),
         };
-        let mut body = req.into_body();
         let mut buf = BytesMut::new();
         let mut too_large = false;
         while let Some(frame) = body.frame().await {

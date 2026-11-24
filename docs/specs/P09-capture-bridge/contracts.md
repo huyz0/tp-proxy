@@ -153,6 +153,7 @@ Admin port: `GET /metrics` (Prometheus text) and `GET /ready`.
 | `tpx_bridge_published_total` | `route` |
 | `tpx_bridge_dropped_total` | `reason`: `status`, `mirror_incomplete`, `overflow`, `body_too_large`, `spool_full` |
 | `tpx_bridge_dead_letters_total` | `reason` |
-| `tpx_bridge_spooled_bytes` | (gauge) bytes not yet acknowledged |
+| `tpx_bridge_spooled_bytes` | (gauge) bytes in the spool not yet released |
+| `tpx_bridge_unacked` | (gauge) records in the spool Kafka has not acknowledged |
 | `tpx_bridge_gap_total` | `route`: a 2xx outcome whose record was never built |
 | `tpx_bridge_gap_alert` | (gauge) 1 when `gap_total` exceeds `gap_alert_threshold` |

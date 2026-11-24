@@ -301,6 +301,32 @@ pub fn redpanda() -> Service {
     s
 }
 
+/// Where [`bridge`] reads its config file.
+pub const BRIDGE_CONFIG_PATH: &str = "/bridge.json";
+/// The bridge's admin port: `/metrics` and `/ready`.
+pub const BRIDGE_ADMIN_PORT: u16 = 9092;
+
+/// The capture bridge (`cargo xtask images bridge`), alias `bridge`, taking
+/// mirrors on 9090 and the access log on 9091, reading `config` (the JSON
+/// file of `docs/specs/P09-capture-bridge/contracts.md`), with its spool
+/// and claim checks in the network's `bridge` volume so a killed bridge
+/// finds them when started again. Ready when admin `/ready` answers.
+#[must_use]
+pub fn bridge(config: &str) -> Service {
+    let mut s = Service::new(
+        "tpx-bridge",
+        "dev",
+        "bridge",
+        9090,
+        Ready::HttpOn(BRIDGE_ADMIN_PORT, "/ready"),
+    )
+    .with_volume("bridge", "/var/lib/tpx-bridge")
+    .with_file(BRIDGE_CONFIG_PATH, config.as_bytes());
+    s.extra_ports.push(BRIDGE_ADMIN_PORT);
+    s.cmd = vec!["--config".into(), BRIDGE_CONFIG_PATH.into()];
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,5 +408,15 @@ mod tests {
         );
         assert_eq!(r.extra_ports, [9644]);
         assert!(r.ready_within > Duration::from_secs(30));
+    }
+
+    #[test]
+    fn the_bridge_reads_its_config_and_keeps_its_spool_in_a_volume() {
+        let b = bridge("{}");
+        assert_eq!((b.image.as_str(), b.port), ("tpx-bridge", 9090));
+        assert_eq!(b.cmd, ["--config", BRIDGE_CONFIG_PATH]);
+        assert_eq!(b.files, [(BRIDGE_CONFIG_PATH.to_owned(), b"{}".to_vec())]);
+        assert_eq!(b.ready_target(), (BRIDGE_ADMIN_PORT, "/ready"));
+        assert_eq!(b.volumes[0].1, "/var/lib/tpx-bridge");
     }
 }

@@ -104,9 +104,10 @@ where
         let Ok(io) = conn else { continue };
         let mirrors = mirrors.clone();
         tokio::spawn(async move {
+            // `handle` is called here, in arrival order; see its docs.
             let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
-                let mirrors = mirrors.clone();
-                async move { Ok::<_, Infallible>(mirrors.handle(req).await) }
+                let answer = mirrors.handle(req);
+                async move { Ok::<_, Infallible>(answer.await) }
             });
             let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
                 .serve_connection(TokioIo::new(io), svc)

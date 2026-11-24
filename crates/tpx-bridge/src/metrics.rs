@@ -50,6 +50,11 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
         "Bytes in the spool not yet released.",
     ),
     (
+        "tpx_bridge_unacked",
+        "gauge",
+        "Records in the spool Kafka has not acknowledged.",
+    ),
+    (
         "tpx_bridge_pending",
         "gauge",
         "Mirrors waiting in the join.",

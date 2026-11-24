@@ -191,6 +191,7 @@ async fn a_running_container_reports_its_addresses() {
         service: mock_tpuf(),
         host: "n-mock".into(),
         id: "cid".into(),
+        network: "n".into(),
         program,
     };
     assert_eq!(r.internal_addr(), "n-mock:8080");
@@ -201,6 +202,7 @@ async fn a_running_container_reports_its_addresses() {
         service: mock_tpuf(),
         host: "n-mock".into(),
         id: "cid".into(),
+        network: "n".into(),
         program: unpublished,
     };
     let err = r.url_on(9).await.unwrap_err();
@@ -214,4 +216,35 @@ async fn a_missing_docker_fails_with_its_name() {
         .unwrap_err();
     assert!(err.starts_with("docker: "), "{err}");
     assert!(Network::create_with("missing", &["false"]).await.is_err());
+}
+
+/// Port 1 refuses at once, so the second start fails readiness at once.
+#[tokio::test]
+async fn a_running_container_can_be_killed_cut_off_and_started_again() {
+    let (log, program) = fake_docker("ctl", "127.0.0.1:1\n", false);
+    let mut service = mock_tpuf();
+    service.ready_within = Duration::ZERO;
+    let r = Running {
+        service,
+        host: "n-mock".into(),
+        id: "cid".into(),
+        network: "n".into(),
+        program,
+    };
+    assert_eq!(r.exec(&["rpk", "version"]).await.unwrap(), "");
+    r.kill().await.unwrap();
+    r.disconnect().await.unwrap();
+    r.reconnect().await.unwrap();
+    let err = r.restart().await.unwrap_err();
+    assert!(err.contains("not ready"), "{err}");
+    let all = std::fs::read_to_string(&log).unwrap();
+    for want in [
+        "exec cid rpk version",
+        "kill cid",
+        "network disconnect n cid",
+        "network connect n cid",
+        "start cid",
+    ] {
+        assert!(all.contains(want), "{want}: {all}");
+    }
 }

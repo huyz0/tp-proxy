@@ -21,6 +21,7 @@ pub mod containers;
 pub mod envoy;
 mod extproc_yaml;
 mod fake_resolver;
+mod module_capture;
 mod module_yaml;
 mod producer;
 pub mod resolver;

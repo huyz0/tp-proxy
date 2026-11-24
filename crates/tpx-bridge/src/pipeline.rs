@@ -173,11 +173,10 @@ pub async fn run_builder(
             }
         }
         let n = batch.len() as u64;
-        let appended =
-            with_spool(&shared.spool, move |s| s.append(&batch).map(|_| s.bytes())).await;
+        let appended = with_spool(&shared.spool, move |s| s.append(&batch).map(|_| level(s))).await;
         match appended {
-            Ok(bytes) => {
-                shared.metrics.set("tpx_bridge_spooled_bytes", bytes);
+            Ok(l) => {
+                record_level(&shared.metrics, l);
                 shared.appended.notify_one();
             }
             Err(SpoolError::Full) => {
@@ -199,6 +198,16 @@ pub async fn run_builder(
 /// and none of these messages carries a value from a record.
 fn tracing_like_error(what: &str, e: &dyn std::fmt::Display) {
     eprintln!("tpx-bridge: {what}: {e}");
+}
+
+/// The spool's bytes on disk and records not yet acknowledged.
+fn level(s: &Spool) -> (u64, u64) {
+    (s.bytes(), s.unacked())
+}
+
+fn record_level(m: &Metrics, (bytes, unacked): (u64, u64)) {
+    m.set("tpx_bridge_spooled_bytes", bytes);
+    m.set("tpx_bridge_unacked", unacked);
 }
 
 fn count_ack(m: &Metrics, e: &Entry) {
@@ -268,11 +277,11 @@ pub async fn send_round<P: Producer + ?Sized>(producer: &P, shared: &Shared) -> 
         if let Some(seq) = retry_from {
             s.rewind(seq)?;
         }
-        s.checkpoint().map(|()| s.bytes())
+        s.checkpoint().map(|()| level(s))
     })
     .await;
     match done {
-        Ok(bytes) => shared.metrics.set("tpx_bridge_spooled_bytes", bytes),
+        Ok(l) => record_level(&shared.metrics, l),
         Err(e) => tracing_like_error("spool checkpoint failed", &e),
     }
     (n, failed || retry_from.is_some())

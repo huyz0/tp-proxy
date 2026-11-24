@@ -257,6 +257,7 @@ async fn a_restart_publishes_what_was_spooled_and_not_acknowledged() {
     r.write("a", "orders", b"{}", 200).await;
     r.write("b", "orders", b"{}", 200).await;
     r.until("both queued", |r| r.kafka.held() == 2).await;
+    assert_eq!(r.bridge.shared.metrics.gauge("tpx_bridge_unacked"), 2);
     // The bridge dies before Kafka answers.
     for t in &r.bridge.tasks {
         t.abort();

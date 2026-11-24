@@ -58,13 +58,13 @@ Out:
 `xtask trace` runs on every commit, so a criterion is declared (bold id) in
 the commit that adds its test; until then it is marked pending.
 
-- P09-AC1 (pending) Given a successful write, when captured, then exactly one record appears with key = physical namespace, the forwarded body including the injected `encryption`, and every header in the capture record table.
-- P09-AC2 (pending) Given a write that turbopuffer rejects (mock `fault-429-*`, or a failed `upsert_condition`), when captured, then no record is published and the drop is counted.
-- P09-AC3 (pending) Given any captured record, when searched, then neither the upstream API key, the client token, nor `source_api_key` appears in headers or value.
-- P09-AC4 (pending) Given 1,000 sequential writes to one namespace from one client, when consumed, then records are in the same order.
+- **P09-AC1** Given a successful write, when captured, then exactly one record appears with key = physical namespace, the forwarded body including the injected `encryption`, and every header in the capture record table.
+- **P09-AC2** Given a write that turbopuffer rejects (mock `fault-429-*`, or a failed `upsert_condition`), when captured, then no record is published and the drop is counted.
+- **P09-AC3** Given any captured record, when searched, then neither the upstream API key, the client token, nor `source_api_key` appears in headers or value.
+- **P09-AC4** Given 1,000 sequential writes to one namespace from one client, when consumed, then records are in the same order.
 - **P09-AC5** Given a bridge killed after spooling and before Kafka acknowledged, when restarted, then the records are published once (idempotent producer) and none are lost.
 - **P09-AC6** Given a 20 MiB write, when captured, then the record has a claim-check URL whose object matches the SHA-256.
-- P09-AC7 (pending) Given capture enabled, when the three-leg harness measures writes, then p50 is within 0.2 ms of capture disabled.
+- **P09-AC7** Given capture enabled, when the three-leg harness measures writes, then p50 is within 0.2 ms of capture disabled.
 - **P09-AC8** Given a mirror whose outcome never arrives, when the join timeout passes, then the record goes to the dead-letter topic with reason `no_outcome`.
 
 ## Decisions made while building
@@ -83,7 +83,31 @@ the commit that adds its test; until then it is marked pending.
   its place in its namespace's queue when its headers arrive, and a record
   leaves only from the head: a later write that joined first waits for the
   head to publish, drop or time out. Sequential writes from one client
-  start their mirrors in order, so this is their order.
+  start their mirrors in order, so this is their order, provided two things
+  hold, both found by AC4's e2e run:
+  - Envoy sends the mirrors over HTTP/2. Over an HTTP/1.1 pool a mirror
+    that needed a new connection reached the bridge after the next write's
+    mirror on an idle one (records 16 and 17 came out after 18). Over
+    HTTP/2 each worker sends every mirror as a stream on one connection.
+  - The bridge takes a mirror's place when hyper calls its service, which
+    it does in a connection's arrival order, not when the handler's task
+    first runs. A join too far behind to take it at once refuses it (503,
+    counted as `overflow`) rather than wait and lose the order.
+  Writes a client sends on two connections at once have no order to keep;
+  sequential ones on two connections are a full upstream round trip apart.
+- **Envoy chooses the request id.** The join pairs a mirror with its
+  outcome by `x-request-id`, and Envoy keeps a client's own unless it is an
+  edge request. A client choosing it could make two of its writes, or a
+  write of its own and another tenant's, pending with one id and have both
+  dead-lettered. The capturing listener drops the header with an early
+  header mutation, which runs before Envoy assigns the id; the e2e test
+  `a_client_request_id_is_never_the_records_id` holds this.
+- **What capture costs a write.** AC7's paired measurement on the 4-vCPU
+  build host, with every container on the same cores, put the added p50 at
+  about 0.1 ms: removing the mirror left 20-40 us, removing the access log
+  left 70-130 us, removing both left 5-30 us (noise). Most of the cost is
+  the mirror's second upstream stream and the bridge and Redpanda working
+  on the same cores; the test runs with no other stack up.
 - **Duplicate request ids are refused.** Two pending mirrors with one id
   cannot be told apart by the join, so the second is dead-lettered with
   reason `duplicate_request_id`.
@@ -93,6 +117,12 @@ the commit that adds its test; until then it is marked pending.
   restart; consumers drop repeats by `request-id`. AC5 covers what the plan
   asks: records spooled and not acknowledged are published after restart
   and none are lost.
+- **AC2's rejections are a 404 and a 400.** The mock's `fault-429-*`
+  faults match the whole physical namespace, and a physical name always
+  starts `t_<tenant>__`, so no write through the proxy can reach one. A
+  delete in a namespace that does not exist (404) and an
+  `upsert_condition`, which the mock refuses as `mock_unsupported` (400),
+  are rejections from upstream the same way.
 - **A refused `upsert_condition` is a non-2xx from the mock.** Real
   turbopuffer answers 200 when a condition skips rows; that write is
   captured, and replay re-evaluates the condition on the target (P10).

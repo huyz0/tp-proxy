@@ -31,6 +31,7 @@ fn the_header_names_are_the_filters() {
     assert_eq!(LOGICAL, tpx_filter::LOGICAL_HEADER);
     assert_eq!(PHYSICAL, tpx_filter::PHYSICAL_HEADER);
     assert_eq!(CLUSTER, tpx_filter::CLUSTER_HEADER);
+    assert_eq!(ROUTE, tpx_filter::ROUTE_HEADER);
 }
 
 /// ADR 0012's second guard: only the named headers are read, so the
@@ -71,7 +72,11 @@ fn a_mirror_without_its_identity_is_refused_by_header_name() {
 }
 
 fn mirrors(max: usize) -> (Mirrors, mpsc::Receiver<Event>) {
-    let (tx, rx) = mpsc::channel(8);
+    mirrors_with(max, 8)
+}
+
+fn mirrors_with(max: usize, room: usize) -> (Mirrors, mpsc::Receiver<Event>) {
+    let (tx, rx) = mpsc::channel(room);
     (
         Mirrors {
             events: tx,
@@ -189,4 +194,49 @@ async fn a_closed_join_is_503() {
         task.await.unwrap().status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
+}
+
+/// P09-AC4, tier 1: a mirror takes its place when `handle` is called, so the
+/// order hyper calls in survives answers polled the other way round.
+#[tokio::test]
+async fn mirrors_join_in_the_order_they_are_handled_not_polled() {
+    let (m, mut rx) = mirrors(1 << 20);
+    let mut ids = Vec::new();
+    let answers: Vec<_> = ["a", "b", "c"]
+        .into_iter()
+        .map(|id| {
+            let mut r = request(Full::new(Bytes::new()));
+            r.headers_mut()
+                .insert(REQUEST_ID, HeaderValue::from_static(id));
+            ids.push(id);
+            m.handle(r)
+        })
+        .collect();
+    let polled: Vec<_> = answers.into_iter().rev().map(tokio::spawn).collect();
+    for want in ids {
+        match rx.recv().await {
+            Some(Event::Started { head, reply }) => {
+                assert_eq!(head.request_id, want);
+                reply.send(None).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    for p in polled {
+        assert_eq!(p.await.unwrap().status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_join_too_far_behind_refuses_a_mirror_as_overflow() {
+    let (m, _rx) = mirrors_with(1 << 20, 1);
+    let first = m.handle(request(Full::new(Bytes::new())));
+    let r = m.handle(request(Full::new(Bytes::new()))).await;
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        m.metrics
+            .get("tpx_bridge_dropped_total", &[("reason", "overflow")]),
+        1
+    );
+    drop(first);
 }
