@@ -12,5 +12,8 @@ publish.workspace = true
 tpx-core.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+tpx-testkit.workspace = true
+
 [lints]
 workspace = true

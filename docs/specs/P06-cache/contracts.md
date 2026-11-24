@@ -18,3 +18,29 @@ pub const MAX_KEY_SETS: usize = 8;
 
 The filter implements `HeaderSource` over Envoy's header map, giving every
 value of a name in request order. Names are lowercased.
+
+## The cache
+
+```rust
+pub struct CacheConfig { pub capacity: usize, pub ttl_cap: Duration } // 100,000 per map, 5 min
+
+#[derive(Clone)] // clones share one cache
+pub struct Cache;
+impl Cache {
+    pub fn new(config: CacheConfig, clock: Arc<dyn Clock>) -> Self;
+    pub fn lookup<H: HeaderSource + ?Sized>(&self, ns: Option<LogicalNamespaceRef<'_>>, headers: &H) -> Lookup;
+    pub fn insert(&self, headers: &[Header], ns: Option<LogicalNamespace>, resolved: Resolved) -> Arc<CachedGrant>;
+}
+
+pub struct CachedGrant; // tenant(), logical_namespace(), grant()
+
+pub enum Lookup {
+    Fresh(Arc<CachedGrant>), // continue on the worker
+    Miss,                    // resolve
+}
+```
+
+`lookup` allocates nothing and never awaits. `insert` stores the grant under
+`(tenant, namespace)` and the fingerprint for the answer's `key_headers`
+under the request's values; it is what a resolve does with an answer, public
+so benches and tests can fill a cache directly.

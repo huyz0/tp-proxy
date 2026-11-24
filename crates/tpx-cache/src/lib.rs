@@ -2,6 +2,9 @@
 //!
 //! See `docs/specs/P06-cache/` for the contract and the decisions behind it.
 
+mod cache;
 mod fingerprint;
+mod shard;
 
+pub use cache::{Cache, CacheConfig, CachedGrant, Lookup};
 pub use fingerprint::{HeaderSource, KeySets, MAX_KEY_SETS, Remembered, fingerprint};

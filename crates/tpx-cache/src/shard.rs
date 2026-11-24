@@ -13,22 +13,22 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tpx_core::Timestamp;
 
 /// Shards per map. A power of two, so a shard index is a mask.
-pub const SHARDS: usize = 64;
+pub(crate) const SHARDS: usize = 64;
 
 /// A key that already carries a well-mixed hash: a fingerprint (SHA-256) or
 /// a grant key hashed once when it was made. Lookups then cost no hashing.
-pub trait Prehashed: Eq + Hash + Clone {
+pub(crate) trait Prehashed: Eq + Hash + Clone {
     /// The precomputed hash.
     fn prehash(&self) -> u64;
 }
 
 /// Passes a [`Prehashed`] key's hash straight through.
 #[derive(Debug, Default, Clone, Copy)]
-pub struct PassThrough;
+pub(crate) struct PassThrough;
 
 /// See [`PassThrough`].
 #[derive(Debug, Default)]
-pub struct PassThroughHasher(u64);
+pub(crate) struct PassThroughHasher(u64);
 
 impl Hasher for PassThroughHasher {
     fn finish(&self) -> u64 {
@@ -58,25 +58,25 @@ impl BuildHasher for PassThrough {
 
 /// One stored value.
 #[derive(Debug)]
-pub struct Slot<V> {
+pub(crate) struct Slot<V> {
     /// The value.
-    pub value: V,
+    pub(crate) value: V,
     /// Dead at and after this instant.
-    pub dead_at: Timestamp,
+    pub(crate) dead_at: Timestamp,
     /// Last read or write, for eviction.
-    pub used_at: Timestamp,
+    pub(crate) used_at: Timestamp,
 }
 
 /// One shard: a map and its bound.
 #[derive(Debug)]
-pub struct Shard<K, V> {
+pub(crate) struct Shard<K, V> {
     map: HashMap<K, Slot<V>, PassThrough>,
     capacity: usize,
 }
 
 impl<K: Prehashed, V> Shard<K, V> {
     /// The live slot for `key`, marked used. A dead one is removed.
-    pub fn get<Q>(&mut self, key: &Q, now: Timestamp) -> Option<&mut Slot<V>>
+    pub(crate) fn get<Q>(&mut self, key: &Q, now: Timestamp) -> Option<&mut Slot<V>>
     where
         K: std::borrow::Borrow<Q>,
         Q: Hash + Eq + ?Sized,
@@ -93,7 +93,7 @@ impl<K: Prehashed, V> Shard<K, V> {
 
     /// Store `value` until `dead_at`. Returns how many live slots were
     /// evicted to make room (zero or one).
-    pub fn insert(&mut self, key: K, value: V, dead_at: Timestamp, now: Timestamp) -> u64 {
+    pub(crate) fn insert(&mut self, key: K, value: V, dead_at: Timestamp, now: Timestamp) -> u64 {
         let mut evicted = 0;
         if self.map.len() >= self.capacity && !self.map.contains_key(&key) {
             self.map.retain(|_, s| s.dead_at > now);
@@ -120,30 +120,16 @@ impl<K: Prehashed, V> Shard<K, V> {
         evicted
     }
 
-    /// Remove `key`.
-    pub fn remove<Q>(&mut self, key: &Q) -> Option<V>
-    where
-        K: std::borrow::Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        self.map.remove(key).map(|s| s.value)
-    }
-
-    /// Keep only the slots `keep` accepts.
-    pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
-        self.map.retain(|k, s| keep(k, &s.value));
-    }
-
     /// Slots held, live or not yet swept.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.map.len()
     }
 }
 
 /// [`SHARDS`] shards, chosen by the top bits of the key's hash.
 #[derive(Debug)]
-pub struct Sharded<K, V> {
+pub(crate) struct Sharded<K, V> {
     shards: Box<[Mutex<Shard<K, V>>]>,
 }
 
@@ -151,7 +137,7 @@ impl<K: Prehashed, V> Sharded<K, V> {
     /// Room for at least `capacity` entries in all, and at least one per
     /// shard.
     #[must_use]
-    pub fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         let per = capacity.div_ceil(SHARDS).max(1);
         let shards = (0..SHARDS)
             .map(|_| {
@@ -165,7 +151,7 @@ impl<K: Prehashed, V> Sharded<K, V> {
     }
 
     /// The shard that holds keys with hash `hash`.
-    pub fn shard(&self, hash: u64) -> MutexGuard<'_, Shard<K, V>> {
+    pub(crate) fn shard(&self, hash: u64) -> MutexGuard<'_, Shard<K, V>> {
         // The top six bits; the map inside uses the low bits.
         #[allow(clippy::cast_possible_truncation)]
         let i = (hash >> 58) as usize % SHARDS;
@@ -177,7 +163,7 @@ impl<K: Prehashed, V> Sharded<K, V> {
     }
 
     /// Run `f` on every shard in turn.
-    pub fn each(&self, mut f: impl FnMut(&mut Shard<K, V>)) {
+    pub(crate) fn each(&self, mut f: impl FnMut(&mut Shard<K, V>)) {
         for s in &self.shards {
             f(&mut s.lock().unwrap_or_else(PoisonError::into_inner));
         }
@@ -185,7 +171,7 @@ impl<K: Prehashed, V> Sharded<K, V> {
 
     /// Slots held in all shards.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         let mut n = 0;
         self.each(|s| n += s.len());
         n
@@ -249,10 +235,6 @@ mod tests {
         s.insert(K(2), "b", t(100), t(0));
         assert_eq!(s.insert(K(3), "c", t(100), t(6)), 0);
         assert_eq!(s.get(&K(2), t(7)).unwrap().value, "b");
-        assert_eq!(s.remove(&K(3)), Some("c"));
-        assert_eq!(s.remove(&K(3)), None);
-        s.retain(|_, v| *v != "b");
-        assert_eq!(s.len(), 0);
     }
 
     #[test]
@@ -264,8 +246,6 @@ mod tests {
         m.shard(high.prehash()).insert(high, 2, t(10), t(0));
         assert_eq!(m.len(), 2, "one per shard, so neither evicts the other");
         assert!(m.shard(high.prehash()).get(&low, t(1)).is_none());
-        m.each(|s| s.retain(|_, v| *v == 2));
-        assert_eq!(m.len(), 1);
     }
 
     #[test]

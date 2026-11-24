@@ -12,5 +12,5 @@ Tokio's paused clock where a resolve must wait. No socket, no real sleep.
 | P06-AC4 | pending |
 | P06-AC5 | pending |
 | P06-AC6 | pending |
-| P06-AC7 | pending |
+| P06-AC7 | `shard::tests::p06_ac7_a_full_shard_evicts_the_least_recently_used_and_stores`; through the cache, `cache::tests::p06_ac7_a_full_cache_evicts_and_stores_the_new_entry` |
 | P06-AC8 | pending |

@@ -37,7 +37,7 @@ the commit that adds its test; until then it is marked pending.
 - P06-AC4 (pending) Given a grant past `fresh_until` but before `stale_until`, when looked up, then it is returned immediately and exactly one background refresh starts.
 - P06-AC5 (pending) Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.
 - P06-AC6 (pending) Given a refusal, when looked up again within 5 s, then refused without a resolve; given unavailability, then a resolve every time.
-- P06-AC7 (pending) Given a full cache, when a new entry arrives, then an old one is evicted and the new one is stored.
+- **P06-AC7** Given a full cache, when a new entry arrives, then an old one is evicted and the new one is stored.
 - P06-AC8 (pending) Given a hit, when measured, then zero heap allocations.
 
 ## Decisions made while building
