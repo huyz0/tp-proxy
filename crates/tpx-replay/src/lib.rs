@@ -7,5 +7,7 @@
 //! tier 1 tests drive with fakes: the Kafka consumer and the HTTP transport.
 //! See `docs/specs/P10-replay/`.
 
+pub mod body;
+pub mod claim;
 pub mod config;
 pub mod record;

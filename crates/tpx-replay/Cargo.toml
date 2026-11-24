@@ -9,12 +9,21 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes.workspace = true
+# Claim-checked bodies: the filesystem, S3 and GCS, read by URL, the same
+# library the bridge writes them with.
+object_store = { version = "0.14", default-features = false, features = ["fs", "aws", "gcp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = { workspace = true }
 thiserror = "2"
 tpx-core.workspace = true
+tpx-json.workspace = true
+url = "2"
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 tempfile.workspace = true
 
 [lints]

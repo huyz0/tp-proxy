@@ -56,9 +56,9 @@ Out:
 ## Acceptance criteria
 
 - P10-AC1 (pending, declared with its test) Given 500 captured writes to `acme/orders`, when replayed to `globex/orders_copy`, then querying both through the proxy returns the same rows.
-- P10-AC2 (pending, declared with its test) Given source key K1 and target grant key K2 with context C2, when replayed, then the target namespace's metadata shows K2 and C2, never K1.
+- **P10-AC2** Given source key K1 and target grant key K2 with context C2, when replayed, then the target namespace's metadata shows K2 and C2, never K1.
 - P10-AC3 (pending, declared with its test) Given a replay stopped after 200 records, when restarted, then it resumes at record 201 and applies nothing twice.
-- P10-AC4 (pending, declared with its test) Given a claim-check record whose object fails its SHA-256, when replayed, then the record is reported failed and the job stops unless configured to skip.
+- **P10-AC4** Given a claim-check record whose object fails its SHA-256, when replayed, then the record is reported failed and the job stops unless configured to skip.
 - P10-AC5 (pending, declared with its test) Given a 429 from upstream, when replayed, then the record is retried with backoff and order within the namespace is kept.
 - **P10-AC6** Given the replayer's configuration and logs, when searched, then they contain no turbopuffer API key (it only presents target identity headers to the proxy).
 
