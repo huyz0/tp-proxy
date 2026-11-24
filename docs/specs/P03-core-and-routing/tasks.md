@@ -5,7 +5,7 @@ One task, one commit, every commit green.
 | ID | Task | Status |
 | --- | --- | --- |
 | P03.1 | Identifier newtypes with validation and property tests | done |
-| P03.2 | `SecretString` and `Clock` | not started |
+| P03.2 | `SecretString` and `Clock` | done |
 | P03.3 | `Grant`, `Kms`, `Permissions`, `Resolver` trait, errors | not started |
 | P03.4 | Route classifier with a table-driven test per route and negative cases | not started |
 | P03.5 | Path rewrite and list scoping | not started |

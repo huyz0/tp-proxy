@@ -53,7 +53,7 @@ its test; until then it is marked pending.
 - P03-AC3 (pending) Given a percent-encoded `/` or `..` in the namespace segment, when classified, then `None`.
 - P03-AC4 (pending) Given a list query with a client `prefix=foo` and tenant prefix `t_acme__`, when scoped, then the upstream prefix is `t_acme__foo`.
 - P03-AC5 (pending) Given a list response with ids `t_acme__a`, `t_other__b`, when mapped, then the client sees only `a`.
-- P03-AC6 (pending) Given a `SecretString`, when formatted with `{:?}` or `{}`, then the output is `[redacted]`.
+- **P03-AC6** Given a `SecretString`, when formatted with `{:?}` or `{}`, then the output is `[redacted]`.
 
 ## Decisions made while building
 
