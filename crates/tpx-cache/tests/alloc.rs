@@ -1,6 +1,6 @@
 //! P06-AC8: a hit allocates nothing. Its own test binary with one test, so
-//! little else runs while it counts. `stats_alloc` counts every thread, so a
-//! stray allocation elsewhere can only fail the test, never pass it.
+//! little else runs while it counts. `stats_alloc` counts every thread, so
+//! each measurement takes the quietest of five rounds (see `quietest`).
 
 use std::alloc::System;
 use std::sync::Arc;
@@ -49,20 +49,35 @@ fn p06_ac8_a_hit_allocates_nothing() {
     drop(std::hint::black_box(Box::new(7_u64)));
     assert!(control.change().allocations >= 1);
 
-    let fresh = Region::new(GLOBAL);
-    for _ in 0..1_000 {
+    let fresh = quietest(|| {
         let hit = cache.lookup(ns, headers.as_slice());
         assert!(matches!(hit, Lookup::Fresh(_)));
-    }
-    let used = fresh.change();
-    assert_eq!((used.allocations, used.reallocations), (0, 0), "{used:?}");
+    });
+    assert_eq!(fresh, 0, "allocations in 1,000 fresh hits");
 
     clock.advance(Duration::from_mins(1));
-    let stale = Region::new(GLOBAL);
-    for _ in 0..1_000 {
+    let stale = quietest(|| {
         let hit = cache.lookup(ns, headers.as_slice());
         assert!(matches!(hit, Lookup::Stale { .. }));
-    }
-    let used = stale.change();
-    assert_eq!((used.allocations, used.reallocations), (0, 0), "{used:?}");
+    });
+    assert_eq!(stale, 0, "allocations in 1,000 stale hits");
+}
+
+/// Allocations and reallocations during 1,000 calls of `f`, the fewest of
+/// five rounds. `stats_alloc` counts every thread, and the test harness's
+/// own threads allocate now and then (CI saw 4 in one round); a hit that
+/// allocated would add at least 1,000 to every round, so the fewest is
+/// still a proof.
+fn quietest(mut f: impl FnMut()) -> usize {
+    (0..5)
+        .map(|_| {
+            let region = Region::new(GLOBAL);
+            for _ in 0..1_000 {
+                f();
+            }
+            let used = region.change();
+            used.allocations + used.reallocations
+        })
+        .min()
+        .unwrap_or(usize::MAX)
 }

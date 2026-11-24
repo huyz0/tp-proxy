@@ -12,5 +12,6 @@ One task, one commit, every commit green.
 | P06.6 | Counters and allocation-count test for a hit | done |
 | P06.7 | Benches: hit path instructions, the P06 gate row | done |
 | P06.8 | Review: refusals cached only when the request carries every union name, stale fingerprints only in an outage, no shared failures on a cold key, invalidation epoch, keyed fingerprint hashes, test and doc fixes | done |
+| P06.9 | CI fix: the allocation test takes the quietest of five rounds, since the harness's own threads allocate | done |
 
 The spec, contracts and test plan land with P06.1.
