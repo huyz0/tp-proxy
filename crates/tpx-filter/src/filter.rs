@@ -26,6 +26,10 @@ pub const LOGICAL_HEADER: &str = "x-tpx-logical-ns";
 pub const PHYSICAL_HEADER: &str = "x-tpx-physical-ns";
 /// The region, which the route table matches to pick a cluster (ADR 0017).
 pub const CLUSTER_HEADER: &str = "x-tpx-cluster";
+/// The route, on captured routes only (`Route::is_captured`): Envoy's
+/// routes mirror a request to the capture bridge, and its access log keeps
+/// the entry, when this is present (P09).
+pub const ROUTE_HEADER: &str = "x-tpx-route";
 /// Added to a routed response when `decision_header` is on:
 /// `route=<route>; cache=<result>; region=<region>`. No tenant, no namespace.
 pub const DECISION_HEADER: &str = "x-tpx-decision";
@@ -216,6 +220,9 @@ pub(crate) fn apply(
         a.set_request_header(PHYSICAL_HEADER, phys.as_str().as_bytes());
     }
     a.set_request_header(CLUSTER_HEADER, grant.grant().region.as_str().as_bytes());
+    if c.route.is_captured() {
+        a.set_request_header(ROUTE_HEADER, c.route.as_str().as_bytes());
+    }
 }
 
 fn classified(headers: &RequestHeaders) -> Option<Classified<'_>> {
@@ -381,3 +388,7 @@ mod body_tests;
 #[cfg(test)]
 #[path = "source_tests.rs"]
 mod source_tests;
+
+#[cfg(test)]
+#[path = "route_header_tests.rs"]
+mod route_header_tests;

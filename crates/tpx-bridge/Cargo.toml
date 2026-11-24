@@ -9,7 +9,36 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytes.workspace = true
+crc32fast = "1"
+# Kafka through librdkafka, built from its bundled source; no TLS or
+# compression features until a deployment needs them.
+rdkafka = { version = "0.40", default-features = false, features = ["tokio"] }
+# The claim-check store: the local filesystem, S3 and GCS behind one trait.
+object_store = { version = "0.14", default-features = false, features = ["fs", "aws", "gcp"] }
+sha2 = { workspace = true }
+futures-util = { version = "0.3", default-features = false }
+envoy-types = "0.7"
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["tokio", "server", "server-auto", "http1", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic = { workspace = true, features = ["codegen", "server", "router"] }
+thiserror = "2"
 tpx-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "io-util"] }
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
+tonic = { workspace = true, features = ["codegen", "server", "router", "channel"] }
+tower = { workspace = true, features = ["util"] }
+tpx-filter.workspace = true
+tpx-testkit.workspace = true
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

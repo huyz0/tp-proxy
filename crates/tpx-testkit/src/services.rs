@@ -301,86 +301,32 @@ pub fn redpanda() -> Service {
     s
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Where [`bridge`] reads its config file.
+pub const BRIDGE_CONFIG_PATH: &str = "/bridge.json";
+/// The bridge's admin port: `/metrics` and `/ready`.
+pub const BRIDGE_ADMIN_PORT: u16 = 9092;
 
-    #[test]
-    fn mock_and_minifugu_use_the_images_xtask_builds() {
-        let m = mock_tpuf().with_env("MOCK_LATENCY_MS", "5");
-        assert_eq!((m.image.as_str(), m.tag.as_str()), ("tpx-mock-tpuf", "dev"));
-        assert_eq!(m.host_on("net"), "net-mock");
-        assert_eq!(m.env, [("MOCK_LATENCY_MS".to_owned(), "5".to_owned())]);
-        let f = minifugu().with_alias("strict");
-        assert_eq!(
-            (f.image.as_str(), f.tag.as_str()),
-            ("tpx-minifugu", "0.2.2")
-        );
-        assert_eq!(f.host_on("net"), "net-strict");
-        assert!(f.ready_bearer && !m.ready_bearer);
-        assert_eq!(m.ready_target(), (8080, "/_mock/health"));
-        assert_eq!(redpanda().ready_target(), (9644, "/v1/status/ready"));
-    }
-
-    #[test]
-    fn envoy_is_stock_unless_a_module_image_is_given() {
-        let e = envoy("static_resources: {}", 10000, None);
-        assert_eq!((e.image.as_str(), e.tag.as_str()), (STOCK_ENVOY, "v1.37.0"));
-        assert_eq!(e.files[0].0, ENVOY_BOOTSTRAP_PATH);
-        assert_eq!(e.files[0].1, b"static_resources: {}");
-        assert_eq!(e.ready, Ready::HttpOn(ENVOY_ADMIN_PORT, "/ready"));
-        let m = envoy("x", 10000, Some("tpx-module:dev"));
-        assert_eq!((m.image.as_str(), m.tag.as_str()), ("tpx-module", "dev"));
-        let untagged = envoy("x", 10000, Some("tpx-module"));
-        assert_eq!(
-            (untagged.image.as_str(), untagged.tag.as_str()),
-            ("tpx-module", "dev"),
-            "a module image never silently falls back to stock Envoy"
-        );
-    }
-
-    #[test]
-    fn the_module_envoy_shares_the_resolver_volume_on_one_worker() {
-        let r = mock_resolver();
-        assert_eq!(r.volumes, [("run".to_owned(), "/run/tpx".to_owned())]);
-        assert_eq!(r.ready_target(), (9901, "/_mock/calls"));
-        let e = module_envoy("x", 10000, "tpx-module:dev").with_file("/k", b"v");
-        assert_eq!(e.volumes, r.volumes);
-        assert!(e.env.contains(&("ENVOY_UID".to_owned(), "0".to_owned())));
-        assert_eq!(e.cmd, ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]);
-        assert_eq!(e.files.last().unwrap().0, "/k");
-        assert!(RESOLVER_SOCKET.starts_with(RESOLVER_DIR));
-    }
-
-    #[test]
-    fn the_extproc_stack_shares_the_volume_and_reads_its_config() {
-        let x = extproc(r#"{"decision_header":true}"#);
-        assert_eq!((x.image.as_str(), x.tag.as_str()), ("tpx-extproc", "dev"));
-        assert_eq!(x.ready_target(), (EXTPROC_METRICS_PORT, "/metrics"));
-        assert_eq!(x.volumes, mock_resolver().volumes);
-        assert_eq!(
-            x.files[0],
-            (
-                EXTPROC_CONFIG.to_owned(),
-                br#"{"decision_header":true}"#.to_vec()
-            )
-        );
-        assert!(x.cmd.windows(2).any(|w| w == ["--socket", EXTPROC_SOCKET]));
-        assert!(EXTPROC_SOCKET.starts_with(RESOLVER_DIR));
-        let e = extproc_envoy("x", 10000);
-        assert_eq!((e.image.as_str(), e.tag.as_str()), (STOCK_ENVOY, "v1.37.0"));
-        assert_eq!(e.volumes, x.volumes);
-        assert_eq!(e.cmd, ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]);
-    }
-
-    #[test]
-    fn redpanda_advertises_its_network_alias() {
-        let r = redpanda();
-        assert!(
-            r.cmd_on("n1")
-                .contains(&"internal://n1-redpanda:9092".to_owned())
-        );
-        assert_eq!(r.extra_ports, [9644]);
-        assert!(r.ready_within > Duration::from_secs(30));
-    }
+/// The capture bridge (`cargo xtask images bridge`), alias `bridge`, taking
+/// mirrors on 9090 and the access log on 9091, reading `config` (the JSON
+/// file of `docs/specs/P09-capture-bridge/contracts.md`), with its spool
+/// and claim checks in the network's `bridge` volume so a killed bridge
+/// finds them when started again. Ready when admin `/ready` answers.
+#[must_use]
+pub fn bridge(config: &str) -> Service {
+    let mut s = Service::new(
+        "tpx-bridge",
+        "dev",
+        "bridge",
+        9090,
+        Ready::HttpOn(BRIDGE_ADMIN_PORT, "/ready"),
+    )
+    .with_volume("bridge", "/var/lib/tpx-bridge")
+    .with_file(BRIDGE_CONFIG_PATH, config.as_bytes());
+    s.extra_ports.push(BRIDGE_ADMIN_PORT);
+    s.cmd = vec!["--config".into(), BRIDGE_CONFIG_PATH.into()];
+    s
 }
+
+#[cfg(test)]
+#[path = "services_tests.rs"]
+mod tests;

@@ -71,7 +71,7 @@ pub const TIERS: &[Tier] = &[
     },
     Tier {
         name: "capture",
-        images: &[],
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf", "bridge"],
         package: "tpx-testkit",
         test: "capture",
         libtest: &[],

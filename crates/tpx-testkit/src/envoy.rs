@@ -10,8 +10,8 @@ pub use crate::extproc_yaml::{
     EXTPROC_CREDENTIAL_HEADER, ExtProcBootstrap, deploy_extproc_bootstrap, extproc_bootstrap,
 };
 pub use crate::module_yaml::{
-    DEPLOY_FILTER_CONFIG, DEPLOY_HEADER, DEPLOY_REGIONS, ModuleBootstrap, NO_REGION_BODY,
-    RegionCluster, deploy_bootstrap, module_bootstrap,
+    Capture, DEPLOY_CAPTURE, DEPLOY_FILTER_CONFIG, DEPLOY_HEADER, DEPLOY_REGIONS, LOGGED_HEADERS,
+    ModuleBootstrap, NO_REGION_BODY, RegionCluster, deploy_bootstrap, module_bootstrap,
 };
 
 /// A stock Envoy listening on `listen_port` that forwards every request to

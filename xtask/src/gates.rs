@@ -56,6 +56,12 @@ pub enum Check {
         /// Added p50 budget.
         p50_us: u64,
     },
+    /// The record the `capture` tier writes holds a write's added p50 with
+    /// capture on over capture off within these microseconds.
+    CaptureWrite {
+        /// Added p50 budget.
+        p50_us: u64,
+    },
 }
 
 #[path = "gate_table.rs"]
@@ -105,6 +111,7 @@ pub fn run(
             Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
             Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
             Check::BackendComparison => backend_comparison(root)?,
+            Check::CaptureWrite { p50_us } => crate::bench::capture_write(root, *p50_us)?,
             Check::Integration(crates) => {
                 for c in *crates {
                     crate::proc::run(

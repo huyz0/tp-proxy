@@ -4,6 +4,8 @@
 
 use std::fmt::Write as _;
 
+pub use crate::module_capture::{Capture, LOGGED_HEADERS};
+use crate::module_capture::{access_log, bridge_clusters, region_route};
 use crate::services::ENVOY_ADMIN_PORT;
 
 /// One region's turbopuffer cluster, `tpuf_<name>`, chosen when the grant's
@@ -32,6 +34,8 @@ pub struct ModuleBootstrap<'a> {
     pub regions: &'a [RegionCluster<'a>],
     /// The filter config JSON (`tpx_filter::FilterConfig`), one line.
     pub filter_config: &'a str,
+    /// Capture to the bridge (P09): mirrors and the access log.
+    pub capture: Option<Capture<'a>>,
 }
 
 /// The reply for a grant whose region has no cluster.
@@ -159,15 +163,29 @@ pub(crate) fn plain_listener(port: u16) -> String {
     )
 }
 
-/// Admin and the module listener, up to its clusters.
-fn module_listener(listen: u16, routes: &str, config: &str, body: &str) -> String {
+/// Admin, up to the first listener.
+fn admin() -> String {
     format!(
         "admin:
   address:
     socket_address: {{ address: 0.0.0.0, port_value: {ENVOY_ADMIN_PORT} }}
 static_resources:
   listeners:
-  - name: tpx
+"
+    )
+}
+
+/// One module listener and its routes.
+fn module_listener(
+    name: &str,
+    listen: u16,
+    routes: &str,
+    config: &str,
+    body: &str,
+    log: bool,
+) -> String {
+    format!(
+        "  - name: {name}
     address:
       socket_address: {{ address: 0.0.0.0, port_value: {listen} }}
     filter_chains:
@@ -175,8 +193,8 @@ static_resources:
       - name: envoy.filters.network.http_connection_manager
         typed_config:
           '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-          stat_prefix: tpx
-          route_config:
+          stat_prefix: {name}
+{log}          route_config:
             virtual_hosts:
             - name: tpuf
               domains: ['*']
@@ -193,6 +211,7 @@ static_resources:
                 '@type': type.googleapis.com/google.protobuf.StringValue
                 value: '{config}'
 {router}",
+        log = if log { access_log() } else { String::new() },
         router = router(),
     )
 }
@@ -212,13 +231,7 @@ pub(crate) fn region_routes(regions: &[RegionCluster<'_>]) -> Result<(String, St
         if !region_valid(r.name) {
             return Err(format!("region {:?} is not a valid cluster suffix", r.name));
         }
-        let _ = write!(
-            routes,
-            "              - match: {{ prefix: /, headers: [{{ name: x-tpx-cluster, string_match: {{ exact: {0} }} }}] }}
-                route: {{ cluster: tpuf_{0}, timeout: 0s }}
-",
-            r.name
-        );
+        routes.push_str(&region_route(r.name, false));
         clusters.push_str(&cluster(
             &format!("tpuf_{}", r.name),
             r.upstream,
@@ -231,26 +244,65 @@ pub(crate) fn region_routes(regions: &[RegionCluster<'_>]) -> Result<(String, St
 
 /// The module bootstrap: one listener with the `tpx` filter and a
 /// header-matched route per region, a catch-all 502 for a region with no
-/// cluster, and one cluster per region carrying the credential filter. No
-/// access log lists a credential header (ADR 0018); P09 adds the access log.
+/// cluster, and one cluster per region carrying the credential filter.
+/// With [`Capture`], each region first gets a route for captured requests
+/// that mirrors them to the bridge, and the listener sends its access log
+/// for those requests to the bridge; no access log lists a credential
+/// header (ADR 0018).
 ///
 /// # Errors
 ///
 /// An upstream that is not `host:port`, a region name outside
 /// `[A-Za-z0-9-_.]`, or no region.
 pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
-    let (routes, mut clusters) = region_routes(b.regions)?;
+    let (plain_routes, mut clusters) = region_routes(b.regions)?;
+    let capture = b.capture.as_ref();
+    let mut routes = String::new();
+    if capture.is_some() {
+        for r in b.regions {
+            routes.push_str(&region_route(r.name, true));
+        }
+    }
+    routes.push_str(&plain_routes);
     let config = b.filter_config.replace('\'', "''");
     let body = NO_REGION_BODY.replace('\'', "''");
-    let mut out = module_listener(b.listen_port, &routes, &config, &body);
+    let mut out = admin();
+    out.push_str(&module_listener(
+        "tpx",
+        b.listen_port,
+        &routes,
+        &config,
+        &body,
+        capture.is_some(),
+    ));
+    if let Some(port) = capture.and_then(|c| c.compare_port) {
+        out.push_str(&module_listener(
+            "tpx_nocapture",
+            port,
+            &plain_routes,
+            &config,
+            &body,
+            false,
+        ));
+    }
     if let Some((port, upstream)) = b.plain {
         out.push_str(&plain_listener(port));
         clusters.push_str(&cluster("plain", upstream, None, false)?);
+    }
+    if let Some(c) = capture {
+        clusters.push_str(&bridge_clusters(c)?);
     }
     out.push_str("  clusters:\n");
     out.push_str(&clusters);
     Ok(out)
 }
+
+/// Where the bridge sidecar listens in the deploy bootstrap.
+pub const DEPLOY_CAPTURE: Capture<'static> = Capture {
+    mirror: "127.0.0.1:9090",
+    access_log: "127.0.0.1:9091",
+    compare_port: None,
+};
 
 /// The filter config and regions `deploy/envoy/module.yaml` is generated
 /// from: two turbopuffer regions over TLS, one mounted key.
@@ -283,7 +335,10 @@ pub const DEPLOY_HEADER: &str = "\
 # tpx.credential filter state and only each turbopuffer cluster's upstream
 # header_mutation filter turns it into authorization (ADR 0018). Mount the
 # key named by each secret_ref at the path credential_files gives, and the
-# resolver's socket at /run/tpx. Add a region: one RegionCluster.
+# resolver's socket at /run/tpx. Captured routes (the filter sets
+# x-tpx-route on them) are mirrored to the capture bridge sidecar, which also
+# receives their access log entries; neither carries a credential (ADR 0012,
+# 0018). Add a region: one RegionCluster.
 ";
 
 /// `deploy/envoy/module.yaml`'s bootstrap.
@@ -297,100 +352,10 @@ pub fn deploy_bootstrap() -> Result<String, String> {
         plain: None,
         regions: DEPLOY_REGIONS,
         filter_config: DEPLOY_FILTER_CONFIG,
+        capture: Some(DEPLOY_CAPTURE),
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn local(upstream: &str) -> [RegionCluster<'_>; 1] {
-        [RegionCluster {
-            name: "local",
-            upstream,
-            tls_sni: None,
-        }]
-    }
-
-    #[test]
-    fn the_module_bootstrap_routes_each_region_and_injects_only_upstream() {
-        let regions = [
-            RegionCluster {
-                name: "local",
-                upstream: "mock:8080",
-                tls_sni: None,
-            },
-            RegionCluster {
-                name: "b",
-                upstream: "mf:8787",
-                tls_sni: None,
-            },
-        ];
-        let y = module_bootstrap(&ModuleBootstrap {
-            listen_port: 10000,
-            plain: Some((10001, "mock:8080")),
-            regions: &regions,
-            filter_config: r#"{"decision_header":true,"x":"it's"}"#,
-        })
-        .unwrap();
-        assert!(
-            y.contains("exact: b } }] }\n                route: { cluster: tpuf_b"),
-            "{y}"
-        );
-        assert!(y.contains("socket_address: { address: mf, port_value: 8787 }"));
-        assert!(
-            y.contains(r#"value: '{"decision_header":true,"x":"it''s"}'"#),
-            "{y}"
-        );
-        assert_eq!(y.matches("FILTER_STATE(tpx.credential:PLAIN)").count(), 2);
-        assert!(y.contains("- name: plain\n    type: STRICT_DNS"));
-        assert!(y.contains("port_value: 10001"));
-        assert!(!y.contains("access_log"), "P09 adds the access log");
-        assert!(y.contains("http_protocol_options: {}") && !y.contains("UpstreamTlsContext"));
-    }
-
-    #[test]
-    fn bad_module_bootstraps_are_refused() {
-        let b = |regions: &[RegionCluster<'_>]| {
-            module_bootstrap(&ModuleBootstrap {
-                listen_port: 1,
-                plain: None,
-                regions,
-                filter_config: "{}",
-            })
-        };
-        assert!(b(&[]).unwrap_err().contains("at least one region"));
-        assert!(b(&local("nope")).unwrap_err().contains("host:port"));
-        let bad = [RegionCluster {
-            name: "a b",
-            upstream: "m:1",
-            tls_sni: None,
-        }];
-        assert!(b(&bad).unwrap_err().contains("not a valid"));
-    }
-
-    #[test]
-    fn deploy_module_yaml_is_the_generated_one() {
-        let y = deploy_bootstrap().unwrap();
-        assert_eq!(y.matches("UpstreamTlsContext").count(), 2);
-        assert_eq!(y.matches("http2_protocol_options").count(), 2);
-        // Every TLS cluster verifies the peer: the tenants' keys go to it.
-        assert_eq!(y.matches(TRUSTED_CA).count(), 2);
-        assert_eq!(y.matches("san_type: DNS").count(), 2);
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../deploy/envoy/module.yaml"
-        );
-        if std::env::var_os("TPX_REGENERATE").is_some() {
-            std::fs::write(path, format!("{DEPLOY_HEADER}{y}")).unwrap();
-        }
-        let file = std::fs::read_to_string(path).unwrap();
-        assert!(file.starts_with(DEPLOY_HEADER), "keep the header");
-        let start = file.find("admin:").unwrap();
-        assert_eq!(
-            file[start..],
-            y,
-            "deploy/envoy/module.yaml drifted from deploy_bootstrap; regenerate it"
-        );
-    }
-}
+#[path = "module_yaml_tests.rs"]
+mod tests;

@@ -125,6 +125,7 @@ pub struct Running {
     pub service: Service,
     host: String,
     id: String,
+    network: String,
     program: Program,
 }
 
@@ -170,25 +171,62 @@ impl Running {
         Ok(String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned())
     }
 
-    /// Kill the container's process, as a crash would (`SIGKILL`).
+    /// Run `args` inside the container, returning its trimmed stdout.
+    ///
+    /// # Errors
+    ///
+    /// The command failed; the message carries its stderr.
+    pub async fn exec(&self, args: &[&str]) -> Result<String, String> {
+        let mut all = vec!["exec".to_owned(), self.id.clone()];
+        all.extend(args.iter().map(|&a| a.to_owned()));
+        docker(&self.program, &all).await
+    }
+
+    /// Run one `docker <verb> <container>` call.
+    async fn verb(&self, verb: &str) -> Result<String, String> {
+        docker(&self.program, &[verb.to_owned(), self.id.clone()]).await
+    }
+
+    /// Kill the container with `SIGKILL`, as a crash would. Its volumes
+    /// stay, so [`Running::restart`] finds them.
     ///
     /// # Errors
     ///
     /// Docker refused.
     pub async fn kill(&self) -> Result<(), String> {
-        docker(&self.program, &["kill".into(), self.id.clone()])
-            .await
-            .map(drop)
+        self.verb("kill").await.map(drop)
     }
 
-    /// Start a stopped container again and wait until it is ready.
+    /// Start a stopped or killed container again and wait until it is ready.
     ///
     /// # Errors
     ///
-    /// Docker refused, or it is not ready in time.
+    /// Docker refused, or it was not ready in time.
     pub async fn restart(&self) -> Result<(), String> {
-        docker(&self.program, &["start".into(), self.id.clone()]).await?;
+        self.verb("start").await?;
         self.ready().await
+    }
+
+    /// Take the container off its network, so nothing reaches it and
+    /// nothing it was sent arrives, unlike `docker pause`, which leaves the
+    /// kernel taking bytes for it.
+    ///
+    /// # Errors
+    ///
+    /// Docker refused.
+    pub async fn disconnect(&self) -> Result<(), String> {
+        let args = ["network", "disconnect", &self.network, &self.id].map(str::to_owned);
+        docker(&self.program, &args).await.map(drop)
+    }
+
+    /// Put it back on its network under its name.
+    ///
+    /// # Errors
+    ///
+    /// Docker refused.
+    pub async fn reconnect(&self) -> Result<(), String> {
+        let args = ["network", "connect", &self.network, &self.id].map(str::to_owned);
+        docker(&self.program, &args).await.map(drop)
     }
 
     async fn ready(&self) -> Result<(), String> {
@@ -262,6 +300,7 @@ pub async fn start(service: Service, network: &Network) -> Result<Running, Strin
         service,
         host,
         id,
+        network: network.name().to_owned(),
         program,
     };
     // A private directory: a file may carry a test credential.
@@ -281,7 +320,7 @@ pub async fn start(service: Service, network: &Network) -> Result<Running, Strin
         let _ = std::fs::remove_file(&tmp);
         copied?;
     }
-    docker(&running.program, &["start".into(), running.id.clone()]).await?;
+    running.verb("start").await?;
     running.ready().await?;
     Ok(running)
 }
