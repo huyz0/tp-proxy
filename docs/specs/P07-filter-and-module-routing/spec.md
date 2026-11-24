@@ -56,4 +56,21 @@ the commit that adds its test; until then it is marked pending.
 
 ## Decisions made while building
 
-Recorded here as they are made.
+- **A `secret_ref` names a key file Envoy mounts.** ADR 0018 carries the
+  credential in filter state, and Envoy cannot pick an SDS secret per
+  request. So `credential_files` in the filter config maps each
+  `secret_ref` to a file mounted into Envoy (a Kubernetes secret volume,
+  say); the module reads every file once when the filter config loads, and
+  the filter puts the key for the grant's ref in `tpx.credential`. An
+  `api_key` grant goes in as it is. A ref the config does not hold, or an
+  empty key, answers 502 `invalid_grant`: the request is never forwarded
+  without the tenant's key. Rotating a key means reloading the filter
+  config. Single-key deployments can still use `credential_injector` with
+  SDS on the cluster and leave `credential_files` empty only if every grant
+  names an `api_key`; otherwise they map their one ref.
+- **Client copies of `x-tpx-*` are removed.** Every request header starting
+  `x-tpx-` is the proxy's own; the client's copies are removed before the
+  proxy sets its values, so a client cannot pick a cluster or name a tenant
+  in the access log.
+- **`authorization` is always removed**, then every `credential_headers`
+  entry.

@@ -4,7 +4,7 @@ use std::time::Duration;
 use tpx_cache::{Cache, CacheConfig};
 use tpx_core::{
     Credential, ErrorCode, FakeClock, Grant, KeyHeaders, Permissions, Region, ResolveError,
-    ResolveRequest, Resolved, Resolver, TenantId,
+    ResolveRequest, Resolved, Resolver, SecretString, TenantId,
 };
 use tpx_testkit::FakeResolver;
 
@@ -38,8 +38,27 @@ pub(crate) fn rig_with<R: Resolver + 'static>(resolver: R, settings: Settings) -
     }
 }
 
+/// The key each test `secret_ref` maps to.
+pub(crate) const UPSTREAM_KEY: &str = "tpuf-upstream-key";
+
+/// Settings that hold a key for the mock's `tpuf-local` and for `k`.
+pub(crate) fn settings() -> Settings {
+    let mut s = crate::FilterConfig::default().settings(
+        [
+            (
+                "tpuf-local".to_owned(),
+                SecretString::from(UPSTREAM_KEY.to_owned()),
+            ),
+            ("k".to_owned(), SecretString::from("key-k".to_owned())),
+        ]
+        .into(),
+    );
+    s.strip.push("x-api-key".into());
+    s
+}
+
 pub(crate) fn rig() -> Rig<FakeResolver> {
-    rig_with(FakeResolver::new(), Settings::default())
+    rig_with(FakeResolver::new(), settings())
 }
 
 pub(crate) fn query(tenant: &str) -> FakeActions {
@@ -62,7 +81,7 @@ pub(crate) async fn send<R: Resolver + 'static>(rig: &Rig<R>, a: &mut FakeAction
     f
 }
 
-fn replied(a: &FakeActions) -> Option<u16> {
+pub(crate) fn replied(a: &FakeActions) -> Option<u16> {
     a.local_reply.map(|r| r.status)
 }
 
@@ -237,7 +256,7 @@ async fn a_stale_grant_serves_now_and_refreshes_in_the_background() {
     // good, so the grant's TTL is the shorter one.
     let mut resolver = fixed(Permissions::ALL, true, Credential::SecretRef("k".into()));
     resolver.0.grant.ttl = Duration::from_secs(10);
-    let rig = rig_with(resolver, Settings::default());
+    let rig = rig_with(resolver, settings());
     send(&rig, &mut query("acme")).await;
     rig.clock.advance(Duration::from_secs(11));
     let mut a = query("acme");
@@ -333,7 +352,7 @@ async fn a_route_the_grant_does_not_permit_is_403() {
             true,
             Credential::SecretRef("k".into()),
         ),
-        Settings::default(),
+        settings(),
     );
     let mut a = FakeActions::request("DELETE", "/v2/namespaces/orders", &[("x-tenant", "acme")]);
     send(&rig, &mut a).await;
@@ -362,7 +381,7 @@ async fn a_route_the_grant_does_not_permit_is_403() {
 async fn a_grant_without_a_list_prefix_cannot_serve_list() {
     let rig = rig_with(
         fixed(Permissions::ALL, false, Credential::SecretRef("k".into())),
-        Settings::default(),
+        settings(),
     );
     let mut a = FakeActions::request("GET", "/v1/namespaces", &[("x-tenant", "acme")]);
     send(&rig, &mut a).await;

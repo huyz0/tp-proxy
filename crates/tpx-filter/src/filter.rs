@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use tokio::sync::oneshot;
 use tpx_cache::{Cache, CachedGrant, Lookup};
-use tpx_core::{Clock, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, Timestamp};
+use tpx_core::{
+    Clock, Credential, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, Timestamp,
+};
 use tpx_route::{Classified, classify, local_reply};
 
 use crate::actions::{
@@ -25,6 +27,11 @@ pub const LOGICAL_HEADER: &str = "x-tpx-logical-ns";
 pub const PHYSICAL_HEADER: &str = "x-tpx-physical-ns";
 /// The region, which the route table matches to pick a cluster (ADR 0017).
 pub const CLUSTER_HEADER: &str = "x-tpx-cluster";
+/// The filter state key holding the upstream credential. An upstream
+/// `header_mutation` filter on each turbopuffer cluster turns it into
+/// `authorization: Bearer <key>`; it is never a header or dynamic metadata
+/// here (ADR 0018).
+pub const CREDENTIAL_STATE: &str = "tpx.credential";
 /// Every request header with this prefix is the proxy's own: a client's
 /// copy is removed before the proxy sets its values.
 pub const OWN_PREFIX: &[u8] = b"x-tpx-";
@@ -37,7 +44,6 @@ pub struct Brain<R> {
     resolver: Arc<R>,
     spawner: Arc<dyn Spawn>,
     clock: Arc<dyn Clock>,
-    #[expect(dead_code, reason = "credential handling reads it (P07.3)")]
     pub(crate) settings: Settings,
 }
 
@@ -277,6 +283,24 @@ impl<R: Resolver + 'static> Filter<R> {
         let Some((new_path, physical)) = rewritten else {
             return self.reply(a, Some(route), ErrorCode::InvalidGrant);
         };
+        let brain = Arc::clone(&self.brain);
+        let key = match &g.upstream {
+            Credential::ApiKey(k) => k.expose().as_bytes(),
+            Credential::SecretRef(name) => brain
+                .settings
+                .credentials
+                .get(name)
+                .map_or(&[][..], |k| k.expose().as_bytes()),
+        };
+        // A ref the config does not hold, or an empty key, is a grant this
+        // proxy cannot serve: never forward without the tenant's key.
+        if key.is_empty() {
+            return self.reply(a, Some(route), ErrorCode::InvalidGrant);
+        }
+        for name in &brain.settings.strip {
+            a.remove_request_header(name);
+        }
+        a.set_filter_state(CREDENTIAL_STATE, key);
         for (name, _) in headers.iter().filter(|(n, _)| n.starts_with(OWN_PREFIX)) {
             if let Ok(name) = std::str::from_utf8(name) {
                 a.remove_request_header(name);
@@ -306,4 +330,8 @@ impl<R: Resolver + 'static> Filter<R> {
 
 #[cfg(test)]
 #[path = "filter_tests.rs"]
-mod tests;
+pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "filter_cred_tests.rs"]
+mod cred_tests;

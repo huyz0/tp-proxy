@@ -18,6 +18,7 @@ pub use actions::{
 };
 pub use config::{ConfigError, FilterConfig, Settings};
 pub use filter::{
-    Brain, CLUSTER_HEADER, Filter, LOGICAL_HEADER, OWN_PREFIX, PHYSICAL_HEADER, TENANT_HEADER,
+    Brain, CLUSTER_HEADER, CREDENTIAL_STATE, Filter, LOGICAL_HEADER, OWN_PREFIX, PHYSICAL_HEADER,
+    TENANT_HEADER,
 };
 pub use headers::RequestHeaders;

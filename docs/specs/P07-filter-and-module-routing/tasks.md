@@ -6,7 +6,7 @@ One task, one commit, every commit green.
 | --- | --- | --- |
 | P07.1 | `EnvoyActions` trait, `FakeActions`, compact request headers, filter config | done |
 | P07.2 | State machine for header-only routes with fakes | done |
-| P07.3 | Credential handling and header stripping | todo |
+| P07.3 | Credential handling and header stripping | done |
 | P07.4 | List and metadata response mapping in the filter | todo |
 | P07.5 | Module SDK glue and async resume | todo |
 | P07.6 | Module image and bootstrap config | todo |
