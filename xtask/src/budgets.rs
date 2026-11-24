@@ -37,6 +37,12 @@ pub const COLD_STORM_RESOLVER_CALLS: u64 = 1;
 /// Tail amplification p99 / p50 across the concurrency sweep.
 pub const TAIL_AMPLIFICATION_MAX: f64 = 5.0;
 
+/// Seconds a soak must run for the gate to judge it (P12-AC2).
+pub const SOAK_SECONDS: u64 = 1_800;
+
+/// Memory growth after warm-up over a soak, in percent (P12-AC2).
+pub const SOAK_MEMORY_GROWTH_PCT: f64 = 5.0;
+
 /// Instructions for the filter's cache-hit query path, request headers to
 /// routed (`filter_query_hit`). Set in P07 (ADR 0025); only goes down.
 pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = Some(11_800);
@@ -90,6 +96,8 @@ pub fn table() -> Vec<(&'static str, String)> {
             "tail amplification p99/p50",
             TAIL_AMPLIFICATION_MAX.to_string(),
         ),
+        ("soak seconds", SOAK_SECONDS.to_string()),
+        ("soak memory growth (%)", SOAK_MEMORY_GROWTH_PCT.to_string()),
         ("query hit instructions", opt(QUERY_HIT_INSTRUCTIONS)),
         ("query hit allocations", opt(QUERY_HIT_ALLOCATIONS)),
         (
@@ -166,6 +174,8 @@ mod tests {
         assert_eq!(CACHE_HIT_ADDED_P99_US, 1_000);
         assert_eq!(COLD_STORM_RESOLVER_CALLS, 1);
         assert_eq!(FUZZ_GATE_SECONDS, 600);
+        assert_eq!(SOAK_SECONDS, 1_800);
+        assert!((SOAK_MEMORY_GROWTH_PCT - 5.0).abs() < f64::EPSILON);
         let table = table();
         assert!(
             table

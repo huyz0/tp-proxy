@@ -13,7 +13,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod capture;
+pub mod prove;
 pub mod replay;
+pub mod scale;
 pub mod writes;
 
 use capture::{NOCAPTURE_PORT, capture_services};
@@ -94,7 +96,7 @@ pub async fn up(test: &str, plain: bool) -> Stack {
 
 /// Start the stack on `backend`.
 pub async fn up_with(backend: Backend, test: &str, plain: bool) -> Stack {
-    up_configured(backend, test, plain, true, None).await
+    up_configured(backend, test, plain, true, None, &[]).await
 }
 
 async fn url_if(envoy: &Running, port: u16, wanted: bool) -> Option<String> {
@@ -109,7 +111,7 @@ async fn url_if(envoy: &Running, port: u16, wanted: bool) -> Option<String> {
 /// off, as a deploy runs by default: on ext_proc the header costs a second
 /// round trip per request, so latency is measured without it.
 pub async fn up_for_latency(test: &str, plain: bool) -> Stack {
-    up_configured(Backend::from_env(), test, plain, false, None).await
+    up_configured(Backend::from_env(), test, plain, false, None, &[]).await
 }
 
 async fn up_configured(
@@ -118,6 +120,7 @@ async fn up_configured(
     plain: bool,
     decision: bool,
     capture: Option<Value>,
+    envoy_args: &[&str],
 ) -> Stack {
     let net = Network::create(test).await.unwrap();
     let mock = start(mock_tpuf(), &net).await.unwrap();
@@ -140,6 +143,7 @@ async fn up_configured(
         mirror.as_deref(),
     )
     .await;
+    svc.cmd.extend(envoy_args.iter().map(|&a| a.to_owned()));
     if plain {
         svc.extra_ports.push(10001);
     }

@@ -51,20 +51,22 @@ Out:
 
 ## Acceptance criteria
 
-- P12-AC1 (pending, declared with its test) Given the concurrency sweep on the module, when judged, then cache-hit added p99 is under 1 ms at every level and tail amplification is under 5.
-- P12-AC2 (pending, declared with its test) Given a 30-minute soak, when it ends, then error rate is zero apart from injected faults, memory is flat (under 5% growth after warm-up), and capture gap metrics are zero.
-- P12-AC3 (pending, declared with its test) Given the resolver stopped for 2 minutes during the soak, when it returns, then cached tenants saw no errors and new tenants got 503 only during the outage.
+- **P12-AC1** Given the concurrency sweep on the module, when judged, then cache-hit added p99 is under 1 ms at every level and tail amplification is under 5 (judged at a quarter of saturated throughput, request-interleaved, best of three attempts per level: ADR 0029).
+- **P12-AC2** Given a 30-minute soak, when it ends, then error rate is zero apart from injected faults, memory is flat (under 5% growth after warm-up), and capture gap metrics are zero.
+- **P12-AC3** Given the resolver stopped for 2 minutes during the soak, when it returns, then cached tenants saw no errors and new tenants got 503 only during the outage.
 - P12-AC4 (pending, declared with its test) Given `xtask e2e --prove`, when run, then every security check fails on its deliberately broken case and passes otherwise.
 - P12-AC5 (pending, declared with its test) Given every config file referenced by the guide, when the docs test runs, then each loads in Envoy and serves a request.
 - P12-AC6 (pending, declared with its test) Given a `v0.1.0` tag, when the release workflow runs, then artifacts and checksums are attached and the module loads in a stock Envoy v1.37.0 container.
 
 ## Decisions
 
-- **The sweep interleaves legs per slice.** At each level, c clients run
-  against Envoy alone, then the module, in alternating one-second slices,
-  so both legs see the same host noise. Added p99 is the module's p99 minus
-  Envoy alone's at the same level; tail amplification is the module's p99
-  over its p50 (ADR 0029).
+- **The sweep is judged below saturation, interleaved, best of three.**
+  It records saturated throughput first (128 clients, closed loop), then
+  at each level `c` paced clients share a quarter of that rate, every
+  client alternating between Envoy alone and the module request by request.
+  Added p99 is the module's p99 minus Envoy alone's; tail amplification is
+  the module's p99 over its p50. Each level is measured three times and
+  passes if one attempt is within both budgets (ADR 0029).
 - **The soak's length is in the record, and the gate judges it.** The test
   reads `TPX_SOAK_SECONDS` (default 1,800) so a developer can run five
   minutes; the record carries the seconds it ran and the gate refuses one

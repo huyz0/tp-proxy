@@ -56,6 +56,24 @@ pub enum Check {
         /// Added p50 budget.
         p50_us: u64,
     },
+    /// The `scale` tier's sweep record holds the module's added p99 and
+    /// tail amplification within these at every level (P12-AC1).
+    Sweep {
+        /// Added p99 budget.
+        p99_us: u64,
+        /// p99 / p50 budget.
+        tail: f64,
+    },
+    /// Both backends' soak records ran at least `seconds`, saw no fault
+    /// apart from the outage, and grew under `growth_pct` (P12-AC2, AC3).
+    Soak {
+        /// The shortest soak that counts.
+        seconds: u64,
+        /// Memory growth budget, percent.
+        growth_pct: f64,
+    },
+    /// The cold-start storm called the resolver exactly this many times.
+    ColdStorm(u64),
     /// The record the `capture` tier writes holds a write's added p50 with
     /// capture on over capture off within these microseconds.
     CaptureWrite {
@@ -112,6 +130,12 @@ pub fn run(
             Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
             Check::BackendComparison => backend_comparison(root)?,
             Check::CaptureWrite { p50_us } => crate::bench::capture_write(root, *p50_us)?,
+            Check::Sweep { p99_us, tail } => crate::perf::sweep(root, *p99_us, *tail)?,
+            Check::Soak {
+                seconds,
+                growth_pct,
+            } => crate::perf::soak(root, *seconds, *growth_pct)?,
+            Check::ColdStorm(calls) => crate::perf::cold_storm(root, *calls)?,
             Check::Integration(crates) => {
                 for c in *crates {
                     crate::proc::run(

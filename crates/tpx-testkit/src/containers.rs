@@ -1,10 +1,8 @@
 //! Starting a [`Service`] on a private Docker network and waiting until it
 //! answers, through the `docker` CLI. Each test makes its own [`Network`], so
 //! tests run in parallel without sharing state. A [`Running`] container is
-//! removed when it drops, and its network after it.
-//!
-//! Tier 1 drives every call through a stand-in `docker` script
-//! ([`Network::create_with`]); the Docker tiers run the real one.
+//! removed when it drops, and its network after it. Tier 1 drives every call
+//! through a stand-in `docker` script ([`Network::create_with`]).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -131,6 +129,12 @@ pub struct Running {
 }
 
 impl Running {
+    /// The container's id, for `docker inspect` and `docker stats`.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// `host:port` for other containers on the same network.
     #[must_use]
     pub fn internal_addr(&self) -> String {
@@ -188,8 +192,7 @@ impl Running {
         docker(&self.program, &[verb.to_owned(), self.id.clone()]).await
     }
 
-    /// Kill the container with `SIGKILL`, as a crash would. Its volumes
-    /// stay, so [`Running::restart`] finds them.
+    /// `SIGKILL`, as a crash; volumes stay for [`Running::restart`].
     ///
     /// # Errors
     ///
@@ -208,9 +211,8 @@ impl Running {
         self.ready().await
     }
 
-    /// Take the container off its network, so nothing reaches it and
-    /// nothing it was sent arrives, unlike `docker pause`, which leaves the
-    /// kernel taking bytes for it.
+    /// Take the container off its network: unlike `docker pause`, nothing
+    /// it was sent arrives.
     ///
     /// # Errors
     ///
@@ -313,6 +315,9 @@ pub fn create_args(service: &Service, network: &str) -> Vec<String> {
         for p in std::iter::once(service.port).chain(service.extra_ports.iter().copied()) {
             args.extend(["-p".into(), format!("127.0.0.1::{p}")]);
         }
+    }
+    for n in &service.dns_names {
+        args.extend(["--network-alias".into(), n.clone()]);
     }
     for (k, v) in &service.env {
         args.extend(["-e".into(), format!("{k}={v}")]);

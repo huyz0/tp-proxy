@@ -27,6 +27,9 @@ pub struct Service {
     /// host name other containers on the network reach it by
     /// ([`crate::Running::internal_addr`]).
     pub alias: String,
+    /// More host names it answers to on the network (`--network-alias`),
+    /// such as a real upstream's name a deploy config uses unchanged.
+    pub dns_names: Vec<String>,
     /// The port it serves on inside the network.
     pub port: u16,
     /// Further ports to publish to the host.
@@ -58,6 +61,7 @@ impl Service {
             image: image.to_owned(),
             tag: tag.to_owned(),
             alias: alias.to_owned(),
+            dns_names: Vec::new(),
             port,
             extra_ports: Vec::new(),
             env: Vec::new(),
@@ -88,6 +92,13 @@ impl Service {
     #[must_use]
     pub fn with_file(mut self, path: &str, contents: &[u8]) -> Self {
         self.files.push((path.to_owned(), contents.to_vec()));
+        self
+    }
+
+    /// Answer to `name` on the network too.
+    #[must_use]
+    pub fn with_dns_name(mut self, name: &str) -> Self {
+        self.dns_names.push(name.to_owned());
         self
     }
 

@@ -14,6 +14,7 @@ mod fuzz;
 mod gates;
 mod images;
 mod metadata;
+mod perf;
 mod proc;
 mod sansio;
 mod secrets;
@@ -47,9 +48,9 @@ usage: cargo xtask <command>
   bench               instruction counts for the hot-path cases, recorded
   images <module|extproc|probe|minifugu|mock-tpuf|...>
                       build a Docker image (see xtask/src/images.rs)
-  e2e [tier] [--no-build] [--backend module|extproc]
+  e2e [tier] [--no-build] [--backend module|extproc] [--prove]
                       the Docker tiers (mocks, read, write, ...); fails
-                      without Docker
+                      without Docker; --prove runs only prove_* tests
   fuzz [target] [--seconds N]
                       the cargo-fuzz targets in fuzz/, 60 s each by default
   perf | mutants
@@ -153,6 +154,7 @@ fn e2e_run(root: &Path, args: &[&str]) -> Outcome {
         docker: &|| e2e::docker_available(root),
         image: &|name| images::build(root, name),
         cargo: &|args, envs| proc::run(root, "cargo", args, envs),
+        list: &|args, _| proc::capture(root, "cargo", args),
     };
     e2e::run(args, &env)
 }

@@ -4,8 +4,8 @@ One task, one commit, every commit green.
 
 | ID | Task | Status |
 | --- | --- | --- |
-| P12.1 | Concurrency sweep and soak harness, results document | todo |
-| P12.2 | Outage and storm drills | todo |
+| P12.1 | Concurrency sweep and soak harness, results document | done |
+| P12.2 | Outage and storm drills | done |
 | P12.3 | Long fuzz and nightly mutants workflow | todo |
 | P12.4 | Security pass and prove mode for all properties | todo |
 | P12.5 | User guide with tested configs | todo |
@@ -17,3 +17,7 @@ The spec and test plan land with P12.8, the first commit; each criterion
 is declared with its test, and ADR 0029 lands with P12.1 from its
 measurements. P12.6 lands the workflow and its dry run; the `v0.1.0` tag
 waits for Huy.
+
+P12.2 landed in P12.1's commit: the outage drill runs inside the soak, and
+the cold-start storm shares the tier and its record writer, so splitting
+them would have left a commit with half a tier.

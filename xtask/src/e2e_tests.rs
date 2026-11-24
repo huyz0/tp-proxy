@@ -30,6 +30,7 @@ fn p02_ac7_without_docker_e2e_fails_before_running_anything() {
         docker: &|| Err("no `docker` on PATH".into()),
         image: &image,
         cargo: &cargo,
+        list: &|_, _| Ok(String::new()),
     };
     let err = run(&["mocks"], &env).unwrap_err();
     assert!(err.contains("Docker is not available"), "{err}");
@@ -46,6 +47,7 @@ fn a_tier_builds_its_images_then_runs_its_ignored_tests() {
         docker: &|| Ok(()),
         image: &image,
         cargo: &cargo,
+        list: &|_, _| Ok(String::new()),
     };
     run(&["perf", "--no-build"], &env).unwrap();
     assert_eq!(
@@ -77,6 +79,7 @@ fn p11_ac1_the_shared_tiers_run_on_the_extproc_backend() {
         docker: &|| Ok(()),
         image: &image,
         cargo: &cargo,
+        list: &|_, _| Ok(String::new()),
     };
     run(&["read", "--backend", "extproc"], &env).unwrap();
     assert_eq!(
@@ -108,19 +111,21 @@ fn failures_and_unknown_tiers_are_reported() {
         docker: &|| Ok(()),
         image: &|_| Ok(()),
         cargo: &|_, _| Err("1 test failed".into()),
+        list: &|_, _| Ok(String::new()),
     };
     let err = run(&["capture"], &env).unwrap_err();
     assert_eq!(err, "e2e capture: 1 test failed");
     let err = run(&["nope"], &env).unwrap_err();
     assert!(
         err.contains("unknown tier `nope`")
-            && err.contains("mocks, read, perf, write, isolation, extproc, capture, replay"),
+            && err.contains("mocks, read, perf, write, isolation, extproc, capture, scale, replay"),
         "{err}"
     );
     let env = Env {
         docker: &|| Ok(()),
         image: &|i| Err(format!("{i} failed")),
         cargo: &|_, _| Ok(()),
+        list: &|_, _| Ok(String::new()),
     };
     assert_eq!(run(&["mocks"], &env).unwrap_err(), "minifugu failed");
 }
@@ -176,4 +181,41 @@ fn docker_probe_fails_cleanly_when_docker_is_missing_or_down() {
     if let Err(e) = docker_available(Path::new(".")) {
         assert!(!e.is_empty());
     }
+}
+
+#[test]
+fn p12_ac4_prove_mode_runs_every_prove_test_and_fails_on_none_run() {
+    let log = RefCell::new(Vec::new());
+    let (image, cargo) = record(&log);
+    let list = |a: &[&str], _: Envs<'_>| -> Result<String, String> {
+        // Two tiers hold prove tests.
+        Ok(match a[4] {
+            "isolation" => "prove_isolation: test\n\n1 test, 0 benchmarks\n".into(),
+            "capture" => "prove_kafka: test\nprove_logs: test\n".into(),
+            _ => "0 tests, 0 benchmarks\n".into(),
+        })
+    };
+    let env = Env {
+        docker: &|| Ok(()),
+        image: &image,
+        cargo: &cargo,
+        list: &list,
+    };
+    run(&["--prove", "--no-build"], &env).unwrap();
+    assert_eq!(
+        *log.borrow(),
+        [
+            "cargo test -p tpx-testkit --test isolation -- --ignored prove_",
+            "cargo test -p tpx-testkit --test capture -- --ignored prove_",
+        ]
+    );
+    let none = |_: &[&str], _: Envs<'_>| Ok("0 tests\n".to_owned());
+    let env = Env {
+        docker: &|| Ok(()),
+        image: &image,
+        cargo: &cargo,
+        list: &none,
+    };
+    let err = run(&["--prove", "mocks"], &env).unwrap_err();
+    assert!(err.contains("nothing was proved"), "{err}");
 }
