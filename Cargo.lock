@@ -337,6 +337,10 @@ dependencies = [
 name = "tpx-json"
 version = "0.0.0"
 dependencies = [
+ "memchr",
+ "proptest",
+ "serde_json",
+ "thiserror",
  "tpx-core",
 ]
 

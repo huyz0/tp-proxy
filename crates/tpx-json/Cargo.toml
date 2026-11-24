@@ -10,6 +10,12 @@ publish.workspace = true
 
 [dependencies]
 tpx-core.workspace = true
+memchr = "2"
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
