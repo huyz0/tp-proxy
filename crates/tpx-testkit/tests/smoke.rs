@@ -71,8 +71,10 @@ async fn smoke_against_a_real_turbopuffer() {
     let _resolver = start(mock_resolver(), &net).await.unwrap();
     let envoy = module_envoy(&yaml, 10000, stack::IMAGE).with_file(KEY_FILE, key.trim().as_bytes());
     let envoy = start(envoy, &net).await.unwrap();
-    let run = std::process::id();
-    let tenant = format!("ref-tpuf-prod--region-{region}--nokms-smoke{run}");
+    // A fixed tenant, so a namespace an earlier failed run left behind is
+    // the one cleared here first, best effort.
+    let tenant = format!("ref-tpuf-prod--region-{region}--nokms-smoke");
+    let _ = call(&envoy, &tenant, "DELETE", "/v2/namespaces/smoke", None).await;
 
     let (s, b) = call(
         &envoy,
