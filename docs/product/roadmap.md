@@ -8,7 +8,7 @@ pull request.
 
 | Phase | Title | Depends on | Status |
 | --- | --- | --- | --- |
-| [P00](../plan/phases/P00-harness-and-skeleton.md) | Harness and workspace skeleton | none | in progress |
+| [P00](../plan/phases/P00-harness-and-skeleton.md) | Harness and workspace skeleton | none | done |
 | [P01](../plan/phases/P01-envoy-spike.md) | Envoy SDK spike: async resume, upstream-only credential, mirror headers | P00 | not started |
 | [P02](../plan/phases/P02-mocks-and-test-harness.md) | Mock turbopuffer, minifugu image, Docker test harness | P00 | not started |
 | [P03](../plan/phases/P03-core-and-routing.md) | Core types, route classifier, namespace rewrite | P00 | not started |

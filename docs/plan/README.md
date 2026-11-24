@@ -27,7 +27,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 
 | Phase | Title | Depends on | Status |
 | --- | --- | --- | --- |
-| [P00](phases/P00-harness-and-skeleton.md) | Harness and workspace skeleton | none | not started |
+| [P00](phases/P00-harness-and-skeleton.md) | Harness and workspace skeleton | none | done |
 | [P01](phases/P01-envoy-spike.md) | Envoy SDK spike: async resume, upstream-only credential, mirror headers | P00 | not started |
 | [P02](phases/P02-mocks-and-test-harness.md) | Mock turbopuffer, minifugu image, Docker test harness | P00 | not started |
 | [P03](phases/P03-core-and-routing.md) | Core types, route classifier, namespace rewrite | P00 | not started |

@@ -13,7 +13,7 @@ One task, one commit, every commit green.
 | P00.7 | Hooks, setup script, CI workflow | done |
 | P00.8 | `AGENTS.md`, `CLAUDE.md`, standards, product docs | done |
 | P00.9 | ADRs 0001 to 0015 | done |
-| P00.10 | Skills and the quality reviewer | |
+| P00.10 | Skills and the quality reviewer | done |
 
 `xtask sans-io` (P00-AC2) landed with P00.3 because it is the same kind of
 check. The commit-msg check, the agent hooks and the stub commands landed
