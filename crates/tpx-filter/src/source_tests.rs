@@ -97,14 +97,57 @@ async fn branch_and_async_copy_sources_map_and_each_miss_waits_once() {
         String::from_utf8_lossy(&a.forwarded),
         r#"{"branch_from_namespace":"t_nokms-acme__a","copy_from_namespace":"t_nokms-acme__b"}"#
     );
+}
+
+/// An async copy's body is a `CopyFromNamespaceRequest`: the source is the
+/// top-level `source_namespace` and the destination key `dest_encryption`.
+#[tokio::test]
+async fn an_async_copy_maps_its_source_and_gets_dest_encryption() {
+    let rig = rig();
     let (mut f, mut a) = routed(&rig, "acme", "/v2/namespaces/dst/async").await;
-    play(&rig, &mut f, &mut a, &[br#"{"copy_from_namespace":"a"}"#]).await;
-    let sent = String::from_utf8_lossy(&a.forwarded);
-    assert!(
-        sent.ends_with(r#","copy_from_namespace":"t_acme__a"}"#),
-        "{sent}"
+    let body = br#"{"source_namespace":"a","source_region":"aws-us-east-1"}"#;
+    assert_eq!(play(&rig, &mut f, &mut a, &[body]).await, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&a.forwarded),
+        r#"{"dest_encryption":{"mode":"customer-managed","key_name":"arn:aws:kms:local:000000000000:key/acme","encryption_context":{"tenant":"acme"}},"source_namespace":"t_acme__a","source_region":"aws-us-east-1"}"#
     );
-    assert!(sent.starts_with(r#"{"encryption":"#), "{sent}");
+    for (body, status, code) in [
+        (
+            &br#"{"source_namespace":"a","dest_encryption":{"mode":"default"}}"#[..],
+            400,
+            "encryption_is_managed",
+        ),
+        (
+            br#"{"encryption":{"mode":"default"},"source_namespace":"a"}"#,
+            400,
+            "encryption_is_managed",
+        ),
+        (
+            br#"{"source_namespace":"a","source_api_key":"k"}"#,
+            403,
+            "source_not_permitted",
+        ),
+        (
+            br#"{"source_namespace":"foreign-a"}"#,
+            403,
+            "source_not_permitted",
+        ),
+        (
+            br#"{"copy_from_namespace":"foreign-a"}"#,
+            403,
+            "source_not_permitted",
+        ),
+    ] {
+        let (mut f, mut a) = routed(&rig, "nokms-acme", "/v2/namespaces/dst/async").await;
+        play(&rig, &mut f, &mut a, &[body]).await;
+        assert_eq!(
+            replied(&a),
+            Some(status),
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+        assert!(a.local_reply.unwrap().body.contains(code), "{code}");
+    }
 }
 
 #[tokio::test]

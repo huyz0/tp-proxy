@@ -47,8 +47,10 @@ pub struct Brain<R> {
     spawner: Arc<dyn Spawn>,
     clock: Arc<dyn Clock>,
     pub(crate) settings: Settings,
-    /// What a scanned body may not carry and which sources it maps.
-    pub(crate) rules: Arc<Rules>,
+    /// What a write body may not carry and which sources it maps.
+    pub(crate) write_rules: Arc<Rules>,
+    /// The same for an async copy body.
+    pub(crate) copy_rules: Arc<Rules>,
 }
 
 impl<R> std::fmt::Debug for Brain<R> {
@@ -72,7 +74,8 @@ impl<R: Resolver + 'static> Brain<R> {
             spawner,
             clock,
             settings,
-            rules: Arc::new(Rules::turbopuffer_write()),
+            write_rules: Arc::new(Rules::turbopuffer_write()),
+            copy_rules: Arc::new(Rules::turbopuffer_async_copy()),
         })
     }
 
@@ -118,7 +121,16 @@ impl<R: Resolver + 'static> Brain<R> {
             route,
             g.permissions.allow_copy_and_branch,
         );
-        Body::new(&self.rules, g, &self.settings.context_field, sources)
+        let (rules, member) = if route == Route::AsyncCopy {
+            (&self.copy_rules, crate::encryption::ASYNC_COPY_MEMBER)
+        } else {
+            (&self.write_rules, crate::encryption::WRITE_MEMBER)
+        };
+        let insert = g
+            .kms
+            .as_ref()
+            .map(|k| crate::encryption::member_named(member, k, &self.settings.context_field));
+        Body::new(rules, insert, sources)
     }
 
     /// A filter for one new stream.

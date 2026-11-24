@@ -15,16 +15,29 @@ use tpx_core::Kms;
 /// The bytes carry the tenant's key name: never log them.
 #[must_use]
 pub fn member(kms: &Kms, context_field: &str) -> Box<[u8]> {
+    member_named(WRITE_MEMBER, kms, context_field)
+}
+
+/// The member's name in a write body.
+pub const WRITE_MEMBER: &str = "encryption";
+/// The member's name in an async copy body (`CopyFromNamespaceRequest`).
+pub const ASYNC_COPY_MEMBER: &str = "dest_encryption";
+
+/// [`member`] under another name: `dest_encryption` for an async copy.
+#[must_use]
+pub fn member_named(name: &str, kms: &Kms, context_field: &str) -> Box<[u8]> {
     let context = kms.encryption_context();
     let mut out = Vec::with_capacity(
-        64 + kms.key_name().len()
+        64 + name.len()
+            + kms.key_name().len()
             + context_field.len()
             + context
                 .iter()
                 .map(|(k, v)| k.len() + v.len() + 6)
                 .sum::<usize>(),
     );
-    out.extend_from_slice(br#""encryption":{"mode":"customer-managed","key_name":"#);
+    string(&mut out, name);
+    out.extend_from_slice(br#":{"mode":"customer-managed","key_name":"#);
     string(&mut out, kms.key_name());
     if !context.is_empty() {
         out.push(b',');
@@ -107,5 +120,13 @@ mod tests {
                    "ctx": {"q\"": "\\\u{1}é"}}})
         );
         assert_eq!(member(&k, "ctx"), m, "deterministic");
+    }
+
+    #[test]
+    fn an_async_copy_names_the_member_dest_encryption() {
+        assert_eq!(
+            text(&member_named(ASYNC_COPY_MEMBER, &kms("k", &[]), "c")),
+            r#""dest_encryption":{"mode":"customer-managed","key_name":"k"}"#
+        );
     }
 }

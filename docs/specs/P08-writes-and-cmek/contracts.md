@@ -7,10 +7,15 @@ resolver proto or the capture record.
 
 ```rust
 // tpx_filter::encryption
-pub fn member(kms: &Kms, context_field: &str) -> Box<[u8]>;
+pub const WRITE_MEMBER: &str = "encryption";
+pub const ASYNC_COPY_MEMBER: &str = "dest_encryption";
+pub fn member(kms: &Kms, context_field: &str) -> Box<[u8]>;            // "encryption"
+pub fn member_named(name: &str, kms: &Kms, context_field: &str) -> Box<[u8]>;
+// tpx_json
+impl Rules { pub fn turbopuffer_async_copy() -> Self; } // forbids dest_encryption, encryption, source_api_key; maps source_namespace, copy_from_namespace, branch_from_namespace
 ```
 
-| Grant | Bytes inserted before the first token after `{` |
+| Grant | Bytes inserted before the first token after `{` (`dest_encryption` instead of `encryption` on an async copy) |
 | --- | --- |
 | key and context | `"encryption":{"mode":"customer-managed","key_name":"<key>","<context_field>":{"<k1>":"<v1>",...}}` then `,` unless the object is empty |
 | key only (empty context) | `"encryption":{"mode":"customer-managed","key_name":"<key>"}` |
@@ -78,7 +83,8 @@ only ASCII letters, digits and `_`, and not be `mode` or `key_name`.
 
 | Condition | Status | Code |
 | --- | --- | --- |
-| client `encryption` at the top level | 400 | `encryption_is_managed` |
+| client `encryption` at the top level (or `dest_encryption` on an async copy) | 400 | `encryption_is_managed` |
+| top-level `source_api_key` on an async copy | 403 | `source_not_permitted` |
 | copy or branch source of another tenant, refused, or not a namespace | 403 | `source_not_permitted` |
 | a source in the body without `allow_copy_and_branch` | 403 | `operation_not_permitted` |
 | source lookup with the resolver down and nothing cached | 503 | `resolver_unavailable` |

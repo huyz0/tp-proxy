@@ -175,7 +175,14 @@ resolve deadline is configurable in milliseconds (default 50 ms).
 
 `<context_field>` comes from filter config (default `encryption_context`) until
 turbopuffer publishes the real name. The serializer is the only code that knows
-the shape.
+the shape (`tpx_filter::encryption`).
+
+An async copy's body is a `CopyFromNamespaceRequest`, not a write: the same
+object goes in as `dest_encryption`, a client `dest_encryption` or
+`encryption` is 400 `encryption_is_managed`, the top-level `source_namespace`
+is mapped like a write's copy source, and a top-level `source_api_key` is 403
+`source_not_permitted` (it cannot be removed once its key has been forwarded;
+the proxy reads every source with the tenant's own key).
 
 ## Capture record
 

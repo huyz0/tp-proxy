@@ -78,6 +78,19 @@ the commit that adds its test; until then it is marked pending.
   nothing cached is 503 `resolver_unavailable`. A source in the body
   needs `allow_copy_and_branch`; without it the write is 403
   `operation_not_permitted`.
+- **An async copy has its own body.** The OpenAPI spec gives `POST
+  /v2/namespaces/{ns}/async` a `CopyFromNamespaceRequest`: a top-level
+  `source_namespace`, `source_api_key`, `source_region` and
+  `dest_encryption`, not a write's `copy_from_namespace`. So it gets its
+  own rules (`Rules::turbopuffer_async_copy`): the member goes in as
+  `dest_encryption`, a client `dest_encryption` or `encryption` is 400
+  `encryption_is_managed`, `source_namespace` (and, in case, the write
+  keys) are mapped, and a top-level `source_api_key` is 403
+  `source_not_permitted`. The scanner can strip `source_api_key` inside a
+  source object, where it holds the whole value, but not a top-level member
+  whose key it has already forwarded; refusing is the safe reading of
+  "always stripped", and the proxy reads every source with the tenant's
+  own key anyway.
 - **A stale source serves, and is not refreshed.** The write that names it
   does not spend a refresh ticket on a namespace it only reads from; the
   next request that addresses the namespace refreshes it.

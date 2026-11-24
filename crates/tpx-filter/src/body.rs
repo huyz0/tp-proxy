@@ -11,11 +11,10 @@
 use std::sync::Arc;
 
 use tokio::sync::oneshot;
-use tpx_core::{ErrorCode, Grant, LogicalNamespace, ResolveRequest, Resolver, Timestamp};
+use tpx_core::{ErrorCode, LogicalNamespace, ResolveRequest, Resolver, Timestamp};
 use tpx_json::{Rules, ScanError, Scanner};
 
 use crate::actions::{BodyPart, BodyStatus, EnvoyActions, HeadersStatus, Metric};
-use crate::encryption;
 use crate::filter::{Answer, Filter, State};
 use crate::sources::Sources;
 
@@ -54,18 +53,13 @@ pub(crate) enum Step {
 }
 
 impl Body {
-    /// The scanner for a request under `grant`: the encryption member when
+    /// The scanner for a request: `insert` is the encryption member when
     /// the grant has a key, nothing when it has none (ADR 0008).
     pub(crate) fn new(
         rules: &Arc<Rules>,
-        grant: &Grant,
-        context_field: &str,
+        insert: Option<Box<[u8]>>,
         sources: Sources,
     ) -> Box<Self> {
-        let insert = grant
-            .kms
-            .as_ref()
-            .map(|k| encryption::member(k, context_field));
         Box::new(Self {
             scanner: Scanner::with(Arc::clone(rules), insert, sources),
             scanned: 0,
@@ -75,6 +69,11 @@ impl Body {
 
     fn code(&mut self, e: &ScanError) -> ErrorCode {
         match e {
+            // The client's own source credential: the proxy reads every
+            // source with the tenant's key.
+            ScanError::ForbiddenKey { key } if &**key == "source_api_key" => {
+                ErrorCode::SourceNotPermitted
+            }
             ScanError::SourceNotPermitted { .. } => self
                 .scanner
                 .source_map_mut()
