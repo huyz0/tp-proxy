@@ -6,15 +6,91 @@
 //! so process start-up cancels out. `instructions --list` prints the cases.
 //! Any other invocation (such as `cargo bench`) runs each case once.
 
+use std::cell::RefCell;
 use std::hint::black_box;
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use tpx_core::{ListPrefix, PhysicalNamespace, Route};
+use tpx_core::{ListPrefix, LogicalNamespaceRef, PhysicalNamespace, Route};
+use tpx_json::{NoSources, Rules, Scanner};
 use tpx_route::{classify, rewrite_list_path, rewrite_path};
 
 struct Inputs {
     physical: PhysicalNamespace,
     prefix: ListPrefix,
+    rules: Arc<Rules>,
+    /// A scanner inside `upsert_rows`, fed [`Inputs::vectors`] or
+    /// [`Inputs::text`] one KiB at a time: the steady state of a large write.
+    rows: RefCell<Scanner>,
+    vectors: Vec<u8>,
+    text: Vec<u8>,
+    /// A whole 1 KiB write body.
+    body: Vec<u8>,
+}
+
+/// The encryption member P08 will insert, at its realistic size.
+const ENCRYPTION: &[u8] = br#""encryption":{"mode":"customer-managed","key_name":"arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"}"#;
+
+/// Rows of `row(i)` separated by commas, padded with spaces to exactly 1 KiB
+/// and ending in a comma, so a scanner fed it repeatedly stays in the array.
+fn kib_of_rows(row: impl Fn(usize) -> String) -> Vec<u8> {
+    let mut out = String::new();
+    for i in 0.. {
+        let r = row(i);
+        if out.len() + r.len() + 1 > 1024 {
+            break;
+        }
+        out.push_str(&r);
+        out.push(',');
+    }
+    out.insert_str(out.len() - 1, &" ".repeat(1024 - out.len()));
+    out.into_bytes()
+}
+
+fn vector_row(i: usize) -> String {
+    let v: Vec<String> = (0..24)
+        .map(|j| {
+            let milli = u16::try_from((i * 31 + j * 7) % 1000).unwrap_or(0);
+            format!("{:.6}", f64::from(milli) / 1000.0 - 0.5)
+        })
+        .collect();
+    format!(r#"{{"id":{i},"vector":[{}]}}"#, v.join(","))
+}
+
+fn text_row(i: usize) -> String {
+    format!(
+        r#"{{"id":"doc-{i}","title":"Quarterly report {i}","body":"The \"north\" region grew; see table {i} [draft]."}}"#
+    )
+}
+
+fn feed_rows(i: &Inputs, chunk: &[u8]) {
+    let mut s = i.rows.borrow_mut();
+    black_box(s.feed(black_box(chunk)).map(|o| o.bytes().len()).ok());
+}
+
+fn whole_body(i: &Inputs, insert: Option<&[u8]>) {
+    let mut s = Scanner::with(Arc::clone(&i.rules), insert.map(Into::into), NoSources);
+    let n = s.feed(black_box(&i.body)).map(|o| o.bytes().len()).ok();
+    black_box((n, s.finish().is_ok()));
+}
+
+/// Whether the bench bodies are what the scanner accepts, so no case
+/// measures an error path.
+fn valid(rules: &Arc<Rules>, body: &[u8], kib: &[u8]) -> bool {
+    let mut whole = Scanner::new(Arc::clone(rules));
+    let mut rows = Scanner::new(Arc::clone(rules));
+    whole.feed(body).is_ok()
+        && whole.finish().is_ok()
+        && rows.feed(b"{\"upsert_rows\":[").is_ok()
+        && rows.feed(kib).is_ok()
+        && rows.feed(kib).is_ok()
+        && rows.feed(&kib[..kib.len() - 1]).is_ok()
+        && rows.feed(b"]}").is_ok()
+        && rows.finish().is_ok()
+}
+
+fn acme(_: &str, l: LogicalNamespaceRef<'_>) -> Option<PhysicalNamespace> {
+    PhysicalNamespace::parse(&format!("t_acme__{}", l.as_str())).ok()
 }
 
 type Case = (&'static str, fn(&Inputs));
@@ -57,6 +133,16 @@ const CASES: &[Case] = &[
             black_box(&i.prefix),
         ));
     }),
+    ("scan_vectors_per_kib", |i| feed_rows(i, &i.vectors)),
+    ("scan_text_per_kib", |i| feed_rows(i, &i.text)),
+    ("scan_body_1kib", |i| whole_body(i, None)),
+    ("scan_body_1kib_insert", |i| whole_body(i, Some(ENCRYPTION))),
+    ("scan_copy_rewrite", |i| {
+        let mut s = Scanner::with(Arc::clone(&i.rules), None, acme);
+        let body = br#"{"copy_from_namespace":{"source_namespace":"orders","source_api_key":"k"}}"#;
+        let n = s.feed(black_box(body)).map(|o| o.bytes().len()).ok();
+        black_box((n, s.finish().is_ok()));
+    }),
 ];
 
 fn main() -> ExitCode {
@@ -66,7 +152,28 @@ fn main() -> ExitCode {
     ) else {
         return ExitCode::FAILURE;
     };
-    let inputs = Inputs { physical, prefix };
+    let rules = Arc::new(Rules::turbopuffer_write());
+    let mut rows = Scanner::new(Arc::clone(&rules));
+    if rows.feed(b"{\"upsert_rows\":[").is_err() {
+        return ExitCode::FAILURE;
+    }
+    let vectors = kib_of_rows(vector_row);
+    let mut body = b"{\"upsert_rows\":[".to_vec();
+    body.extend_from_slice(&vectors[..vectors.len() - 1]);
+    body.extend_from_slice(b"]}");
+    if !valid(&rules, &body, &vectors) {
+        eprintln!("instructions: the scanner refused a bench body");
+        return ExitCode::FAILURE;
+    }
+    let inputs = Inputs {
+        physical,
+        prefix,
+        rules,
+        rows: RefCell::new(rows),
+        text: kib_of_rows(text_row),
+        vectors,
+        body,
+    };
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--list" => {

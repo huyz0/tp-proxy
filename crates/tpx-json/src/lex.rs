@@ -36,9 +36,7 @@ pub(crate) fn find_structural(bytes: &[u8]) -> Option<usize> {
     let mut words = bytes.chunks_exact(8);
     let mut base = 0;
     for w in &mut words {
-        let mut arr = [0u8; 8];
-        arr.copy_from_slice(w);
-        let x = u64::from_le_bytes(arr);
+        let x = word(w);
         let quotes = zero_bytes(x ^ (ONES * u64::from(b'"')));
         let brackets = zero_bytes((x & (ONES * 0xD9)) ^ (ONES * 0x59));
         let hits = quotes | brackets;
@@ -52,6 +50,40 @@ pub(crate) fn find_structural(bytes: &[u8]) -> Option<usize> {
         .iter()
         .position(|&b| maybe_structural(b))
         .map(|i| base + i)
+}
+
+/// The little-endian word at `w`, which is exactly eight bytes.
+fn word(w: &[u8]) -> u64 {
+    let mut arr = [0u8; 8];
+    arr.copy_from_slice(w);
+    u64::from_le_bytes(arr)
+}
+
+/// Index of the first `"` or `\` in `bytes`. Most strings in a write are
+/// short keys and ids, for which an inline eight-byte test beats the setup of
+/// a vectorised search; past [`SHORT`] bytes the search takes over.
+fn find_quote_or_backslash(bytes: &[u8]) -> Option<usize> {
+    const SHORT: usize = 32;
+    let head = &bytes[..bytes.len().min(SHORT)];
+    let mut words = head.chunks_exact(8);
+    let mut base = 0;
+    for w in &mut words {
+        let x = word(w);
+        let hits =
+            zero_bytes(x ^ (ONES * u64::from(b'"'))) | zero_bytes(x ^ (ONES * u64::from(b'\\')));
+        if hits != 0 {
+            return Some(base + (hits.trailing_zeros() / 8) as usize);
+        }
+        base += 8;
+    }
+    if let Some(i) = words
+        .remainder()
+        .iter()
+        .position(|&b| b == b'"' || b == b'\\')
+    {
+        return Some(base + i);
+    }
+    memchr2(b'"', b'\\', &bytes[head.len()..]).map(|i| head.len() + i)
 }
 
 /// Where a top-level number or literal is in its grammar.
@@ -195,7 +227,7 @@ pub(crate) fn skip_string(chunk: &[u8], mut i: usize, escape: bool) -> Result<us
         i += 1;
     }
     loop {
-        match memchr2(b'"', b'\\', chunk.get(i..).unwrap_or_default()) {
+        match find_quote_or_backslash(chunk.get(i..).unwrap_or_default()) {
             None => return Err(false),
             Some(k) if chunk[i + k] == b'"' => return Ok(i + k + 1),
             Some(k) => {
@@ -228,6 +260,24 @@ pub(crate) fn decode_key(raw: &[u8], into: &mut String) -> Result<(), &'static s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_quotes_and_backslashes_at_every_position() {
+        for len in 0..80 {
+            assert_eq!(find_quote_or_backslash(&vec![b'a'; len]), None);
+            for at in 0..len {
+                for b in *b"\"\\" {
+                    let mut v = vec![b'['; len];
+                    v[at] = b;
+                    assert_eq!(
+                        find_quote_or_backslash(&v),
+                        Some(at),
+                        "{b} at {at} of {len}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn finds_quotes_and_brackets_at_every_position() {

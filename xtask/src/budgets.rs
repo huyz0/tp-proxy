@@ -42,8 +42,19 @@ pub const TAIL_AMPLIFICATION_MAX: f64 = 5.0;
 pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = None;
 /// See [`QUERY_HIT_INSTRUCTIONS`].
 pub const QUERY_HIT_ALLOCATIONS: Option<u64> = None;
-/// Write scan and splice instructions per KiB of body. Set in P08.
-pub const WRITE_SCAN_INSTRUCTIONS_PER_KIB: Option<u64> = None;
+/// Write scan instructions per KiB of number-heavy rows, the steady state of a
+/// large write (`scan_vectors_per_kib`). Set in P04 (ADR 0021).
+pub const WRITE_SCAN_INSTRUCTIONS_PER_KIB: Option<u64> = Some(4_600);
+/// Write scan instructions per KiB of string-heavy rows
+/// (`scan_text_per_kib`). Set in P04 (ADR 0021).
+pub const WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB: Option<u64> = Some(13_200);
+/// Instructions to scan a whole 1 KiB write and insert the encryption member,
+/// scanner set-up included (`scan_body_1kib_insert`). Set in P04 (ADR 0021).
+pub const WRITE_INSERT_INSTRUCTIONS_1KIB: Option<u64> = Some(8_200);
+
+/// Seconds each fuzz target runs in a phase gate: P04's "a 10-minute fuzz run
+/// per target with no findings".
+pub const FUZZ_GATE_SECONDS: u64 = 600;
 
 /// Every threshold with its value, printed by `cargo xtask budgets` so there is
 /// one place to read the numbers.
@@ -83,6 +94,18 @@ pub fn table() -> Vec<(&'static str, String)> {
         (
             "write scan instructions per KiB",
             opt(WRITE_SCAN_INSTRUCTIONS_PER_KIB),
+        ),
+        (
+            "write scan instructions per KiB, text",
+            opt(WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB),
+        ),
+        (
+            "write insert instructions, 1 KiB body",
+            opt(WRITE_INSERT_INSTRUCTIONS_1KIB),
+        ),
+        (
+            "fuzz seconds per target, gate",
+            FUZZ_GATE_SECONDS.to_string(),
         ),
     ]
 }
@@ -141,6 +164,7 @@ mod tests {
         assert!((COVERAGE_SHELL - 85.0).abs() < f64::EPSILON);
         assert_eq!(CACHE_HIT_ADDED_P99_US, 1_000);
         assert_eq!(COLD_STORM_RESOLVER_CALLS, 1);
+        assert_eq!(FUZZ_GATE_SECONDS, 600);
         let table = table();
         assert!(
             table

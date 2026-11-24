@@ -26,3 +26,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0018](0018-upstream-credential-is-an-upstream-filter-fed-by-filter-state.md) | The upstream credential is added by an upstream filter on the turbopuffer clusters, fed from filter state |
 | [0019](0019-access-log-and-sdk-metrics.md) | Request outcomes come from Envoy's gRPC access log; module metrics use the SDK |
 | [0020](0020-the-write-scanner-checks-structure-not-every-scalar.md) | The write scanner checks the top level strictly and only the structure inside values |
+| [0021](0021-write-scan-instruction-budgets.md) | Write-scan instruction budgets are set from P04's first measurement |

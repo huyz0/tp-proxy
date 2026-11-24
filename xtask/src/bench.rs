@@ -98,6 +98,31 @@ pub fn recorded(root: &Path, cases: &[&str]) -> Outcome {
     }
 }
 
+/// The gate check: each case is recorded at or under its budget. A budget
+/// still `None` fails, since a gate that names it expects it set.
+pub fn within(root: &Path, budgets: &[(&str, Option<u64>)]) -> Outcome {
+    let doc: Value = serde_json::from_str(&read(&root.join(RECORD))?)
+        .map_err(|e| format!("bench: {RECORD} is not JSON: {e}"))?;
+    let mut over = Vec::new();
+    for (case, budget) in budgets {
+        let got = doc["cases"][*case].as_u64();
+        match (got, budget) {
+            (_, None) => over.push(format!("  {case}: no budget set in budgets.rs")),
+            (None, _) => over.push(format!("  {case}: not recorded; run `cargo xtask bench`")),
+            (Some(n), Some(max)) if n > *max => {
+                over.push(format!("  {case}: {n} instructions, budget {max}"));
+            }
+            _ => {}
+        }
+    }
+    if over.is_empty() {
+        println!("bench: {} cases within their budgets", budgets.len());
+        Ok(())
+    } else {
+        Err(format!("bench: over budget:\n{}", over.join("\n")))
+    }
+}
+
 fn cachegrind(exe: &str, case: &str, n: u64) -> Result<u64, String> {
     let out = Command::new("valgrind")
         .args([
@@ -210,5 +235,19 @@ mod tests {
         recorded(d, &["a"]).unwrap();
         let err = recorded(d, &["a", "b", "z"]).unwrap_err();
         assert!(err.contains("no count for: b, z"), "{err}");
+    }
+
+    #[test]
+    fn budgets_fail_when_over_unset_or_unrecorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        assert!(within(d, &[("a", Some(1))]).is_err());
+        let counts = BTreeMap::from([("a".to_owned(), 5)]);
+        write(d, RECORD, &record(&counts, "v", "r"));
+        within(d, &[("a", Some(5))]).unwrap();
+        let err = within(d, &[("a", Some(4)), ("b", Some(9)), ("c", None)]).unwrap_err();
+        assert!(err.contains("a: 5 instructions, budget 4"), "{err}");
+        assert!(err.contains("b: not recorded"), "{err}");
+        assert!(err.contains("c: no budget set"), "{err}");
     }
 }
