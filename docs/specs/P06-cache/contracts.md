@@ -35,8 +35,14 @@ impl Cache {
 pub struct CachedGrant; // tenant(), logical_namespace(), grant()
 
 pub enum Lookup {
-    Fresh(Arc<CachedGrant>), // continue on the worker
-    Miss,                    // resolve
+    Fresh(Arc<CachedGrant>),                                       // continue on the worker
+    Stale { grant: Arc<CachedGrant>, refresh: Option<Refresh> },   // continue; spawn the refresh if Some
+    Miss,                                                          // resolve
+}
+
+pub struct Refresh; // Send + 'static; dropping it unspent gives the right back
+impl Cache {
+    pub async fn refresh<R: Resolver>(&self, resolver: &R, req: ResolveRequest, ticket: Refresh);
 }
 ```
 

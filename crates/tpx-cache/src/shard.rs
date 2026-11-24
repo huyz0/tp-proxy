@@ -120,6 +120,24 @@ impl<K: Prehashed, V> Shard<K, V> {
         evicted
     }
 
+    /// The slot for `key`, live or dead, without marking it used.
+    pub(crate) fn peek_mut<Q>(&mut self, key: &Q) -> Option<&mut Slot<V>>
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.map.get_mut(key)
+    }
+
+    /// Remove `key`.
+    pub(crate) fn remove<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.map.remove(key).map(|s| s.value)
+    }
+
     /// Slots held, live or not yet swept.
     #[must_use]
     pub(crate) fn len(&self) -> usize {
@@ -235,6 +253,10 @@ mod tests {
         s.insert(K(2), "b", t(100), t(0));
         assert_eq!(s.insert(K(3), "c", t(100), t(6)), 0);
         assert_eq!(s.get(&K(2), t(7)).unwrap().value, "b");
+        assert_eq!(s.remove(&K(3)), Some("c"));
+        assert_eq!(s.remove(&K(3)), None);
+        assert_eq!(s.peek_mut(&K(2)).unwrap().used_at, t(7));
+        assert!(s.peek_mut(&K(3)).is_none());
     }
 
     #[test]

@@ -34,8 +34,8 @@ the commit that adds its test; until then it is marked pending.
 - **P06-AC1** Given 1,000 concurrent lookups for one uncached key, when resolved through a counting `FakeResolver`, then exactly one resolve happens and all 1,000 get the grant.
 - **P06-AC2** Given a leader whose future is dropped mid-resolve, when followers wait, then one becomes the next leader and none hangs.
 - **P06-AC3** Given two requests that differ only in a header named in `key_headers`, when looked up, then they get different fingerprints; differing only in an unnamed header, then the same.
-- P06-AC4 (pending) Given a grant past `fresh_until` but before `stale_until`, when looked up, then it is returned immediately and exactly one background refresh starts.
-- P06-AC5 (pending) Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.
+- **P06-AC4** Given a grant past `fresh_until` but before `stale_until`, when looked up, then it is returned immediately and exactly one background refresh starts.
+- **P06-AC5** Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.
 - P06-AC6 (pending) Given a refusal, when looked up again within 5 s, then refused without a resolve; given unavailability, then a resolve every time.
 - **P06-AC7** Given a full cache, when a new entry arrives, then an old one is evicted and the new one is stored.
 - P06-AC8 (pending) Given a hit, when measured, then zero heap allocations.
@@ -65,9 +65,22 @@ the commit that adds its test; until then it is marked pending.
   `DeadlineExceeded` or `NotConnected`, which say nothing about the request,
   followers return that error rather than each waiting out a deadline in
   turn. Any other outcome is re-read or re-resolved.
-- **Fingerprints hard-expire.** `fingerprint_ttl` is bounded by credential
-  expiry (proto comment), so a fingerprint is never served past
-  `min(fingerprint_ttl, cap)`; only grants have a stale window.
+- **Fingerprints get the stale window too (plan amended).** The plan gives
+  only grants a stale window. But a lookup needs the fingerprint to reach
+  the grant, so with equal TTLs (the mock answers 60 s and 60 s) both die
+  together and nothing is ever served stale. A fingerprint is fresh for
+  `min(fingerprint_ttl, cap)` and stale for one more cap; a lookup is fresh
+  only when both are. The cost: a credential that expires inside the window
+  keeps mapping until the background refresh is refused, which with a live
+  resolver is the next request, and during an outage at most one cap. That
+  is the trade ADR 0006 already makes for grants.
+- **The refresh ticket belongs to the fingerprint.** A refresh resolves one
+  request's headers, so it revalidates that mapping and its grant together.
+  A refused refresh removes the request's fingerprint, not the grant: one
+  client's expired token must not evict its tenant for every other client.
+  An unreachable or broken resolver counts a refresh error and leaves the
+  stale entry until its end. A ticket that is dropped unspent, or outlived
+  by a newer entry, gives the right back without touching the newer one.
 - **A zero TTL is not cached.** A grant or fingerprint TTL of zero is used
   once and not stored.
 - **At most `MAX_KEY_SETS` (8) sets are remembered.** Each costs one digest

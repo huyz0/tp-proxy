@@ -152,7 +152,7 @@ impl Cache {
             .as_ref()
             .map(LogicalNamespace::borrowed);
         match self.lookup(ns, &req.headers) {
-            Lookup::Fresh(g) => Some(Ok(g)),
+            Lookup::Fresh(g) | Lookup::Stale { grant: g, .. } => Some(Ok(g)),
             Lookup::Miss => None,
         }
     }

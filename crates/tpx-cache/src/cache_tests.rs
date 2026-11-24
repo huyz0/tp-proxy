@@ -62,7 +62,7 @@ pub(crate) fn put(c: &Cache, r: &ResolveRequest, edit: impl FnOnce(&mut Resolved
 fn tenant_of(l: &Lookup) -> Option<&str> {
     match l {
         Lookup::Fresh(g) => Some(g.tenant().as_str()),
-        Lookup::Miss => None,
+        Lookup::Stale { .. } | Lookup::Miss => None,
     }
 }
 
@@ -108,32 +108,51 @@ fn list_grants_are_cached_apart_from_namespace_grants() {
     assert_eq!(g.grant().list_prefix().unwrap().as_str(), "t_acme__");
 }
 
+fn is_stale(l: &Lookup) -> bool {
+    matches!(l, Lookup::Stale { .. })
+}
+
 #[test]
-fn ttls_are_capped_and_a_grant_stops_being_fresh_at_its_ttl() {
+fn a_grant_is_fresh_for_its_ttl_then_stale_for_one_cap_then_gone() {
     let (c, clock) = cache(100);
     let r = req("acme", Some("orders"));
-    put(&c, &r, |a| a.grant.ttl = Duration::from_secs(10));
+    put(&c, &r, |a| {
+        a.grant.ttl = Duration::from_secs(10);
+        a.fingerprint_ttl = Duration::from_mins(10);
+    });
     clock.advance(Duration::from_secs(9));
     assert_eq!(tenant_of(&c.lookup(ns("orders"), &r.headers)), Some("acme"));
     clock.advance(Duration::from_secs(1));
+    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    // Stale until 10 s plus the five minute cap.
+    clock.advance(Duration::from_mins(5) - Duration::from_nanos(1));
+    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    clock.advance(Duration::from_nanos(1));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+}
 
-    // A day-long TTL is cut to the five minute cap.
+#[test]
+fn ttls_are_capped() {
     let (c, clock) = cache(100);
+    let r = req("acme", Some("orders"));
     put(&c, &r, |a| {
         a.grant.ttl = Duration::from_hours(24);
         a.fingerprint_ttl = Duration::from_hours(24);
     });
     clock.advance(Duration::from_mins(5));
+    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    clock.advance(Duration::from_mins(5));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
-fn a_fingerprint_expires_on_its_own_ttl() {
+fn a_fingerprint_goes_stale_and_dies_on_its_own_ttl() {
     let (c, clock) = cache(100);
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| a.fingerprint_ttl = Duration::from_secs(2));
     clock.advance(Duration::from_secs(2));
+    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    clock.advance(Duration::from_mins(5));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
 }
 

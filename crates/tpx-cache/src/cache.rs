@@ -15,6 +15,7 @@ use tpx_core::{
 };
 
 use crate::fingerprint::{HeaderSource, KeySets, Remembered, fingerprint};
+use crate::refresh::Refresh;
 use crate::shard::{Prehashed, Sharded};
 
 /// Sizes and caps. The defaults suit one Envoy with many tenants.
@@ -23,9 +24,9 @@ pub struct CacheConfig {
     /// Entries per map (fingerprints, grants, refusals), split over 64
     /// shards.
     pub capacity: usize,
-    /// The most any TTL may be: a grant is fresh for `min(ttl, cap)` and then
-    /// stale for up to one more `cap`; a fingerprint lives
-    /// `min(fingerprint_ttl, cap)`.
+    /// The most any TTL may be: a grant is fresh for `min(ttl, cap)` and a
+    /// fingerprint for `min(fingerprint_ttl, cap)`; each is then stale for up
+    /// to one more `cap`.
     pub ttl_cap: Duration,
 }
 
@@ -71,7 +72,7 @@ impl CachedGrant {
 pub(crate) struct GrantKey {
     pub(crate) tenant: TenantId,
     pub(crate) namespace: Option<LogicalNamespace>,
-    hash: u64,
+    pub(crate) hash: u64,
 }
 
 impl GrantKey {
@@ -141,11 +142,33 @@ pub(crate) struct GrantEntry {
     pub(crate) fresh_until: Timestamp,
 }
 
+/// Where a fingerprint points, and its refresh state. A refresh
+/// revalidates one request's mapping and its grant together, so the ticket
+/// belongs to the fingerprint.
+#[derive(Debug)]
+pub(crate) struct FpEntry {
+    pub(crate) key: Arc<GrantKey>,
+    pub(crate) fresh_until: Timestamp,
+    /// A [`Refresh`] ticket is out for this entry.
+    pub(crate) refreshing: bool,
+    /// Tells this entry from a later one under the same fingerprint.
+    pub(crate) generation: u64,
+}
+
 /// What a lookup found.
 #[derive(Debug)]
 pub enum Lookup {
     /// A fresh grant: continue on the worker.
     Fresh(Arc<CachedGrant>),
+    /// A grant or fingerprint past its fresh time, still within its stale
+    /// window: continue on the worker. `refresh` is `Some` for exactly one
+    /// lookup at a time per fingerprint; spawn [`Cache::refresh`] with it.
+    Stale {
+        /// The grant to serve now.
+        grant: Arc<CachedGrant>,
+        /// The background refresh to start, if this lookup is the one.
+        refresh: Option<Refresh>,
+    },
     /// Nothing usable: resolve.
     Miss,
 }
@@ -154,9 +177,11 @@ pub(crate) struct Inner {
     pub(crate) config: CacheConfig,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) key_sets: RwLock<KeySets>,
-    pub(crate) fingerprints: Sharded<FpKey, Arc<GrantKey>>,
+    pub(crate) fingerprints: Sharded<FpKey, FpEntry>,
     pub(crate) grants: Sharded<Arc<GrantKey>, GrantEntry>,
     pub(crate) evictions: AtomicU64,
+    pub(crate) refresh_errors: AtomicU64,
+    generations: AtomicU64,
     pub(crate) flights: crate::flight::Flights,
     hasher: RandomState,
 }
@@ -188,6 +213,8 @@ impl Cache {
                 fingerprints: Sharded::new(config.capacity),
                 grants: Sharded::new(config.capacity),
                 evictions: AtomicU64::new(0),
+                refresh_errors: AtomicU64::new(0),
+                generations: AtomicU64::new(0),
                 flights: crate::flight::Flights::default(),
                 hasher: RandomState::new(),
             }),
@@ -211,20 +238,35 @@ impl Cache {
         let sets = self.key_sets();
         for set in sets.sets() {
             let fp = FpKey(fingerprint(namespace, set.names(), headers));
-            let key = match self.inner.fingerprints.shard(fp.prehash()).get(&fp, now) {
-                Some(slot) => Arc::clone(&slot.value),
-                None => continue,
-            };
-            if !key.is_for(namespace) {
-                continue;
-            }
-            let mut shard = self.inner.grants.shard(key.hash);
-            let Some(slot) = shard.get(&*key, now) else {
+            // Lock order is always fingerprint shard, then grant shard.
+            let mut fps = self.inner.fingerprints.shard(fp.prehash());
+            let Some(fslot) = fps.get(&fp, now) else {
                 continue;
             };
-            if now < slot.value.fresh_until {
-                return Lookup::Fresh(Arc::clone(&slot.value.cached));
+            let f = &mut fslot.value;
+            if !f.key.is_for(namespace) {
+                continue;
             }
+            let mut grants = self.inner.grants.shard(f.key.hash);
+            let Some(gslot) = grants.get(&*f.key, now) else {
+                continue;
+            };
+            let g = &gslot.value;
+            if now < f.fresh_until && now < g.fresh_until {
+                return Lookup::Fresh(Arc::clone(&g.cached));
+            }
+            let refresh = (!f.refreshing).then(|| {
+                f.refreshing = true;
+                Refresh {
+                    cache: self.clone(),
+                    fp,
+                    generation: f.generation,
+                }
+            });
+            return Lookup::Stale {
+                grant: Arc::clone(&g.cached),
+                refresh,
+            };
         }
         Lookup::Miss
     }
@@ -279,10 +321,17 @@ impl Cache {
         if remembered != Remembered::Full {
             let ns = cached.logical_namespace().map(LogicalNamespace::borrowed);
             let fp = FpKey(fingerprint(ns, resolved.key_headers.names(), headers));
+            let fresh_until = now.saturating_add(fp_ttl);
+            let entry = FpEntry {
+                key,
+                fresh_until,
+                refreshing: false,
+                generation: self.inner.generations.fetch_add(1, Ordering::Relaxed),
+            };
             evicted_fp = self.inner.fingerprints.shard(fp.prehash()).insert(
                 fp,
-                key,
-                now.saturating_add(fp_ttl),
+                entry,
+                fresh_until.saturating_add(cap),
                 now,
             );
         }
