@@ -169,6 +169,14 @@ pub struct Settings {
 mod tests {
     use super::*;
 
+    /// The ext_proc service config the user guide shows (P12-AC5) parses,
+    /// and names the same key file as the module's deploy bootstraps.
+    #[test]
+    fn the_guide_extproc_config_parses() {
+        let c = FilterConfig::parse(include_bytes!("../../../deploy/extproc/config.json")).unwrap();
+        assert_eq!(c.credential_files["tpuf-prod"], "/etc/tpx/keys/tpuf-prod");
+    }
+
     #[test]
     fn empty_is_every_default() {
         let c = FilterConfig::parse(b"  ").unwrap();

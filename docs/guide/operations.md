@@ -1,0 +1,61 @@
+# Operating tp-proxy
+
+## Metrics
+
+The module's metrics are in Envoy's `GET :9901/stats/prometheus`; the
+ext_proc service serves the same names on `GET :9902/metrics`.
+
+| Metric | Meaning |
+|---|---|
+| `tpx_requests_total{route,outcome}` | Requests by route and how the tenant was found (`hit`, `miss`, `stale`, ...) |
+| `tpx_local_replies_total{code}` | Requests the proxy answered itself, by reason (`tenant_refused`, `resolver_unavailable`, ...) |
+| `tpx_resolver_latency_us` | Time a request waited on the resolver |
+| `tpx_cache_hits`, `_misses`, `_stale_hits`, `_negative_hits`, `_joins`, `_evictions`, `_refresh_errors` | The resolution cache |
+| `tpx_process_resident_bytes`, `tpx_process_peak_resident_bytes` | Memory (ext_proc service) |
+
+Alert on a rising `tpx_cache_stale_hits` (the resolver is down and you are
+running on stale grants), on `tpx_local_replies_total{code="resolver_unavailable"}`,
+and on the bridge's `tpx_bridge_gap_total` ([capture.md](capture.md)).
+
+## When things fail
+
+| Failure | What clients see |
+|---|---|
+| Resolver down or slow | Known tenants keep working from stale grants; a tenant never seen before gets 503 until it is back |
+| Resolver refuses | 403, cached for a few seconds |
+| Grant names a region with no cluster | 502 |
+| A forbidden route (delete, patch metadata, copy, recall) | 403 |
+| turbopuffer error | Passed through unchanged |
+| Bridge or Kafka down | Nothing; the bridge spools, then counts a gap if the spool fills |
+| ext_proc service down | 500 |
+
+The soak in [docs/product/perf/soak.md](../product/perf/soak.md) runs a
+resolver outage in the middle of steady traffic: every known tenant was
+served throughout, and new tenants got 503 only during the outage.
+
+## Latency
+
+The module adds about 0.1 to 0.25 ms at p99 over a plain Envoy route, below
+saturation, on a shared four-vCPU host; ext_proc adds more. Both are
+measured by `cargo xtask e2e scale` and recorded in
+[docs/product/perf](../product/perf/README.md). To keep it low:
+
+- Size Envoy's `--concurrency` to the CPUs you give it. The module does no
+  blocking work on Envoy's threads.
+- Leave `runtime_threads` at 1 unless resolver traffic is heavy: it only
+  carries cache misses.
+- Keep the resolver on the same host (it is a Unix socket for a reason) and
+  answer in well under `resolver_deadline_ms`.
+- Return long enough `ttl_seconds` and `fingerprint_ttl_seconds` that most
+  requests hit the cache.
+
+## Upgrades
+
+- The module is built for one Envoy version (v1.37.0 for this release).
+  Upgrade Envoy and the module together.
+- The resolver proto is frozen at v1: an older resolver keeps working
+  against a newer proxy.
+- Capture records carry `tpx-version`; a replayer refuses a version it does
+  not know rather than guessing.
+- Drain a proxy node the way you drain any Envoy (`/healthcheck/fail`, then
+  stop). The cache is per node and refills from the resolver.

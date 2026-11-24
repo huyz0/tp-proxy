@@ -1,0 +1,75 @@
+# Writing a resolver
+
+The resolver is the one piece you write. It decides which tenant a request
+belongs to and what that tenant may do. It is a gRPC server for
+`tpx.resolver.v1.TenantResolver`, defined in
+[proto/tpx/resolver/v1/resolver.proto](../../proto/tpx/resolver/v1/resolver.proto),
+listening on a Unix socket the proxy shares (`/run/tpx/resolver.sock` by
+default). The proto is frozen: fields are only ever added, and an absent
+field always means the safe thing.
+
+## Resolve
+
+The proxy sends every request header (names lowercased), the logical
+namespace from the path (empty for `GET /v1/namespaces`), the route, and the
+request id for your logs. You answer with:
+
+- `tenant_id`: who this is.
+- `key_headers`: **required**. Every header your answer depended on, for
+  example `authorization`, or `authorization` and `:authority` if the
+  tenant depends on the host. The proxy hashes exactly these headers into a
+  fingerprint and reuses your answer for any request with the same values,
+  so leaving one out lets two different callers share an answer.
+- `fingerprint_ttl_seconds`: how long that reuse is allowed. Keep it below
+  the credential's expiry.
+- `grant`:
+  - `physical_namespace`: the real namespace, `[A-Za-z0-9-_.]{1,128}`.
+  - `list_prefix`: the tenant's physical prefix for list requests. End it with
+    a delimiter (`t_acme__`) so that no tenant's prefix is a prefix of
+    another's.
+  - `region`: which Envoy cluster to send to, such as `aws-us-east-1`.
+  - `upstream`: the turbopuffer key, preferably as `secret_ref`, the name of a
+    key file the proxy mounts (see `credential_files` in
+    [deploy.md](deploy.md)), or as an inline `api_key`.
+  - `kms`: provider (`AWS` or `GCP`), key name, and an optional encryption
+    context map. Leave it absent and no encryption fields are injected.
+  - `permissions`: the risky routes, all off by default (delete namespace,
+    patch metadata, copy and branch, recall).
+  - `ttl_seconds`: how long the grant may be cached, capped by
+    `cache_ttl_cap_secs`.
+
+## Saying no
+
+The gRPC status is part of the contract:
+
+| Status | The client sees | Cached |
+|---|---|---|
+| `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `INVALID_ARGUMENT` | 403 | Negatively, for a few seconds |
+| Anything else, including `DEADLINE_EXCEEDED` | 503, or a stale grant if one is cached | Never |
+
+So refuse with one of the four refusal statuses, and let real failures be
+failures: the proxy keeps serving tenants it already knows from stale grants
+while you are down.
+
+## Invalidations
+
+`WatchInvalidations` is optional. If you implement it, stream an
+`Invalidation` whenever a tenant's grant changes (a key rotated, a
+permission revoked), with an empty namespace for the whole tenant. The proxy
+drops the cached entries at once instead of waiting for the TTL. If you do
+not, keep TTLs short enough that a revocation taking that long is
+acceptable.
+
+## Budget
+
+A resolve has `resolver_deadline_ms` (50 ms by default) end to end. Only the
+first request for a fingerprint waits on you: concurrent requests for the
+same new tenant share one call, and later ones hit the cache. Measured: 1,000
+concurrent requests for a new tenant made exactly one resolver call.
+
+## Testing yours
+
+`tpx-mock-resolver` (in the release) is the resolver the proxy's own tests
+use. Its tenant naming (`slow-<ms>-`, `region-<r>-`, `refuse-`, `boom-` and
+more, documented in `crates/tpx-testkit/src/resolver.rs`) lets you try the
+proxy's failure handling before yours exists.

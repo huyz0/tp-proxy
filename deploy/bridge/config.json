@@ -1,0 +1,11 @@
+{
+  "brokers": "kafka-0.kafka:9092,kafka-1.kafka:9092",
+  "topic": "tpx.mutations",
+  "dead_letter_topic": "tpx.mutations.dlq",
+  "spool_dir": "/var/lib/tpx-bridge/spool",
+  "spool_max_bytes": 10737418240,
+  "join_timeout_ms": 5000,
+  "gap_alert_threshold": 0,
+  "claim_check": { "kind": "s3", "bucket": "acme-tpx-claims", "prefix": "prod/" },
+  "kafka": { "security.protocol": "SASL_SSL", "sasl.mechanism": "SCRAM-SHA-512" }
+}

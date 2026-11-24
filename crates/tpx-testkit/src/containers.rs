@@ -374,23 +374,19 @@ pub async fn create(service: Service, network: &Network) -> Result<Running, Stri
         network: network.name().to_owned(),
         program,
     };
-    // A private directory: a file may carry a test credential.
+    // One tree copied onto `/`, so directories need not exist in the image,
+    // from a private directory: a file may carry a test credential.
     let dir = tempfile::tempdir().map_err(|e| format!("temp dir: {e}"))?;
-    for (i, (path, bytes)) in running.service.files.iter().enumerate() {
-        let tmp = dir.path().join(format!("{}-{i}", running.host));
-        std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let copied = docker(
-            &running.program,
-            &[
-                "cp".into(),
-                tmp.display().to_string(),
-                format!("{}:{path}", running.id),
-            ],
-        )
-        .await;
-        let _ = std::fs::remove_file(&tmp);
-        copied?;
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    for (path, bytes) in &running.service.files {
+        let to = root.join(path.trim_start_matches('/'));
+        let parent = to.parent().unwrap_or(&root);
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        std::fs::write(&to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
     }
+    let (from, to) = (format!("{}/.", root.display()), format!("{}:/", running.id));
+    docker(&running.program, &["cp".into(), from, to]).await?;
     Ok(running)
 }
 

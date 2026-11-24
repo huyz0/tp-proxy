@@ -101,6 +101,14 @@ pub const TIERS: &[Tier] = &[
         test: "replay",
         libtest: &[],
     },
+    // P12-AC5: the Envoy configs the user guide links, served unchanged.
+    Tier {
+        name: "docs",
+        images: &["module", "extproc", "mock-resolver", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "docs",
+        libtest: &[],
+    },
 ];
 
 /// Environment variables for one command.
