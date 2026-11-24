@@ -25,7 +25,35 @@ rejection, and runs `Grant::validate`. A namespace route needs a physical
 namespace and `List` needs a list prefix, so a grant that passes decode always
 serves the route it was asked for.
 
-The client is filled in by P05.3.
+```rust
+pub const DEFAULT_DEADLINE: Duration;        // 50 ms
+pub const DEFAULT_BACKOFF_INITIAL: Duration; // 10 ms
+pub const DEFAULT_BACKOFF_MAX: Duration;     // 1 s
+
+pub struct ResolverConfig { pub socket: PathBuf, pub deadline: Duration,
+                            pub backoff_initial: Duration, pub backoff_max: Duration }
+impl ResolverConfig { pub fn new(socket: impl Into<PathBuf>) -> Self; } // defaults
+
+pub enum StartError { NoRuntime }
+
+#[derive(Clone)] // clones share one channel
+pub struct GrpcResolver;
+impl GrpcResolver {
+    pub fn start(config: ResolverConfig, clock: Arc<dyn Clock>) -> Result<Self, StartError>;
+}
+impl Resolver for GrpcResolver; // never connects in start; per-call deadline
+```
+
+A call's outcome:
+
+| What happened | Result |
+| --- | --- |
+| OK answer that decodes | `Ok(Resolved)` |
+| OK answer that does not | `InvalidGrant(defect)` |
+| refusal status | `Refused(..)` |
+| deadline passed | `Unavailable(DeadlineExceeded)` |
+| no socket, connect failed, backing off, `UNAVAILABLE` | `Unavailable(NotConnected)` |
+| any other status | `Unavailable(Status(code))` |
 
 ## `tpx-testkit`
 

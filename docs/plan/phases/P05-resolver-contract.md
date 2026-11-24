@@ -12,8 +12,9 @@ resolver every e2e test uses.
   header and ADR 0020 freezing it.
 - `tpx-resolver`: tonic client over a Unix socket (`connect_with_connector`), one
   shared channel, per-call deadline in milliseconds (config, default 50 ms),
-  reconnect with backoff in the background, startup does not fail if the resolver
-  is down (requests get 503 until it is up). Maps proto to `tpx-core` types and
+  reconnect with backoff (tonic re-dials a lazy channel on the next call, and a
+  backoff on the injected clock spaces the attempts; see the P05 spec), startup
+  does not fail if the resolver is down (requests get 503 until it is up). Maps proto to `tpx-core` types and
   validates: non-empty tenant, non-empty `key_headers`, physical namespace valid,
   provider not `UNSPECIFIED` when `kms` is present. Maps status codes to refused
   or unavailable. API keys wrapped in `SecretString` at decode; the request copy

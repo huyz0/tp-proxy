@@ -56,3 +56,20 @@ the commit that adds its test; until then it is marked pending.
 - **`UNAVAILABLE` maps to `Unavailable::NotConnected`**, the same as a
   transport failure, since tonic reports both with that code. Every other
   non-refusal code keeps its number in `Unavailable::Status`.
+- **Reconnect is tonic's, spaced by a backoff, not a background loop.** The
+  plan says "reconnect with backoff in the background". The channel is
+  created lazy (`connect_with_connector_lazy`), so starting never touches the
+  socket and a dropped connection is re-dialled by tonic on the next call. The
+  connector is gated by an exponential backoff on the injected clock (10 ms
+  doubling to 1 s, reset on success): while it runs, a call fails at once as
+  `Unavailable::NotConnected` without a syscall. A background task would only
+  pre-dial a socket nobody is waiting on; the miss path pays at most one Unix
+  socket connect, which is microseconds. The phase file says so.
+- **The deadline is enforced twice, on purpose.** The client sends it as
+  `grpc-timeout`, so a resolver can give up too, and tonic enforces that
+  header locally, reporting `CANCELLED` "Timeout expired"; the client maps
+  that to `DeadlineExceeded`. A `tokio::time::timeout` of the same length
+  around the call bounds the connect as well.
+- **Starting outside a Tokio runtime is `StartError::NoRuntime`**, not a
+  panic: tonic's channel spawns its worker, which would otherwise panic inside
+  Envoy.

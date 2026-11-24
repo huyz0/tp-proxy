@@ -21,6 +21,7 @@ tonic = { workspace = true, features = ["codegen", "channel"] }
 tonic-prost.workspace = true
 tokio = { workspace = true, features = ["net", "time"] }
 tower = { workspace = true, features = ["util"] }
+hyper = { workspace = true }
 hyper-util = { workspace = true, features = ["tokio"] }
 thiserror = "2"
 zeroize = "1"
@@ -30,7 +31,7 @@ tonic-prost-build.workspace = true
 protox.workspace = true
 
 [dev-dependencies]
-tonic = { workspace = true, features = ["codegen", "channel", "server"] }
+tonic = { workspace = true, features = ["codegen", "channel", "server", "router"] }
 tokio = { workspace = true, features = ["net", "time", "rt", "macros", "test-util"] }
 tokio-stream = { workspace = true, features = ["net"] }
 tempfile.workspace = true
