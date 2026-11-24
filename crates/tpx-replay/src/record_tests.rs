@@ -6,7 +6,7 @@ use tpx_core::{LogicalNamespace, PhysicalNamespace, Region, Route, TenantId};
 
 use super::*;
 
-fn meta(tenant: &str, logical: &str) -> RecordMeta {
+pub(crate) fn meta(tenant: &str, logical: &str) -> RecordMeta {
     RecordMeta {
         request_id: "rid-1".into(),
         tenant: TenantId::parse(tenant).unwrap(),

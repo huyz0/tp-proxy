@@ -131,4 +131,4 @@ impl Transport for HttpTransport {
 
 #[cfg(test)]
 #[path = "http_tests.rs"]
-mod tests;
+pub(crate) mod tests;
