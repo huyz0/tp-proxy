@@ -46,6 +46,12 @@ pub enum Check {
         /// Added p99 budget.
         p99_us: u64,
     },
+    /// The record the `write` tier writes holds a 1 MiB CMEK write's added
+    /// p50 over the same write without CMEK within these microseconds.
+    CmekWrite {
+        /// Added p50 budget.
+        p50_us: u64,
+    },
 }
 
 #[path = "gate_table.rs"]
@@ -93,6 +99,7 @@ pub fn run(
             }
             Check::FrozenProto(path) => frozen_proto(root, path)?,
             Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
+            Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
             Check::Integration(crates) => {
                 for c in *crates {
                     crate::proc::run(

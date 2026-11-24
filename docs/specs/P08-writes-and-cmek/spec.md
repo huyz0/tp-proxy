@@ -29,7 +29,7 @@ In:
   of failing it, so a copy source that misses the cache resolves off the
   worker like a header miss.
 - `tpx-module-sdk`: the body callbacks in streaming mode.
-- The `write` Docker tier, the write benches and the CMEK latency budget.
+- The `write` and `isolation` Docker tiers, the write benches and the CMEK latency budget.
 
 Out:
 
@@ -54,9 +54,22 @@ the commit that adds its test; until then it is marked pending.
 - **P08-AC6** Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
 - **P08-AC7** Given `content-encoding: gzip` on a write, then 415.
 - **P08-AC8** Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
-- P08-AC9 (pending) Given a 1 MiB write, when measured on the three-leg harness, then CMEK injection adds under 0.5 ms p50.
+- **P08-AC9** Given a 1 MiB write, when measured on the three-leg harness, then CMEK injection adds under 0.5 ms p50.
 
 ## Decisions made while building
+
+- **AC9 is measured net of the mock.** The mock's own cost for a body that
+  carries `encryption` is about 0.2 ms on a 1 MiB write, which a plain
+  "with key minus without" comparison charges to the module. The `write`
+  tier runs four legs each round, in alternating order: the module with a
+  key, Envoy alone sending the keyed body the module forwards, the module
+  without a key, and Envoy alone sending the plain body. The gate judges
+  the median of `(cmek - envoy_cmek) - (plain - envoy_plain)` per round
+  (`Check::CmekWrite`, `target/perf/cmek-write.json`). Three runs on the
+  development container measured -119, 90 and about 0 us against the
+  500 us budget; the instruction bench puts the key's cost at about 4,300
+  instructions on a 1 KiB write (`filter_write_1kib_cmek` minus
+  `filter_write_1kib`).
 
 - **The encryption member is built per write.** `encryption::member(kms,
   context_field)` serializes `"encryption":{"mode":"customer-managed",

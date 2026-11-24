@@ -28,6 +28,8 @@ use tpx_route::{classify, rewrite_list_path, rewrite_path};
 struct Inputs {
     /// A filter brain over [`Inputs::cache`].
     brain: Arc<tpx_filter::Brain<tpx_testkit::FakeResolver>>,
+    /// A filter brain holding a write grant with a key and one without.
+    writes: Arc<tpx_filter::Brain<tpx_testkit::FakeResolver>>,
     physical: PhysicalNamespace,
     prefix: ListPrefix,
     cache: Cache,
@@ -206,6 +208,17 @@ const CASES: &[Case] = &[
     // filter's own cost.
     ("filter_query_hit", |i| filter_hit::query_hit(&i.brain)),
     ("filter_fixture", |i| filter_hit::fixture(&i.brain)),
+    // P08's 1 KiB write on a hit, headers to the body forwarded, with the
+    // key inserted and without; less `filter_write_fixture`.
+    ("filter_write_1kib_cmek", |i| {
+        filter_hit::write(&i.writes, "acme", &i.body);
+    }),
+    ("filter_write_1kib", |i| {
+        filter_hit::write(&i.writes, "plain", &i.body);
+    }),
+    ("filter_write_fixture", |i| {
+        filter_hit::write_fixture(&i.writes, &i.body);
+    }),
     ("rewrite_list", |i| {
         black_box(rewrite_list_path(
             black_box("/v1/namespaces?page_size=10&prefix=foo&cursor=c"),
@@ -250,12 +263,13 @@ fn scan_inputs() -> Option<ScanInputs> {
     })
 }
 
-fn main() -> ExitCode {
+/// Every case's inputs, or `None` if any fixture fails to build.
+fn inputs() -> Option<Inputs> {
     let (Ok(physical), Ok(prefix)) = (
         PhysicalNamespace::parse("t_acme__orders"),
         ListPrefix::parse("t_acme__"),
     ) else {
-        return ExitCode::FAILURE;
+        return None;
     };
     let headers = vec![
         header(":authority", "tpuf.internal"),
@@ -266,15 +280,15 @@ fn main() -> ExitCode {
         header("x-request-id", "5b1f0c2e-8d3a-4e5f-9a7b-0c1d2e3f4a5b"),
         header("x-tenant", "acme"),
     ];
-    let Some(cache) = warm_cache(&physical, &headers) else {
-        return ExitCode::FAILURE;
-    };
+    let cache = warm_cache(&physical, &headers)?;
     let Some(scan) = scan_inputs() else {
         eprintln!("instructions: the scanner refused a bench body");
-        return ExitCode::FAILURE;
+        return None;
     };
-    let inputs = Inputs {
+    let writes = filter_hit::write_brain()?;
+    Some(Inputs {
         brain: filter_hit::brain(cache.clone()),
+        writes,
         physical,
         prefix,
         cache,
@@ -284,6 +298,12 @@ fn main() -> ExitCode {
         text: scan.text,
         vectors: scan.vectors,
         body: scan.body,
+    })
+}
+
+fn main() -> ExitCode {
+    let Some(inputs) = inputs() else {
+        return ExitCode::FAILURE;
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {

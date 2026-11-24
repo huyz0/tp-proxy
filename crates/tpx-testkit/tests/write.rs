@@ -1,6 +1,7 @@
 //! The `write` Docker tier (P08): writes through stock Envoy and the `tpx`
 //! module carry the tenant's key and context, never the client's, stream
-//! without buffering, and refuse a compressed body. Run by `cargo
+//! without buffering, refuse a compressed body, and what the key adds to a
+//! 1 MiB write is recorded for the gate. Run by `cargo
 //! xtask e2e write`, which builds the images first and fails when Docker is
 //! absent.
 
@@ -14,7 +15,7 @@ mod stack;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use stack::up;
@@ -271,4 +272,110 @@ async fn p08_ac7_a_gzip_write_is_415() {
     assert_eq!(r.status, 415, "{:?}", r.body);
     assert_eq!(stack::code(&r.body), "compressed_body_not_supported");
     assert!(s.recorded().await.is_empty());
+}
+
+/// A 1 MiB write as a client sends it, 1,024 rows of about 1 KiB, and the
+/// same write as the module forwards it for `tenant`'s full grant.
+fn mib_writes(tenant: &str) -> (Vec<u8>, Vec<u8>) {
+    let text = "x".repeat(1024);
+    let rows: Vec<_> = (0..1024).map(|i| json!({"id": i, "text": text})).collect();
+    let plain = serde_json::to_vec(&json!({"upsert_rows": rows})).unwrap();
+    let keyed = json!({"encryption": member(tenant), "upsert_rows": rows});
+    (plain, serde_json::to_vec(&keyed).unwrap())
+}
+
+/// One write of `body` to `base`, timed to the last response byte.
+async fn timed_write(
+    http: &reqwest::Client,
+    base: &str,
+    ns: &str,
+    tenant: Option<&str>,
+    body: &[u8],
+) -> Duration {
+    let mut r = http
+        .post(format!("{base}/v2/namespaces/{ns}"))
+        .bearer_auth(stack::CLIENT_TOKEN)
+        .header("content-type", "application/json")
+        .body(body.to_vec());
+    if let Some(t) = tenant {
+        r = r.header("x-tenant", t);
+    }
+    let t = Instant::now();
+    let resp = r.send().await.unwrap();
+    let status = resp.status().as_u16();
+    resp.bytes().await.unwrap();
+    let took = t.elapsed();
+    assert_eq!(status, 200, "{base} {ns}");
+    took
+}
+
+/// A leg: its name, base URL, namespace, tenant header and body.
+type Leg<'a> = (&'a str, &'a str, &'a str, Option<&'a str>, &'a [u8]);
+
+/// P08-AC9: the same 1 MiB write through the module for a grant with a key
+/// and for one without, each against Envoy alone sending what the module
+/// forwards, so the mock's own cost for the bigger body cancels. The four
+/// legs run back to back each round, in alternating order, and the gate
+/// judges the median of the per-round `(cmek - envoy_cmek) - (plain -
+/// envoy_plain)` against `CMEK_WRITE_ADDED_P50_US`. Writes
+/// `target/perf/cmek-write.json`.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e write"]
+async fn p08_ac9_the_latency_cmek_adds_to_a_1_mib_write_is_recorded() {
+    const N: usize = 500;
+    let s = up("w-ac9", true).await;
+    let plain_base = s.plain.clone().unwrap();
+    let tenant = "region-b-acme";
+    let (body, keyed) = mib_writes(tenant);
+    assert!(body.len() >= 1 << 20, "{}", body.len());
+    let legs: [Leg<'_>; 4] = [
+        ("cmek", &s.proxy, "big", Some(tenant), &body),
+        ("envoy_cmek", &plain_base, "e_cmek", None, &keyed),
+        ("plain", &s.proxy, "big", Some("region-b-nokms-acme"), &body),
+        ("envoy_plain", &plain_base, "e_plain", None, &body),
+    ];
+    let clients: Vec<_> = legs.iter().map(|_| reqwest::Client::new()).collect();
+    let mut samples: Vec<Vec<i128>> = legs.iter().map(|_| Vec::with_capacity(N)).collect();
+    let mock = s.direct_mock().await;
+    for round in 0..N + 20 {
+        // The mock records every body; forget them before they pile up.
+        if round % 25 == 0 {
+            mock.mock_reset().await.unwrap();
+        }
+        for k in 0..legs.len() {
+            let i = if round % 2 == 0 {
+                k
+            } else {
+                legs.len() - 1 - k
+            };
+            let (_, base, ns, tenant, body) = legs[i];
+            let took = timed_write(&clients[i], base, ns, tenant, body).await;
+            if round >= 20 {
+                samples[i].push(took.as_micros().cast_signed());
+            }
+        }
+    }
+    let mut added: Vec<i128> = (0..N)
+        .map(|r| (samples[0][r] - samples[1][r]) - (samples[2][r] - samples[3][r]))
+        .collect();
+    added.sort_unstable();
+    let mut out = serde_json::Map::new();
+    out.insert(
+        "paired_added_p50_us".into(),
+        json!(i64::try_from(added[N / 2]).unwrap()),
+    );
+    for (i, (name, ..)) in legs.iter().enumerate() {
+        samples[i].sort_unstable();
+        out.insert(
+            (*name).to_owned(),
+            json!({"p50_us": i64::try_from(samples[i][N / 2]).unwrap()}),
+        );
+    }
+    out.insert("samples".into(), json!(N));
+    out.insert("body_bytes".into(), json!(body.len()));
+    let text = serde_json::to_string_pretty(&out).unwrap();
+    eprintln!("cmek-write: {text}");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/perf");
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(format!("{dir}/cmek-write.json"), text).unwrap();
 }

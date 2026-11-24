@@ -15,6 +15,7 @@ minifugu (region `local`) and the mock (region `b`).
 | P08-AC5 | `tests/isolation.rs` `p08_ac5_copy_and_branch_stay_inside_the_tenant`; tier 1, `filter::source_tests::p08_ac5_a_copy_source_maps_to_the_tenants_namespace_at_every_split` and the other `source_tests` (another tenant, unmapped, invalid, no permission, resolver down) |
 | P08-AC7 | tier 1, `filter::body_tests::p08_ac7_a_compressed_write_is_415_and_identity_is_not_compressed`; e2e in `tests/write.rs` |
 | P08-AC6 | `tests/write.rs` `p08_ac6_a_256_mib_write_streams_through_in_bounded_memory` (Envoy `/memory` sampled every 10 ms while the body streams); `tests/write.rs` `a_body_sent_during_a_slow_resolve_is_injected_on_resume` covers the body held during a pause |
+| P08-AC9 | `tests/write.rs` `p08_ac9_the_latency_cmek_adds_to_a_1_mib_write_is_recorded` writes `target/perf/cmek-write.json`; `cargo xtask gate P08` judges it against `CMEK_WRITE_ADDED_P50_US`. Tier 1, the `filter_write_1kib_cmek`, `filter_write_1kib` and `filter_write_fixture` instruction cases |
 | P08-AC8 | `tests/isolation.rs` `p08_ac8_a_delete_without_permission_is_403_and_never_upstream`; tier 1, `filter::tests::a_route_the_grant_does_not_permit_is_403` (P07) |
 
 In the `isolation` tier, `p08_ac5_copy_and_branch_stay_inside_the_tenant`
@@ -23,3 +24,8 @@ never upstream; the tier also holds `an_async_copy_maps_its_source_and_sets_dest
 and `prove_the_encryption_and_isolation_checks_fail_without_the_module`,
 which runs the AC4 and AC5 checks with the module bypassed and requires
 them to fail.
+
+Benches (`cargo xtask bench`): the P04 scan budgets (`scan_vectors_per_kib`,
+`scan_text_per_kib`, `scan_body_1kib_insert`) still hold after the
+scanner's suspension change, and the filter's 1 KiB write is recorded with
+and without a key.

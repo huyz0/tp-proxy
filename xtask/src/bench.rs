@@ -129,19 +129,7 @@ pub const THREE_LEG: &str = "target/perf/three-leg.json";
 /// The gate check: the module's added p50 and p99 over Envoy alone, from the
 /// three-leg record, are within budget. A negative difference is zero.
 pub fn three_leg(root: &Path, p50_budget: u64, p99_budget: u64) -> Outcome {
-    let path = root.join(THREE_LEG);
-    if !path.is_file() {
-        return Err(format!(
-            "three-leg: {THREE_LEG} is missing; run `cargo xtask e2e perf`"
-        ));
-    }
-    let doc: Value = serde_json::from_str(&read(&path)?)
-        .map_err(|e| format!("three-leg: {THREE_LEG} is not JSON: {e}"))?;
-    let get = |leg: &str, p: &str| {
-        doc[leg][p]
-            .as_u64()
-            .ok_or_else(|| format!("three-leg: {THREE_LEG} has no {leg}.{p}"))
-    };
+    let get = legs(root, THREE_LEG)?;
     let p50 = get("module", "p50_us")?.saturating_sub(get("envoy", "p50_us")?);
     let p99 = get("module", "p99_us")?.saturating_sub(get("envoy", "p99_us")?);
     println!(
@@ -154,6 +142,57 @@ pub fn three_leg(root: &Path, p50_budget: u64, p99_budget: u64) -> Outcome {
             "three-leg: a hit adds p50 {p50} us, p99 {p99} us; budgets {p50_budget} and {p99_budget}"
         ))
     }
+}
+
+/// Where the `write` tier records the latency a key adds to a 1 MiB write
+/// (P08-AC9).
+pub const CMEK_WRITE: &str = "target/perf/cmek-write.json";
+
+/// The gate check: injecting the key adds at most `p50_budget` to a 1 MiB
+/// write's p50 over the same write for a grant without `kms`, each net of
+/// Envoy alone sending what the module forwards. The added p50 is the
+/// median of per-round differences, each round sending every leg back to
+/// back; a negative median is zero.
+pub fn cmek_write(root: &Path, p50_budget: u64) -> Outcome {
+    let get = legs(root, CMEK_WRITE)?;
+    let p50 = get("paired_added_p50_us", "")?;
+    println!("cmek-write: the key adds p50 {p50} us to a 1 MiB write (budget {p50_budget})");
+    if p50 <= p50_budget {
+        Ok(())
+    } else {
+        Err(format!(
+            "cmek-write: the key adds p50 {p50} us to a 1 MiB write; budget {p50_budget}"
+        ))
+    }
+}
+
+/// A latency record's reader: `get(leg, percentile)` in microseconds.
+fn legs(root: &Path, file: &str) -> Result<impl Fn(&str, &str) -> Result<u64, String>, String> {
+    let path = root.join(file);
+    if !path.is_file() {
+        return Err(format!(
+            "perf: {file} is missing; run the Docker tier that writes it (`cargo xtask e2e`)"
+        ));
+    }
+    let doc: Value = serde_json::from_str(&read(&path)?)
+        .map_err(|e| format!("perf: {file} is not JSON: {e}"))?;
+    let file = file.to_owned();
+    // An empty percentile names a top-level number, which may be negative.
+    Ok(move |leg: &str, p: &str| {
+        let v = if p.is_empty() {
+            &doc[leg]
+        } else {
+            &doc[leg][p]
+        };
+        v.as_i64().map(|n| n.max(0).cast_unsigned()).ok_or_else(|| {
+            let name = if p.is_empty() {
+                leg.to_owned()
+            } else {
+                format!("{leg}.{p}")
+            };
+            format!("perf: {file} has no {name}")
+        })
+    })
 }
 
 fn cachegrind(exe: &str, case: &str, n: u64) -> Result<u64, String> {
@@ -248,6 +287,27 @@ mod tests {
             three_leg(d.path(), 300, 1_000)
                 .unwrap_err()
                 .contains("not JSON")
+        );
+    }
+
+    #[test]
+    fn the_cmek_write_budget_judges_the_difference_of_p50s() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        assert!(cmek_write(d, 500).unwrap_err().contains("missing"));
+        let rec = |added: i64| json!({"paired_added_p50_us": added}).to_string();
+        write(d, CMEK_WRITE, &rec(300));
+        cmek_write(d, 500).unwrap();
+        write(d, CMEK_WRITE, &rec(-40));
+        cmek_write(d, 0).unwrap();
+        write(d, CMEK_WRITE, &rec(600));
+        let err = cmek_write(d, 500).unwrap_err();
+        assert!(err.contains("p50 600 us"), "{err}");
+        write(d, CMEK_WRITE, r#"{"plain": {}}"#);
+        assert!(
+            cmek_write(d, 500)
+                .unwrap_err()
+                .contains("no paired_added_p50_us")
         );
     }
 
