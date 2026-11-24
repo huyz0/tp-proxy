@@ -46,6 +46,10 @@ pub enum Check {
         /// Added p99 budget.
         p99_us: u64,
     },
+    /// Both backends' three-leg records exist, and what each adds to a cache
+    /// hit over Envoy alone is printed side by side (P11). Recorded, not
+    /// budgeted: the module's budget is `ThreeLeg`.
+    BackendComparison,
     /// The record the `write` tier writes holds a 1 MiB CMEK write's added
     /// p50 over the same write without CMEK within these microseconds.
     CmekWrite {
@@ -100,6 +104,7 @@ pub fn run(
             Check::FrozenProto(path) => frozen_proto(root, path)?,
             Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
             Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
+            Check::BackendComparison => backend_comparison(root)?,
             Check::Integration(crates) => {
                 for c in *crates {
                     crate::proc::run(
@@ -113,6 +118,19 @@ pub fn run(
         }
     }
     println!("\nxtask: gate {phase} passed");
+    Ok(())
+}
+
+/// What each backend adds to a hit's p50 and p99 over Envoy alone, from
+/// the two three-leg records.
+pub fn backend_comparison(root: &Path) -> Outcome {
+    use crate::bench::{THREE_LEG, THREE_LEG_EXTPROC, legs};
+    for (file, leg) in [(THREE_LEG, "module"), (THREE_LEG_EXTPROC, "extproc")] {
+        let get = legs(root, file)?;
+        let p50 = get(leg, "p50_us")?.saturating_sub(get("envoy", "p50_us")?);
+        let p99 = get(leg, "p99_us")?.saturating_sub(get("envoy", "p99_us")?);
+        println!("backends: {leg} adds p50 {p50} us, p99 {p99} us to a cache hit");
+    }
     Ok(())
 }
 

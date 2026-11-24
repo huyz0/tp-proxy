@@ -169,6 +169,38 @@ impl Running {
             .map_err(|e| format!("docker logs: {e}"))?;
         Ok(String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned())
     }
+
+    /// Kill the container's process, as a crash would (`SIGKILL`).
+    ///
+    /// # Errors
+    ///
+    /// Docker refused.
+    pub async fn kill(&self) -> Result<(), String> {
+        docker(&self.program, &["kill".into(), self.id.clone()])
+            .await
+            .map(drop)
+    }
+
+    /// Start a stopped container again and wait until it is ready.
+    ///
+    /// # Errors
+    ///
+    /// Docker refused, or it is not ready in time.
+    pub async fn restart(&self) -> Result<(), String> {
+        docker(&self.program, &["start".into(), self.id.clone()]).await?;
+        self.ready().await
+    }
+
+    async fn ready(&self) -> Result<(), String> {
+        let (port, path) = self.service.ready_target();
+        let url = format!("{}{path}", self.url_on(port).await?);
+        if let Err(e) = wait_http(&url, self.service.ready_within, self.service.ready_bearer).await
+        {
+            let logs = self.logs().await.unwrap_or_default();
+            return Err(format!("{}: {e}\n--- logs ---\n{logs}", self.host));
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Running {
@@ -250,13 +282,7 @@ pub async fn start(service: Service, network: &Network) -> Result<Running, Strin
         copied?;
     }
     docker(&running.program, &["start".into(), running.id.clone()]).await?;
-    let (port, path) = running.service.ready_target();
-    let url = format!("{}{path}", running.url_on(port).await?);
-    let within = running.service.ready_within;
-    if let Err(e) = wait_http(&url, within, running.service.ready_bearer).await {
-        let logs = running.logs().await.unwrap_or_default();
-        return Err(format!("{}: {e}\n--- logs ---\n{logs}", running.host));
-    }
+    running.ready().await?;
     Ok(running)
 }
 

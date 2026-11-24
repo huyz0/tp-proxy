@@ -148,4 +148,27 @@ pub const GATES: &[(&str, &[Check])] = &[
             },
         ],
     ),
+    // P11: the shared tiers on both backends, the ext_proc tier (crash,
+    // region b, memory), and the three-leg record on each, perf first so
+    // the comparison reads fresh records.
+    (
+        "P11",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-extproc"]),
+            Check::Traced,
+            Check::E2e(&[
+                "read",
+                "perf",
+                "write",
+                "isolation",
+                "read --backend extproc",
+                "perf --backend extproc",
+                "write --backend extproc",
+                "isolation --backend extproc",
+                "extproc",
+            ]),
+            Check::BackendComparison,
+        ],
+    ),
 ];

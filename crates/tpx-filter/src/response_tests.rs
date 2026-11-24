@@ -183,3 +183,19 @@ async fn trailers_hold_a_resolving_request_and_end_a_buffered_list() {
     // Nothing buffered: trailers pass.
     assert_eq!(f.on_response_trailers(&mut a), HeadersStatus::Continue);
 }
+
+/// What a backend that must ask for the response phases up front reads.
+#[tokio::test]
+async fn the_route_is_known_once_routed_and_never_after_a_reply() {
+    let rig = rig();
+    let mut f = rig.brain.filter();
+    let mut a = query("acme");
+    assert_eq!(f.routed_on(), None, "nothing decided yet");
+    f.on_request_headers(&mut a, false);
+    assert_eq!(f.routed_on(), None, "still resolving");
+    rig.spawner.run().await;
+    f.on_scheduled(&mut a);
+    assert_eq!(f.routed_on(), Some(tpx_core::Route::Query));
+    let f = send(&rig, &mut query("refuse-x")).await;
+    assert_eq!(f.routed_on(), None, "a local reply routes nothing");
+}

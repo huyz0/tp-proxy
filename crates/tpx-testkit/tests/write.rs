@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use stack::up;
-use stack::writes::{encryption_refused, key, member, received};
+use stack::writes::{big_write, encryption_refused, key, member, received};
+use stack::{Backend, up};
 
 /// The highest `allocated` Envoy's `/memory` reports until `stop`.
 async fn peak_allocated(admin: String, stop: Arc<AtomicBool>) -> (u64, usize) {
@@ -57,22 +57,7 @@ async fn p08_ac6_a_256_mib_write_streams_through_in_bounded_memory() {
         )
         .await;
     assert_eq!(warm.status, 200, "{:?}", warm.body);
-    // The mock reads up to turbopuffer's 256 MiB limit, and the module adds
-    // the encryption member, so the client's body stops 4 KiB short of it.
-    let target = (256 << 20) - (4 << 10);
-    let mut body = Vec::with_capacity(target);
-    body.extend_from_slice(b"{\"upsert_rows\":[");
-    let blob = "x".repeat(1 << 20);
-    let mut id = 1;
-    while body.len() + blob.len() + 64 < target {
-        if id > 1 {
-            body.push(b',');
-        }
-        body.extend_from_slice(format!(r#"{{"id":{id},"blob":"{blob}"}}"#).as_bytes());
-        id += 1;
-    }
-    let pad = target - body.len() - 32;
-    body.extend_from_slice(format!(r#",{{"id":0,"blob":"{}"}}]}}"#, "y".repeat(pad)).as_bytes());
+    let body = big_write();
     let sent = body.len();
     let baseline = s.envoy_allocated().await;
     // Sample Envoy's allocation while the body streams.
@@ -318,7 +303,8 @@ type Leg<'a> = (&'a str, &'a str, &'a str, Option<&'a str>, &'a [u8]);
 /// legs run back to back each round, in alternating order, and the gate
 /// judges the median of the per-round `(cmek - envoy_cmek) - (plain -
 /// envoy_plain)` against `CMEK_WRITE_ADDED_P50_US`. Writes
-/// `target/perf/cmek-write.json`.
+/// `target/perf/cmek-write.json`, or `cmek-write-extproc.json` on the
+/// ext_proc backend, so a run there never stands in for the module's.
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e write"]
 async fn p08_ac9_the_latency_cmek_adds_to_a_1_mib_write_is_recorded() {
@@ -377,5 +363,9 @@ async fn p08_ac9_the_latency_cmek_adds_to_a_1_mib_write_is_recorded() {
     eprintln!("cmek-write: {text}");
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/perf");
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(format!("{dir}/cmek-write.json"), text).unwrap();
+    let file = match s.backend {
+        Backend::Module => "cmek-write.json",
+        Backend::ExtProc => "cmek-write-extproc.json",
+    };
+    std::fs::write(format!("{dir}/{file}"), text).unwrap();
 }

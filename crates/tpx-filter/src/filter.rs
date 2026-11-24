@@ -229,6 +229,18 @@ impl<R: Resolver + 'static> Filter<R> {
         matches!(self.state, State::Resolving { .. })
     }
 
+    /// The route the request was forwarded on, once it is routed: `None`
+    /// before the decision, after a local reply, or for a request that
+    /// matched no route. A backend that must ask for body or response
+    /// phases up front (ext_proc's mode override) reads it.
+    #[must_use]
+    pub fn routed_on(&self) -> Option<Route> {
+        match &self.state {
+            State::Routed(r) => Some(r.route),
+            _ => None,
+        }
+    }
+
     pub(crate) fn decision_header(&self) -> bool {
         self.brain.settings.decision_header
     }

@@ -9,6 +9,27 @@ pub fn key(tenant: &str) -> String {
     format!("arn:aws:kms:local:000000000000:key/{tenant}")
 }
 
+/// A write as close to turbopuffer's 256 MiB limit as the mock reads: rows
+/// of 1 MiB blobs and one padding row. The brain adds the encryption
+/// member, so the client's body stops 4 KiB short of the limit.
+pub fn big_write() -> Vec<u8> {
+    let target = (256 << 20) - (4 << 10);
+    let mut body = Vec::with_capacity(target);
+    body.extend_from_slice(b"{\"upsert_rows\":[");
+    let blob = "x".repeat(1 << 20);
+    let mut id = 1;
+    while body.len() + blob.len() + 64 < target {
+        if id > 1 {
+            body.push(b',');
+        }
+        body.extend_from_slice(format!(r#"{{"id":{id},"blob":"{blob}"}}"#).as_bytes());
+        id += 1;
+    }
+    let pad = target - body.len() - 32;
+    body.extend_from_slice(format!(r#",{{"id":0,"blob":"{}"}}]}}"#, "y".repeat(pad)).as_bytes());
+    body
+}
+
 /// The requests the mock received for physical namespace `ns`.
 pub async fn received(s: &Stack, ns: &str) -> Vec<Value> {
     let path = format!("/v2/namespaces/{ns}");

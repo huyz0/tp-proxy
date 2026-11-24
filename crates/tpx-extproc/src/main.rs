@@ -1,11 +1,51 @@
-//! ext_proc backend over the same filter brain.
-//!
-//! Built in P11. Until then the binary exists so the dependency graph and
-//! coverage gate have something to check, and it refuses to run.
+//! `tpx-extproc`: the ext_proc backend. Serves Envoy's External Processing
+//! filter on a Unix socket, and its metrics on a side port, until SIGTERM
+//! or Ctrl-C.
 
 use std::process::ExitCode;
 
+use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+use tpx_extproc::config::{Args, read_config};
+use tpx_extproc::metrics::serve_metrics;
+use tpx_extproc::{bind_socket, serve, shutdown_signal, start};
+
+async fn run(args: Args) -> Result<(), String> {
+    let config = read_config(args.config.as_deref())?;
+    let (service, render) = start(&config)?;
+    let side = tokio::net::TcpListener::bind(&args.metrics_addr)
+        .await
+        .map_err(|e| format!("cannot bind {}: {e}", args.metrics_addr))?;
+    let uds = bind_socket(&args.socket)
+        .map_err(|e| format!("cannot bind {}: {e}", args.socket.display()))?;
+    eprintln!(
+        "tpx-extproc: serving {} (metrics on {})",
+        args.socket.display(),
+        args.metrics_addr
+    );
+    let side = tokio::spawn(serve_metrics(TcpListenerStream::new(side), render));
+    let served = serve(service, UnixListenerStream::new(uds), shutdown_signal()).await;
+    side.abort();
+    served.map_err(|e| format!("ext_proc server: {e}"))
+}
+
 fn main() -> ExitCode {
-    eprintln!("tpx-extproc: not implemented yet, built in P11");
-    ExitCode::from(2)
+    let go = || -> Result<(), String> {
+        let args = Args::parse(std::env::args().skip(1))?;
+        let available = std::thread::available_parallelism().ok().map(usize::from);
+        let threads = args.worker_threads(available);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(threads)
+            .thread_name("tpx-extproc")
+            .enable_all()
+            .build()
+            .map_err(|e| format!("cannot start the runtime: {e}"))?;
+        rt.block_on(run(args))
+    };
+    match go() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("tpx-extproc: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
