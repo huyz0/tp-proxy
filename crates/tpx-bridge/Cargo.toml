@@ -10,9 +10,14 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
+crc32fast = "1"
+thiserror = "2"
 tpx-core.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tpx-testkit.workspace = true
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

@@ -62,7 +62,7 @@ the commit that adds its test; until then it is marked pending.
 - P09-AC2 (pending) Given a write that turbopuffer rejects (mock `fault-429-*`, or a failed `upsert_condition`), when captured, then no record is published and the drop is counted.
 - P09-AC3 (pending) Given any captured record, when searched, then neither the upstream API key, the client token, nor `source_api_key` appears in headers or value.
 - P09-AC4 (pending) Given 1,000 sequential writes to one namespace from one client, when consumed, then records are in the same order.
-- P09-AC5 (pending) Given a bridge killed after spooling and before Kafka acknowledged, when restarted, then the records are published once (idempotent producer) and none are lost.
+- **P09-AC5** Given a bridge killed after spooling and before Kafka acknowledged, when restarted, then the records are published once (idempotent producer) and none are lost.
 - P09-AC6 (pending) Given a 20 MiB write, when captured, then the record has a claim-check URL whose object matches the SHA-256.
 - P09-AC7 (pending) Given capture enabled, when the three-leg harness measures writes, then p50 is within 0.2 ms of capture disabled.
 - **P09-AC8** Given a mirror whose outcome never arrives, when the join timeout passes, then the record goes to the dead-letter topic with reason `no_outcome`.
