@@ -93,7 +93,10 @@ pub fn start(
     let metrics = Arc::new(metrics::Metrics::default());
     let render = {
         let (m, b) = (Arc::clone(&metrics), Arc::clone(&brain));
-        move || m.render(&b.cache().stats())
+        move || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            m.render(&b.cache().stats()) + &metrics::render_memory(&status)
+        }
     };
     Ok((Service::new(brain, metrics, config.decision_header), render))
 }

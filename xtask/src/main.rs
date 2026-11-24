@@ -45,10 +45,11 @@ usage: cargo xtask <command>
   agent-hook <pre-edit|post-edit>
                       agent edit hooks; read the hook JSON on stdin
   bench               instruction counts for the hot-path cases, recorded
-  images <module|probe|minifugu|mock-tpuf>
+  images <module|extproc|probe|minifugu|mock-tpuf|...>
                       build a Docker image (see xtask/src/images.rs)
-  e2e [tier] [--no-build]
-                      the Docker tiers (mocks, capture); fails without Docker
+  e2e [tier] [--no-build] [--backend module|extproc]
+                      the Docker tiers (mocks, read, write, ...); fails
+                      without Docker
   fuzz [target] [--seconds N]
                       the cargo-fuzz targets in fuzz/, 60 s each by default
   perf | mutants
@@ -107,7 +108,8 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             phase,
             &run_ci,
             &|r, c| coverage::check(r, Some(c)),
-            &|r, t| e2e_run(r, &[t]),
+            // A gate's tier may carry flags: `read --backend extproc`.
+            &|r, t| e2e_run(r, &t.split_whitespace().collect::<Vec<_>>()),
         ),
         ["check-crate", krate] => ci::check_crate(root, krate),
         ["coverage"] => coverage::check(root, None),
@@ -150,7 +152,7 @@ fn e2e_run(root: &Path, args: &[&str]) -> Outcome {
     let env = e2e::Env {
         docker: &|| e2e::docker_available(root),
         image: &|name| images::build(root, name),
-        cargo: &|args| proc::run(root, "cargo", args, &[]),
+        cargo: &|args, envs| proc::run(root, "cargo", args, envs),
     };
     e2e::run(args, &env)
 }

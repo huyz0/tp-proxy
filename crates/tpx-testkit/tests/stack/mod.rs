@@ -1,6 +1,11 @@
 //! The P07 stack: minifugu (region `local`), the mock (region `b`), the mock
 //! resolver, and the module image on one worker in front of them. Shared
-//! by the `read` and `perf` Docker tiers.
+//! by the `read`, `perf`, `write` and `isolation` Docker tiers.
+//!
+//! `TPX_BACKEND=extproc` (what `cargo xtask e2e --backend extproc` sets)
+//! runs the same tests against the ext_proc stack instead: stock Envoy with
+//! the ext_proc filter, and `tpx-extproc` beside it on the shared volume,
+//! holding the key file and the same filter config (P11).
 
 #![allow(dead_code, unreachable_pub)]
 // Test helpers: a failed setup step is a failed test, as in a `#[test]`
@@ -11,8 +16,13 @@ pub mod writes;
 
 use reqwest::Method;
 use serde_json::Value;
-use tpx_testkit::envoy::{ModuleBootstrap, RegionCluster, module_bootstrap};
-use tpx_testkit::services::{minifugu, mock_resolver, mock_tpuf, module_envoy};
+use tpx_testkit::envoy::{
+    ExtProcBootstrap, ModuleBootstrap, RegionCluster, extproc_bootstrap, module_bootstrap,
+};
+use tpx_testkit::services::{
+    EXTPROC_METRICS_PORT, EXTPROC_SOCKET, extproc, extproc_envoy, minifugu, mock_resolver,
+    mock_tpuf, module_envoy,
+};
 use tpx_testkit::{Network, Running, TpufClient, start};
 
 /// The key the module reads from the mounted credential file.
@@ -24,9 +34,36 @@ pub const KEY_FILE: &str = "/etc/envoy/tpuf-local.key";
 /// The module image.
 pub const IMAGE: &str = "tpx-module:dev";
 
+/// Which backend runs the brain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// The dynamic module inside Envoy.
+    Module,
+    /// `tpx-extproc` behind Envoy's ext_proc filter.
+    ExtProc,
+}
+
+impl Backend {
+    /// `TPX_BACKEND`: `extproc`, or the module when unset or `module`.
+    pub fn from_env() -> Self {
+        match std::env::var("TPX_BACKEND").as_deref() {
+            Ok("extproc") => Self::ExtProc,
+            Ok("module") | Err(_) => Self::Module,
+            Ok(other) => panic!("TPX_BACKEND={other:?}: expected module or extproc"),
+        }
+    }
+}
+
+/// How long the ext_proc filter waits for each answer: above the stack's
+/// 1 s resolver deadline.
+pub const MESSAGE_TIMEOUT_MS: u64 = 3_000;
+
 /// One running stack. Fields drop in order, so the network goes last.
 pub struct Stack {
+    pub backend: Backend,
     pub envoy: Running,
+    /// The ext_proc service, on that backend.
+    pub extproc: Option<Running>,
     pub resolver: Running,
     pub mock: Running,
     pub minifugu: Running,
@@ -39,8 +76,14 @@ pub struct Stack {
     net: Network,
 }
 
-/// Start the stack. `plain` adds the router-only listener (to the mock).
+/// Start the stack on the backend `TPX_BACKEND` names. `plain` adds the
+/// router-only listener (to the mock).
 pub async fn up(test: &str, plain: bool) -> Stack {
+    up_with(Backend::from_env(), test, plain).await
+}
+
+/// Start the stack on `backend`.
+pub async fn up_with(backend: Backend, test: &str, plain: bool) -> Stack {
     let net = Network::create(test).await.unwrap();
     let mock = start(mock_tpuf(), &net).await.unwrap();
     let minifugu = start(minifugu(), &net).await.unwrap();
@@ -61,15 +104,8 @@ pub async fn up(test: &str, plain: bool) -> Stack {
     let config = format!(
         r#"{{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":1000,"decision_header":true,"credential_files":{{"tpuf-local":"{KEY_FILE}"}}}}"#
     );
-    let bootstrap = module_bootstrap(&ModuleBootstrap {
-        listen_port: 10000,
-        plain: plain.then_some((10001, mock_addr.as_str())),
-        regions: &regions,
-        filter_config: &config,
-    })
-    .unwrap();
-    let mut svc =
-        module_envoy(&bootstrap, 10000, IMAGE).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
+    let plain_to = plain.then_some((10001, mock_addr.as_str()));
+    let (mut svc, extproc) = data_plane(backend, &net, &regions, &config, plain_to).await;
     if plain {
         svc.extra_ports.push(10001);
     }
@@ -85,7 +121,9 @@ pub async fn up(test: &str, plain: bool) -> Stack {
         None
     };
     Stack {
+        backend,
         envoy,
+        extproc,
         resolver,
         mock,
         minifugu,
@@ -94,6 +132,46 @@ pub async fn up(test: &str, plain: bool) -> Stack {
         admin,
         http: reqwest::Client::new(),
         net,
+    }
+}
+
+/// The Envoy service for `backend`, and the ext_proc service it needs,
+/// already started.
+async fn data_plane(
+    backend: Backend,
+    net: &Network,
+    regions: &[RegionCluster<'_>],
+    config: &str,
+    plain_to: Option<(u16, &str)>,
+) -> (tpx_testkit::Service, Option<Running>) {
+    match backend {
+        Backend::Module => {
+            let bootstrap = module_bootstrap(&ModuleBootstrap {
+                listen_port: 10000,
+                plain: plain_to,
+                regions,
+                filter_config: config,
+            })
+            .unwrap();
+            let svc =
+                module_envoy(&bootstrap, 10000, IMAGE).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
+            (svc, None)
+        }
+        Backend::ExtProc => {
+            // The service reads the key file, and its socket must exist
+            // before Envoy connects.
+            let x = extproc(config).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
+            let x = start(x, net).await.unwrap();
+            let bootstrap = extproc_bootstrap(&ExtProcBootstrap {
+                listen_port: 10000,
+                plain: plain_to,
+                regions,
+                socket: EXTPROC_SOCKET,
+                message_timeout_ms: MESSAGE_TIMEOUT_MS,
+            })
+            .unwrap();
+            (extproc_envoy(&bootstrap, 10000), Some(x))
+        }
     }
 }
 
@@ -209,14 +287,24 @@ impl Stack {
         v["allocated"].as_str().unwrap().parse().unwrap()
     }
 
-    /// Envoy's stats in Prometheus form.
+    /// The brain's metrics in Prometheus form: Envoy's stats for the
+    /// module, the service's side port for ext_proc.
     pub async fn prometheus(&self) -> String {
-        reqwest::get(format!("{}/stats/prometheus", self.admin))
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap()
+        let url = match &self.extproc {
+            None => format!("{}/stats/prometheus", self.admin),
+            Some(x) => format!("{}/metrics", x.url_on(EXTPROC_METRICS_PORT).await.unwrap()),
+        };
+        reqwest::get(url).await.unwrap().text().await.unwrap()
+    }
+
+    /// Every log the brain could write to: Envoy's, and the service's on
+    /// the ext_proc backend.
+    pub async fn brain_logs(&self) -> String {
+        let mut logs = self.envoy.logs().await.unwrap();
+        if let Some(x) = &self.extproc {
+            logs.push_str(&x.logs().await.unwrap());
+        }
+        logs
     }
 }
 

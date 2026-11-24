@@ -24,6 +24,10 @@ pub const REQUESTS: &str = "tpx_requests_total";
 pub const LOCAL_REPLIES: &str = "tpx_local_replies_total";
 /// Time a stream waited on a resolve, in microseconds.
 pub const RESOLVER_LATENCY: &str = "tpx_resolver_latency_us";
+/// The process's resident set now, in bytes.
+pub const RESIDENT: &str = "tpx_process_resident_bytes";
+/// The process's peak resident set, in bytes (P11-AC4 reads it).
+pub const PEAK_RESIDENT: &str = "tpx_process_peak_resident_bytes";
 /// The path the side port answers.
 pub const PATH: &str = "/metrics";
 
@@ -126,6 +130,32 @@ impl Metrics {
     }
 }
 
+/// The resident and peak resident set, in bytes, from the text of
+/// `/proc/self/status` (`VmRSS`, `VmHWM`, in kB).
+#[must_use]
+pub fn process_memory(status: &str) -> (Option<u64>, Option<u64>) {
+    let field = |name: &str| {
+        status.lines().find_map(|l| {
+            let kb = l.strip_prefix(name)?.trim().strip_suffix("kB")?;
+            kb.trim().parse::<u64>().ok()?.checked_mul(1024)
+        })
+    };
+    (field("VmRSS:"), field("VmHWM:"))
+}
+
+/// The memory gauges as Prometheus text: none where the status lacks them.
+#[must_use]
+pub fn render_memory(status: &str) -> String {
+    let (rss, hwm) = process_memory(status);
+    let mut out = String::new();
+    for (name, v) in [(RESIDENT, rss), (PEAK_RESIDENT, hwm)] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "# TYPE {name} gauge\n{name} {v}");
+        }
+    }
+    out
+}
+
 /// Answer `GET /metrics` with `render()`, and 404 to anything else, on
 /// every connection `conns` yields (the binary's TCP listener; tier 1
 /// tests pass in-memory streams), until it ends.
@@ -215,6 +245,23 @@ mod tests {
         assert!(text.contains("tpx_resolver_latency_us_count 2"));
         assert!(text.contains("tpx_resolver_latency_us_sum 5000300"));
         assert!(text.contains("tpx_cache_hits 7"));
+    }
+
+    #[test]
+    fn memory_comes_from_the_status_text() {
+        let status = "Name:\ttpx\nVmHWM:\t   2048 kB\nVmRSS:\t    1024 kB\n";
+        assert_eq!(process_memory(status), (Some(1_048_576), Some(2_097_152)));
+        let text = render_memory(status);
+        assert!(
+            text.contains("tpx_process_resident_bytes 1048576"),
+            "{text}"
+        );
+        assert!(
+            text.contains("tpx_process_peak_resident_bytes 2097152"),
+            "{text}"
+        );
+        assert_eq!(process_memory("VmRSS: lots kB\n"), (None, None));
+        assert_eq!(render_memory(""), "");
     }
 
     #[tokio::test]

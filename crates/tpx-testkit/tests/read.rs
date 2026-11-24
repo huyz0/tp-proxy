@@ -102,7 +102,7 @@ async fn p07_ac2_upstream_sees_the_tenant_key_and_never_the_client_token() {
     assert_absent("recording", &recording, &[CLIENT_TOKEN]).unwrap();
     // Positive control: the same scan finds the key the mock holds by design.
     assert!(assert_absent("recording", &recording, &[UPSTREAM_KEY]).is_err());
-    let logs = s.envoy.logs().await.unwrap();
+    let logs = s.brain_logs().await;
     assert_absent("envoy log", &logs, &[UPSTREAM_KEY, CLIENT_TOKEN]).unwrap();
     let rlogs = s.resolver.logs().await.unwrap();
     assert_absent("resolver log", &rlogs, &[UPSTREAM_KEY, CLIENT_TOKEN]).unwrap();
@@ -162,7 +162,8 @@ async fn p07_ac4_an_unknown_route_is_404_and_never_reaches_upstream() {
         ("GET", "/v2/namespaces/orders/export"),
         ("PUT", "/v2/namespaces/orders/query"),
         ("GET", "/healthz"),
-        ("POST", "/v2/namespaces/orders"),
+        // `POST /v2/namespaces/{ns}` is the write route since P08.
+        ("PATCH", "/v2/namespaces/orders"),
     ] {
         let r = s.call(m, p, Some("region-b-acme"), None).await;
         assert_eq!(r.status, 404, "{m} {p}");

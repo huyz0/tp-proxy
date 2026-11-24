@@ -13,7 +13,7 @@ ext_proc-only checks.
 
 | Criterion | Test |
 | --- | --- |
-| P11-AC1 | pending (P11.4) |
-| P11-AC2 | pending (P11.4) |
-| P11-AC3 | pending (P11.4) |
-| P11-AC4 | pending (P11.4) |
+| P11-AC1 | `xtask/src/e2e.rs` `p11_ac1_the_shared_tiers_run_on_the_extproc_backend` holds that `--backend extproc` runs every shared tier against the service image; the P11 gate runs `read`, `perf`, `write` and `isolation` on both backends |
+| P11-AC2 | `tests/extproc.rs` `p11_ac2_a_crashed_service_fails_closed_and_the_next_request_after_restart_succeeds` |
+| P11-AC3 | `tests/extproc.rs` `p11_ac3_region_b_reaches_cluster_b_through_ext_proc` |
+| P11-AC4 | `tests/extproc.rs` `p11_ac4_a_256_mib_write_keeps_the_service_under_32_mib_above_baseline`, reading the service's peak resident set (`tpx_process_peak_resident_bytes`) |

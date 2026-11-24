@@ -48,13 +48,10 @@ Out:
 
 ## Acceptance criteria
 
-`xtask trace` runs on every commit, so a criterion is declared (bold id) in
-the commit that adds its test; until then it is listed as pending.
-
-- P11-AC1 (pending, P11.4) Given the e2e suites from P07 and P08, when run with `--backend extproc`, then every test passes.
-- P11-AC2 (pending, P11.4) Given an ext_proc service crash, when a request arrives, then Envoy answers per its configured failure mode (`failure_mode_allow: false` gives 500) and the next request after restart succeeds.
-- P11-AC3 (pending, P11.4) Given region `b`, when routed through ext_proc, then the request reaches cluster `b`.
-- P11-AC4 (pending, P11.4) Given a 256 MiB write, when streamed through ext_proc, then memory in the ext_proc process stays under 32 MiB above baseline.
+- **P11-AC1** Given the e2e suites from P07 and P08, when run with `--backend extproc`, then every test passes.
+- **P11-AC2** Given an ext_proc service crash, when a request arrives, then Envoy answers per its configured failure mode (`failure_mode_allow: false` gives 500) and the next request after restart succeeds.
+- **P11-AC3** Given region `b`, when routed through ext_proc, then the request reaches cluster `b`.
+- **P11-AC4** Given a 256 MiB write, when streamed through ext_proc, then memory in the ext_proc process stays under 32 MiB above baseline.
 
 ## Decisions made while building
 
