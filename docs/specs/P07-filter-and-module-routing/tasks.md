@@ -9,7 +9,7 @@ One task, one commit, every commit green.
 | P07.3 | Credential handling and header stripping | done |
 | P07.4 | List and metadata response mapping in the filter | done |
 | P07.5 | Module SDK glue and async resume | done |
-| P07.6 | Module image and bootstrap config | todo |
+| P07.6 | Module image and bootstrap config | done |
 | P07.7 | e2e against minifugu and the mock: every read route, isolation tests | todo |
 | P07.8 | Counters, decision header, benches, budgets | todo |
 

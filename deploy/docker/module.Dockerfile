@@ -11,8 +11,8 @@
 # The build stage is the Envoy image itself (Ubuntu 22.04, glibc 2.35), so the
 # .so never needs a newer glibc than the runtime has: a bookworm builder (glibc
 # 2.36) can produce a module the stock image refuses to load (P01 findings).
-# The image build itself is not yet run in CI (spikes/p01-envoy/FINDINGS.md,
-# "Image build"); the first step below prints the builder's glibc.
+# First built end to end in P07 (behind the sandbox's TLS proxy, through
+# TPX_BUILD_CA_CERT); the first step below prints the builder's glibc.
 FROM mirror.gcr.io/envoyproxy/envoy:v1.37.0 AS build
 RUN ldd --version | head -1
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -11,11 +11,12 @@
 //! | `slow-<ms>-*` | after `<ms>` milliseconds, the answer for `*`'s shape |
 //! | `nokms-*` | a grant without `kms` |
 //! | `noctx-*` | a key with an empty encryption context |
+//! | `region-<r>-*` | the answer for `*`'s shape, in region `<r>` |
 //! | anything else | the full grant |
 //!
 //! The tenant id is the whole header value. The full grant has physical
 //! namespace `t_<tenant>__<logical>`, list prefix `t_<tenant>__`, region
-//! `local`, credential `secret_ref: tpuf-local`, an AWS key
+//! `local` (or `<r>`), credential `secret_ref: tpuf-local`, an AWS key
 //! `arn:aws:kms:local:000000000000:key/<tenant>` with context
 //! `{"tenant": "<tenant>"}`, every permission, 60 s TTLs and
 //! `key_headers: ["x-tenant"]`. A value that cannot make a valid tenant or
@@ -94,6 +95,14 @@ pub fn prefix_plan(req: &ResolveRequest) -> Plan {
 }
 
 fn full(tenant: &str, shape: &str, req: &ResolveRequest) -> Option<Resolved> {
+    // `region-<r>-` picks the region and composes with the other shapes.
+    let (region, shape) = match shape.strip_prefix("region-") {
+        Some(rest) => {
+            let (r, shape) = rest.split_once('-')?;
+            (r, shape)
+        }
+        None => ("local", shape),
+    };
     let prefix = format!("t_{tenant}__");
     let physical_namespace = match &req.logical_namespace {
         Some(ns) => Some(PhysicalNamespace::parse(&format!("{prefix}{ns}")).ok()?),
@@ -117,7 +126,7 @@ fn full(tenant: &str, shape: &str, req: &ResolveRequest) -> Option<Resolved> {
         grant: Grant {
             physical_namespace,
             list_prefix: Some(ListPrefix::parse(&prefix).ok()?),
-            region: Region::parse("local").ok()?,
+            region: Region::parse(region).ok()?,
             upstream: Credential::SecretRef(MOCK_SECRET_REF.to_owned()),
             kms,
             permissions: Permissions::ALL,

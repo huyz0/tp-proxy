@@ -34,6 +34,10 @@ pub struct Service {
     pub cmd: Vec<String>,
     /// Files copied in before start: container path and contents.
     pub files: Vec<(String, Vec<u8>)>,
+    /// Named volumes, `(name, container path)`. The volume is
+    /// `<network>-<name>`, so two services naming it on one network share
+    /// it; the [`crate::Network`] removes it on drop.
+    pub volumes: Vec<(String, String)>,
     /// Readiness check.
     pub ready: Ready,
     /// How long readiness may take.
@@ -55,6 +59,7 @@ impl Service {
             env: Vec::new(),
             cmd: Vec::new(),
             files: Vec::new(),
+            volumes: Vec::new(),
             ready,
             ready_within: Duration::from_secs(30),
             ready_bearer: false,
@@ -65,6 +70,20 @@ impl Service {
     #[must_use]
     pub fn with_env(mut self, key: &str, value: &str) -> Self {
         self.env.push((key.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// Mount the network's volume `name` at `path`.
+    #[must_use]
+    pub fn with_volume(mut self, name: &str, path: &str) -> Self {
+        self.volumes.push((name.to_owned(), path.to_owned()));
+        self
+    }
+
+    /// Copy a file in before start.
+    #[must_use]
+    pub fn with_file(mut self, path: &str, contents: &[u8]) -> Self {
+        self.files.push((path.to_owned(), contents.to_vec()));
         self
     }
 
@@ -130,6 +149,29 @@ pub fn minifugu() -> Service {
     s
 }
 
+/// The mock resolver (`cargo xtask images mock-resolver`), alias
+/// `resolver`, answering on `/run/tpx/resolver.sock` in the network's `run`
+/// volume ([`RESOLVER_VOLUME`]), with its call counter on 9901. Ready when
+/// `/_mock/calls` answers.
+#[must_use]
+pub fn mock_resolver() -> Service {
+    Service::new(
+        "tpx-mock-resolver",
+        "dev",
+        "resolver",
+        9901,
+        Ready::Http("/_mock/calls"),
+    )
+    .with_volume(RESOLVER_VOLUME, RESOLVER_DIR)
+}
+
+/// The volume the resolver socket lives in, shared with Envoy.
+pub const RESOLVER_VOLUME: &str = "run";
+/// Where [`RESOLVER_VOLUME`] is mounted in both containers.
+pub const RESOLVER_DIR: &str = "/run/tpx";
+/// The socket inside [`RESOLVER_DIR`].
+pub const RESOLVER_SOCKET: &str = "/run/tpx/resolver.sock";
+
 /// Where Envoy's bootstrap goes; the stock image's `CMD` reads it.
 pub const ENVOY_BOOTSTRAP_PATH: &str = "/etc/envoy/envoy.yaml";
 
@@ -162,6 +204,20 @@ pub fn envoy(bootstrap: &str, listen_port: u16, module_image: Option<&str>) -> S
         ENVOY_BOOTSTRAP_PATH.to_owned(),
         bootstrap.as_bytes().to_vec(),
     ));
+    s
+}
+
+/// The module image running `bootstrap` on one worker (P07-AC6 needs one),
+/// as root so it can reach the resolver socket in the shared volume, which
+/// the mock resolver creates as root.
+#[must_use]
+pub fn module_envoy(bootstrap: &str, listen_port: u16, image: &str) -> Service {
+    let mut s = envoy(bootstrap, listen_port, Some(image))
+        .with_volume(RESOLVER_VOLUME, RESOLVER_DIR)
+        .with_env("ENVOY_UID", "0");
+    s.cmd = ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]
+        .map(String::from)
+        .to_vec();
     s
 }
 
@@ -233,6 +289,19 @@ mod tests {
             ("tpx-module", "dev"),
             "a module image never silently falls back to stock Envoy"
         );
+    }
+
+    #[test]
+    fn the_module_envoy_shares_the_resolver_volume_on_one_worker() {
+        let r = mock_resolver();
+        assert_eq!(r.volumes, [("run".to_owned(), "/run/tpx".to_owned())]);
+        assert_eq!(r.ready_target(), (9901, "/_mock/calls"));
+        let e = module_envoy("x", 10000, "tpx-module:dev").with_file("/k", b"v");
+        assert_eq!(e.volumes, r.volumes);
+        assert!(e.env.contains(&("ENVOY_UID".to_owned(), "0".to_owned())));
+        assert_eq!(e.cmd, ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]);
+        assert_eq!(e.files.last().unwrap().0, "/k");
+        assert!(RESOLVER_SOCKET.starts_with(RESOLVER_DIR));
     }
 
     #[test]

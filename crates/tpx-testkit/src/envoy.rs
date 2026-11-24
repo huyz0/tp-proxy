@@ -1,7 +1,13 @@
 //! Envoy bootstraps for tests. P02 needs only a plain proxy in front of a test
-//! upstream; P07 adds the module's filter chain.
+//! upstream; P07 adds the module's filter chain ([`module_bootstrap`]), which
+//! also generates `deploy/envoy/module.yaml`.
 
 use crate::services::ENVOY_ADMIN_PORT;
+
+pub use crate::module_yaml::{
+    DEPLOY_FILTER_CONFIG, DEPLOY_HEADER, DEPLOY_REGIONS, ModuleBootstrap, NO_REGION_BODY,
+    RegionCluster, deploy_bootstrap, module_bootstrap,
+};
 
 /// A stock Envoy listening on `listen_port` that forwards every request to
 /// `upstream` (`host:port` on the Docker network) over HTTP/1.1, with the

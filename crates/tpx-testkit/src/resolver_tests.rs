@@ -84,6 +84,19 @@ fn slow_waits_then_answers_for_its_shape() {
 }
 
 #[test]
+fn region_picks_the_region_and_composes() {
+    let (_, r) = ok("region-b-acme", Some("o"));
+    assert_eq!(r.grant.region.as_str(), "b");
+    assert_eq!(r.tenant.as_str(), "region-b-acme");
+    assert!(r.grant.kms.is_some());
+    let (delay, r) = ok("slow-3-region-eu-nokms-x", Some("o"));
+    assert_eq!(delay, Duration::from_millis(3));
+    assert_eq!(r.grant.region.as_str(), "eu");
+    assert!(r.grant.kms.is_none());
+    assert_eq!(ok("acme", None).1.grant.region.as_str(), "local");
+}
+
+#[test]
 fn refusals_and_failures_by_prefix() {
     assert_eq!(err(None), ResolveError::Refused(Refusal::Unauthenticated));
     assert_eq!(
@@ -101,6 +114,7 @@ fn refusals_and_failures_by_prefix() {
         b"\xff",
         b"a c",
         b"a!b",
+        b"region-b",
     ] {
         assert_eq!(
             err(Some(bad)),
