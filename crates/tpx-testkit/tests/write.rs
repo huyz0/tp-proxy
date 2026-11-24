@@ -150,6 +150,18 @@ async fn p08_ac1_the_mock_receives_the_key_and_context_and_the_rows_unchanged() 
         .await
         .unwrap();
     assert_eq!(meta.ok().unwrap()["encryption"], member(tenant));
+    // P12: the CMEK key name is a secret too (docs/standards/security.md):
+    // it reached upstream above, which is the scan's positive control, and
+    // it reaches no log.
+    let key = member(tenant)["key_name"].as_str().unwrap().to_owned();
+    let recording = serde_json::to_string(&rec).unwrap();
+    assert!(tpx_testkit::assert_absent("recording", &recording, &[&key]).is_err());
+    let logs = format!(
+        "{}\n{}",
+        s.brain_logs().await,
+        s.resolver.logs().await.unwrap()
+    );
+    tpx_testkit::assert_absent("envoy and resolver logs", &logs, &[&key]).unwrap();
 }
 /// P08-AC2: a key without context: no context field, and minifugu keeps
 /// the key.

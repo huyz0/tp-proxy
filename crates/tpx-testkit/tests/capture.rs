@@ -163,6 +163,16 @@ async fn p09_ac3_no_record_holds_a_credential() {
     all.extend(s.records(DLQ).await);
     assert!(all.len() >= 3);
     scan(&all).unwrap();
+    // P12: no component of the capture path logs a secret either. The
+    // bridge did run (it published the records above); `scan`'s prove test
+    // is the positive control for these needles.
+    let logs = format!(
+        "{}\n{}\n{}",
+        s.brain_logs().await,
+        s.bridge().logs().await.unwrap(),
+        s.resolver.logs().await.unwrap()
+    );
+    tpx_testkit::assert_absent("capture path logs", &logs, &stack::capture::SECRETS).unwrap();
 }
 
 /// The AC3 scan's positive control: it fails on a record carrying the

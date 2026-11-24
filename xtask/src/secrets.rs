@@ -4,6 +4,11 @@
 //! to a log is `expose()`. This check finds every formatting or logging macro
 //! whose arguments call `expose()` directly or name a variable bound from it in
 //! the same file. It is a static half; the e2e log scan (P02) is the other.
+//!
+//! In the ext_proc service (P12) it also refuses `Debug` formatting outside
+//! test code: the response protos carry the upstream key in a header
+//! mutation's `raw_value`, and prost derives a `Debug` that prints it. A line
+//! that formats something else with `:?` says so with `// not-a-proto:`.
 
 use std::path::Path;
 
@@ -50,12 +55,25 @@ pub const FORMATTING: &[&str] = &[
 
 const EXPOSE: &str = ".expose()";
 
+/// Where the response protos are built, and so where `Debug` is refused.
+const PROTO_CRATE: &str = "crates/tpx-extproc/src";
+
+/// The marker that lets a line format a non-proto value with `:?`.
+const NOT_A_PROTO: &str = "// not-a-proto:";
+
 /// Check every crate under `root/crates`.
 pub fn check(root: &Path) -> Outcome {
     let mut hits = Vec::new();
     for path in rust_sources(&root.join("crates")) {
-        for (line, why) in scan(&read(&path)?) {
-            hits.push(format!("  {}:{line}: {why}", rel(root, &path)));
+        let src = read(&path)?;
+        let name = rel(root, &path);
+        for (line, why) in scan(&src) {
+            hits.push(format!("  {name}:{line}: {why}"));
+        }
+        if name.starts_with(PROTO_CRATE) && !name.ends_with("_tests.rs") {
+            for (line, why) in proto_debug(&src) {
+                hits.push(format!("  {name}:{line}: {why}"));
+            }
         }
     }
     if hits.is_empty() {
@@ -82,6 +100,32 @@ pub fn scan(src: &str) -> Vec<(usize, String)> {
             hits.push((
                 line,
                 format!("`{name}!` formats `{var}`, bound from `expose()`"),
+            ));
+        }
+    }
+    hits
+}
+
+/// Every formatting macro in `src`'s non-test code that formats with
+/// `Debug` (`:?`, or `dbg!`) on a line without [`NOT_A_PROTO`].
+pub fn proto_debug(src: &str) -> Vec<(usize, String)> {
+    let body = src.find("#[cfg(test)]").map_or(src, |i| &src[..i]);
+    let code = strip_line_comments(body);
+    let raw: Vec<&str> = body.lines().collect();
+    let mut hits = Vec::new();
+    for (start, name, args) in macro_calls(&code) {
+        if !(args.contains(":?") || name == "dbg") {
+            continue;
+        }
+        let first = code[..start].matches('\n').count();
+        let last = first + args.matches('\n').count();
+        let marked = raw
+            .get(first..=last.min(raw.len().saturating_sub(1)))
+            .is_some_and(|ls| ls.iter().any(|l| l.contains(NOT_A_PROTO)));
+        if !marked {
+            hits.push((
+                first + 1,
+                format!("`{name}!` formats with Debug, which prints a proto's raw_value; mark a non-proto with `{NOT_A_PROTO}`"),
             ));
         }
     }
@@ -236,6 +280,28 @@ mod tests {
     fn non_formatting_macros_and_bare_bangs_are_ignored() {
         let src = "let x = !flag;\nvec![s.expose()];\nmy_info!(s.expose());\n";
         assert!(scan(src).is_empty(), "{:?}", scan(src));
+    }
+
+    #[test]
+    fn debug_formatting_in_the_extproc_service_is_refused_unless_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = "fn f(r: &ProcessingResponse) {\n    tracing::warn!(\"sent {r:?}\");\n}\n";
+        write(dir.path(), "crates/tpx-extproc/src/service.rs", bad);
+        let err = check(dir.path()).unwrap_err();
+        assert!(
+            err.contains("crates/tpx-extproc/src/service.rs:2: `warn!` formats with Debug"),
+            "{err}"
+        );
+        // Marked, in test code, in a test file or in another crate, it passes.
+        let marked =
+            "fn f(v: &str) -> String {\n    format!(\"{v:?}\") // not-a-proto: a flag\n}\n";
+        write(dir.path(), "crates/tpx-extproc/src/service.rs", marked);
+        let tests = "fn a() {}\n#[cfg(test)]\nmod tests { fn t() { let _ = format!(\"{x:?}\"); dbg!(1); } }\n";
+        write(dir.path(), "crates/tpx-extproc/src/stream.rs", tests);
+        write(dir.path(), "crates/tpx-extproc/src/stream_tests.rs", bad);
+        write(dir.path(), "crates/tpx-bridge/src/lib.rs", bad);
+        check(dir.path()).unwrap();
+        assert_eq!(proto_debug("fn f() { dbg!(x); }\n").len(), 1);
     }
 
     #[test]
