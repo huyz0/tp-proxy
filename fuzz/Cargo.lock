@@ -201,10 +201,21 @@ dependencies = [
  "serde_json",
  "tpx-core",
  "tpx-json",
+ "tpx-route",
 ]
 
 [[package]]
 name = "tpx-json"
+version = "0.0.0"
+dependencies = [
+ "memchr",
+ "serde_json",
+ "thiserror",
+ "tpx-core",
+]
+
+[[package]]
+name = "tpx-route"
 version = "0.0.0"
 dependencies = [
  "memchr",

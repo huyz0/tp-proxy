@@ -267,6 +267,15 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_dead_at_this_instant_makes_room_rather_than_a_live_one() {
+        let mut s = shard(2);
+        s.insert(K(1), "dies at 10", t(10), t(5));
+        s.insert(K(2), "older but live", t(100), t(1));
+        assert_eq!(s.insert(K(3), "c", t(100), t(10)), 0);
+        assert_eq!(s.get(&K(2), t(10)).unwrap().value, "older but live");
+    }
+
+    #[test]
     fn sharded_maps_spread_by_the_top_bits_and_count() {
         let m: Sharded<K, u8> = Sharded::new(1);
         let low = K(1);

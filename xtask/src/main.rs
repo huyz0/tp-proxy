@@ -14,6 +14,7 @@ mod fuzz;
 mod gates;
 mod images;
 mod metadata;
+mod mutants;
 mod perf;
 mod proc;
 mod sansio;
@@ -53,16 +54,14 @@ usage: cargo xtask <command>
                       without Docker; --prove runs only prove_* tests
   fuzz [target] [--seconds N]
                       the cargo-fuzz targets in fuzz/, 60 s each by default
-  perf | mutants
-                      not built yet; each names the phase that builds it
+  mutants [crate]     cargo-mutants over the pure crates; fails on a
+                      survivor not triaged in docs/product/mutants.md
+  perf                not built yet; names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
 
 /// Commands that exist so nobody wonders, each with the phase that builds it.
-const STUBS: &[(&str, &str)] = &[
-    ("perf", "P07 (three-leg latency harness)"),
-    ("mutants", "P12"),
-];
+const STUBS: &[(&str, &str)] = &[("perf", "P07 (three-leg latency harness)")];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -135,6 +134,8 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         }
         ["images", name] => images::build(root, name),
         ["fuzz", rest @ ..] => fuzz::run(root, &fuzz::parse(rest)?),
+        ["mutants"] => mutants::run(root, None),
+        ["mutants", krate] => mutants::run(root, Some(krate)),
         ["e2e", rest @ ..] => e2e_run(root, rest),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;

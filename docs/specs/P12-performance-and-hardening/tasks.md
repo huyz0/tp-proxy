@@ -6,7 +6,7 @@ One task, one commit, every commit green.
 | --- | --- | --- |
 | P12.1 | Concurrency sweep and soak harness, results document | done |
 | P12.2 | Outage and storm drills | done |
-| P12.3 | Long fuzz and nightly mutants workflow | todo |
+| P12.3 | Long fuzz and nightly mutants workflow | done |
 | P12.4 | Security pass and prove mode for all properties | todo |
 | P12.5 | User guide with tested configs | todo |
 | P12.6 | Release workflow and v0.1.0 | todo |

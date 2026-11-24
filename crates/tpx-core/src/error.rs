@@ -129,7 +129,13 @@ mod tests {
                 (502, "upstream_response_invalid"),
             ]
         );
+        assert_eq!(
+            ErrorCode::ResolverUnavailable.message(),
+            "tenant resolution is unavailable, retry later"
+        );
+        let mut seen = std::collections::BTreeSet::new();
         for c in ErrorCode::ALL {
+            assert!(seen.insert(c.message()), "{c} shares its message");
             assert!(!c.message().is_empty());
             assert!(!c.message().contains('"') && !c.message().contains('\\'));
             assert_eq!(c.to_string(), c.as_str());

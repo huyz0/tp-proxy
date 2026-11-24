@@ -145,7 +145,7 @@ mod tests {
         let m = "[package]\nname = \"pkg\"\n\n[[bin]]\nname = \"a\"\npath = \"x\"\n\n[dependencies]\nname = \"no\"\n[[bin]]\nname=\"b\"\n";
         assert_eq!(targets(m), ["a", "b"]);
         let real = targets(&read(&workspace_root().join("fuzz/Cargo.toml")).unwrap());
-        assert_eq!(real, ["scan_any", "scan_roundtrip"]);
+        assert_eq!(real, ["scan_any", "scan_roundtrip", "route_classify"]);
     }
 
     #[test]

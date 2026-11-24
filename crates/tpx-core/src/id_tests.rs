@@ -46,6 +46,7 @@ fn tenant_rules() {
     let reason = |s: &str| TenantId::parse(s).unwrap_err().reason;
     assert_eq!(reason(""), IdReason::Empty);
     assert_eq!(reason(&"t".repeat(257)), IdReason::TooLong);
+    assert!(TenantId::parse(&"t".repeat(TENANT_MAX)).is_ok());
     assert_eq!(reason("a b"), IdReason::InvalidByte);
     assert_eq!(reason("a\r\nb"), IdReason::InvalidByte);
     assert_eq!(TenantId::KIND, IdKind::Tenant);

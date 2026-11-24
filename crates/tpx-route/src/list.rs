@@ -153,6 +153,22 @@ mod tests {
     }
 
     #[test]
+    fn an_encoded_prefix_key_is_recognised_as_the_prefix() {
+        for q in ["pr%65fix=foo", "%70%72%65%66%69%78=foo", "prefi%78=foo"] {
+            assert_eq!(
+                scope_list_query(Some(q), &tenant()),
+                "prefix=t_acme__foo",
+                "{q}"
+            );
+        }
+        // Not the key `prefix`: kept as an ordinary parameter.
+        assert_eq!(
+            scope_list_query(Some("pr%6Afix=foo"), &tenant()),
+            "prefix=t_acme__&pr%6Afix=foo"
+        );
+    }
+
+    #[test]
     fn no_client_prefix_still_scopes() {
         assert_eq!(scope_list_query(None, &tenant()), "prefix=t_acme__");
         assert_eq!(scope_list_query(Some(""), &tenant()), "prefix=t_acme__");
