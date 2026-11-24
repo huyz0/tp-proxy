@@ -1,0 +1,68 @@
+# P02 spec: mock turbopuffer, minifugu image, Docker test harness
+
+Source: [docs/plan/phases/P02-mocks-and-test-harness.md](../../plan/phases/P02-mocks-and-test-harness.md).
+
+## Problem
+
+Every phase from P07 on proves behaviour by sending requests through Envoy and
+checking what reached "turbopuffer". There is no turbopuffer account in
+development, so without a strict emulator (minifugu), a lenient recording mock,
+and helpers that start them in Docker, each later phase would invent its own
+harness, and none of them would agree on what turbopuffer does.
+
+## Scope
+
+In:
+
+- `tpx-mock-tpuf`: every route in the route table, in-memory namespaces,
+  request bodies validated against the checked-in `openapi.yml`, encryption
+  semantics with a configurable context field, `GET /_mock/requests`,
+  prefix-driven faults, fixed latency (`MOCK_LATENCY_MS`).
+- `xtask images minifugu` (`tpx-minifugu:0.2.2`) and `xtask images mock-tpuf`
+  (`tpx-mock-tpuf:dev`).
+- `tpx-testkit`: container helpers for Envoy (bootstrap plus optional module
+  image), minifugu, the mock and Redpanda, with readiness waits, and
+  `TpufClient`, a thin reqwest client for the turbopuffer API.
+- `xtask e2e [tier]`, which refuses to pass without Docker, and the CI job that
+  runs it.
+- `deploy/compose/docker-compose.yml`.
+
+Out:
+
+- `FakeClock`, `FakeActions` and `InMemoryProducer`. The plan listed them here,
+  but each fakes a trait another phase defines: `Clock` (P03.2, which already
+  ships `FakeClock` beside it in `tpx-core`), `EnvoyActions` (P07.1) and the
+  bridge `Producer` (P09). A fake written before its trait is a guess at a
+  contract, so each lands with its trait. The phase files are amended.
+- Vector and full-text ranking in the mock. Queries rank by `id` or by an
+  attribute; any other `rank_by` falls back to `id` ascending.
+- Conditional writes (`upsert_condition`, `patch_condition`,
+  `delete_condition`) and `group_by`: the mock answers 400
+  `mock_unsupported` rather than ignore them silently.
+
+## Acceptance criteria
+
+- **P02-AC1** Given the mock, when a write with an unknown top-level field arrives, then it succeeds (lenient like turbopuffer); given minifugu, then 422.
+- **P02-AC2** Given a request that violates the OpenAPI schema, when it reaches the mock, then the mock answers 400 with `spec_violation` and records it.
+- **P02-AC3** Given a first write with key K and context C, when a second write sends key K2 or context C2, then the mock answers 400; metadata shows K and C.
+- **P02-AC4** Given namespace `fault-429-x`, when any request targets it, then the mock answers 429.
+- **P02-AC5** Given `MOCK_LATENCY_MS=5`, when 100 queries run, then p50 is between 5 and 6 ms.
+
+## Decisions made while building
+
+- Validation runs the real `openapi.yml` through a JSON Schema 2020-12
+  validator (OpenAPI 3.1 schemas are JSON Schema), so the mock checks what the
+  spec says rather than a hand-copied subset of it. The spec does not close
+  `Write`, which is why unknown top-level fields pass (P02-AC1).
+- The spec now carries `encryption_context` in `Encryption`. The mock's
+  context field is still configurable (`MOCK_CONTEXT_FIELD`, default
+  `encryption_context`), matching the filter config (ADR 0008).
+- The mock image is a static musl binary on `scratch`, built on the host, so
+  building it needs no network inside Docker. minifugu needs Rust 1.98, newer
+  than the pinned toolchain, so its image is built inside `rust:1.98.0`.
+- Base images come from `mirror.gcr.io`, Google's Docker Hub mirror, because
+  anonymous Docker Hub pulls hit rate limits on shared runners.
+
+## Open questions
+
+None blocking.
