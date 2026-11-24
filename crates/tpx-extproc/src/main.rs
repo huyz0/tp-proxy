@@ -31,7 +31,8 @@ async fn run(args: Args) -> Result<(), String> {
 fn main() -> ExitCode {
     let go = || -> Result<(), String> {
         let args = Args::parse(std::env::args().skip(1))?;
-        let threads = read_config(args.config.as_deref())?.runtime_threads;
+        let available = std::thread::available_parallelism().ok().map(usize::from);
+        let threads = args.worker_threads(available);
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(threads)
             .thread_name("tpx-extproc")

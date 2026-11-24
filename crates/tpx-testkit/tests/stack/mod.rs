@@ -84,6 +84,17 @@ pub async fn up(test: &str, plain: bool) -> Stack {
 
 /// Start the stack on `backend`.
 pub async fn up_with(backend: Backend, test: &str, plain: bool) -> Stack {
+    up_configured(backend, test, plain, true).await
+}
+
+/// Start the stack on the `TPX_BACKEND` backend with the decision header
+/// off, as a deploy runs by default: on ext_proc the header costs a second
+/// round trip per request, so latency is measured without it.
+pub async fn up_for_latency(test: &str, plain: bool) -> Stack {
+    up_configured(Backend::from_env(), test, plain, false).await
+}
+
+async fn up_configured(backend: Backend, test: &str, plain: bool, decision: bool) -> Stack {
     let net = Network::create(test).await.unwrap();
     let mock = start(mock_tpuf(), &net).await.unwrap();
     let minifugu = start(minifugu(), &net).await.unwrap();
@@ -102,7 +113,7 @@ pub async fn up_with(backend: Backend, test: &str, plain: bool) -> Stack {
         },
     ];
     let config = format!(
-        r#"{{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":1000,"decision_header":true,"credential_files":{{"tpuf-local":"{KEY_FILE}"}}}}"#
+        r#"{{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":1000,"decision_header":{decision},"credential_files":{{"tpuf-local":"{KEY_FILE}"}}}}"#
     );
     let plain_to = plain.then_some((10001, mock_addr.as_str()));
     let (mut svc, extproc) = data_plane(backend, &net, &regions, &config, plain_to).await;

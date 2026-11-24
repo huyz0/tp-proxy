@@ -114,7 +114,7 @@ pub(crate) fn local_reply(reply: &LocalReply) -> ImmediateResponse {
 /// the body. A mapped route (list, metadata) sends its response headers and
 /// its whole response body. With the decision header on, every routed
 /// request sends its response headers. Nothing else is asked for, so a
-/// query costs one round trip.
+/// query costs one round trip (two with the decision header).
 #[must_use]
 pub fn mode_for(route: Option<Route>, decision_header: bool) -> Option<ProcessingMode> {
     let route = route?;

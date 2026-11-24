@@ -82,7 +82,17 @@ async fn p11_ac3_region_b_reaches_cluster_b_through_ext_proc() {
         )
         .await;
     assert_eq!(b.status, 200, "{:?}", b.body);
-    assert_eq!(received(&s, "t_region-b-x__o").await.len(), 1);
+    let rec = received(&s, "t_region-b-x__o").await;
+    assert_eq!(rec.len(), 1);
+    // The credential header the service sets never leaves Envoy (ADR 0026).
+    let names: Vec<&str> = rec[0]["headers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h[0].as_str())
+        .collect();
+    assert!(names.contains(&"authorization"), "{names:?}");
+    assert!(!names.contains(&"x-tpx-credential"), "{names:?}");
     let local = s
         .call(
             "POST",

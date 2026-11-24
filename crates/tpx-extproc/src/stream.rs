@@ -207,7 +207,10 @@ impl<R: Resolver + 'static> Stream<R> {
         }
     }
 
-    /// The current chunk is held by Envoy, behind any held before it.
+    /// The current chunk is held by Envoy, behind any held before it. A
+    /// hold lasts only while a copy source resolves, and Envoy's per-stream
+    /// buffer limit bounds what it sends meanwhile; the replacement it
+    /// may become must fit in `MAX_MESSAGE`, so that limit stays under it.
     fn hold_received(&mut self) {
         let chunk = std::mem::take(&mut self.a.received);
         let held = &mut self.a.buffered;
@@ -260,8 +263,9 @@ impl<R: Resolver + 'static> Stream<R> {
     }
 
     /// The whole response body (the mode buffers it): mapped, passed, or
-    /// replaced by the brain's error reply, which ext_proc can only send
-    /// as an immediate response because `:status` cannot be mutated.
+    /// replaced by the brain's error reply, sent as an immediate response:
+    /// the way the ext_proc API documents for overriding `:status`. It
+    /// carries the headers the brain set, not the upstream's others.
     fn response_body(&mut self, body: Vec<u8>) -> ProcessingResponse {
         self.a.response_body = body;
         self.a.response_out = None;

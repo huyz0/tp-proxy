@@ -74,10 +74,14 @@ Out:
   so `:path` goes out only when it changes, and every value is sent as
   `raw_value` with `OVERWRITE_IF_EXISTS_OR_ADD` (envoy-osproxy's lessons).
 - **A 502 built in the response body phase is an immediate response.**
-  The module rewrites `:status` on the upstream's response (ADR 0023).
-  ext_proc's header mutation cannot change `:status`, so the adapter turns
-  the brain's replacement into an `ImmediateResponse` with the same status,
-  body and headers, the decision header included.
+  The module rewrites `:status` on the upstream's response (ADR 0023) and
+  keeps its other headers. The adapter instead turns the brain's
+  replacement into an `ImmediateResponse` with the brain's status, body
+  and the response headers the brain set (the decision header included);
+  the upstream's other response headers are not kept. This is a choice:
+  Envoy may accept a `:status` mutation from a processor, but an immediate
+  response is the one way the ext_proc API documents for overriding it, and
+  this reply only answers an upstream body the proxy could not map.
 - **The response body is whole.** BUFFERED mode sends the whole body in one
   message even when trailers follow, so the adapter hands it to the brain
   as the end of the stream and asks for no response trailers.
@@ -88,25 +92,40 @@ Out:
   `GET /metrics` (default port 9902), so one dashboard reads either
   backend. The cache gauges are read when scraped, not once a second.
 - **One config for both backends.** The binary reads the module's filter
-  config JSON from `--config`; `runtime_threads` sizes the service's
-  runtime, which here runs every stream rather than only resolves.
+  config JSON from `--config`. Its `runtime_threads` sizes only the
+  module's resolve runtime: here one runtime runs every stream, so
+  `--threads` sizes it, by default one per available CPU, since in a
+  deploy the service has its own CPUs rather than sharing Envoy's worker.
 
 ## Measured: the backend comparison
 
 The `perf` tier's three-leg method on each backend, 2,000 interleaved cache
-hits per leg on this sandbox (one Docker host, 2026-11-24). The two runs are
-separate stacks, so compare each brain with its own Envoy-alone leg:
+hits per leg, decision header off (the deploy default; on ext_proc it adds
+a round trip), on this sandbox's shared four-CPU Docker host, 2026-11-24,
+from the passing `cargo xtask gate P11` run. The two runs are separate
+stacks, so compare each brain with its own Envoy-alone leg:
 
 | Backend | Envoy alone p50 / p99 | With the brain p50 / p99 | Added p50 / p99 |
 | --- | --- | --- | --- |
-| module | 703 / 1,762 us | 739 / 2,011 us | 36 / 249 us |
-| ext_proc | 818 / 2,166 us | 1,321 / 3,507 us | 503 / 1,341 us |
+| module | 734 / 1,461 us | 757 / 1,564 us | 23 / 103 us |
+| ext_proc (4 threads) | 1,025 / 2,036 us | 1,607 / 3,997 us | 582 / 1,961 us |
 
-ext_proc costs about half a millisecond more per request than the module:
-a gRPC stream over a Unix socket per request, and one round trip per
+Earlier runs on the same host: ext_proc with one runtime thread and the
+decision header off added 324 / 932 us; with the header on, 503 / 1,341
+us. The service, Envoy, the mock and the test share four CPUs here, so
+ext_proc's figures swing by a few hundred microseconds between runs.
+
+ext_proc costs roughly half a millisecond more per request than the
+module: a gRPC stream over a Unix socket per request, and a round trip per
 message Envoy sends. That is the price of crash isolation and an
-independent deploy; the module stays the default and the one with a
-latency budget (`ThreeLeg`). The gate records the comparison
+independent deploy. The module stays the default and the one with a
+latency budget (`ThreeLeg`); the gate records the comparison
 (`Check::BackendComparison`) rather than budgeting ext_proc. P12 can
-profile the service's share (the musl allocator, the single runtime thread,
-tonic's per-stream setup) before deciding whether ext_proc gets a budget.
+profile the service's share (the musl allocator, the thread count, tonic's
+per-stream setup) on a quiet host before deciding whether ext_proc gets a
+budget.
+
+The `perf` tier now runs its tests one at a time (`--test-threads=1`): run
+side by side, the 10 MiB stream and the three-leg loop loaded P07-AC6's
+storm past its margin on ext_proc, though AC6 passed every time it ran
+alone, with 1, 2 or 4 service threads.

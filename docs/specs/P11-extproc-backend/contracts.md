@@ -51,7 +51,7 @@ Every field is set: `DEFAULT` in an override reads as `SEND` for headers.
 | `Watermark` on a body chunk | no answer until `continue_decoding`; then one answer per held message, in order |
 | `replace_request_body(Received)` | `body_mutation.body` for that chunk |
 | `replace_request_body(Buffered)` | the whole held body in the first held chunk's answer, `clear_body` in the rest |
-| response `:status` set in the body phase | `ImmediateResponse` with every response header set so far |
+| response `:status` set in the body phase | `ImmediateResponse` with every response header the brain set; the upstream's other headers are dropped |
 
 The binary: `tpx-extproc [--config FILE] [--socket PATH] [--metrics-addr HOST:PORT]`,
 defaults `/run/tpx/extproc.sock` and `0.0.0.0:9902`. `--config` is the

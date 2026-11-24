@@ -40,15 +40,19 @@ and how a 502 built after the response headers is sent.
   `Notify` the stream's task selects on beside Envoy's next message. The
   ext_proc filter's `message_timeout` is set above the resolver deadline.
 - **Phases are asked for per request.** The configured mode is request
-  headers only, so a query costs one round trip. The headers answer carries
+  headers only, so a query costs one round trip (two with the decision
+  header on, which asks for the response headers). The headers answer carries
   a `mode_override` for what the route needs (`STREAMED` request body and
   trailers for a scanned route; response headers and a `BUFFERED` response
   body for list and metadata; response headers for the decision header),
   and the filter's `allowed_override_modes` lists exactly those.
 - **A 502 built in the response body phase is an immediate response.**
-  ext_proc header mutations cannot change `:status`, so when the brain
-  replaces an unmappable list or metadata body (ADR 0023) the service sends
-  an `ImmediateResponse` with the brain's status, body and response headers.
+  When the brain replaces an unmappable list or metadata body (ADR 0023)
+  the service sends an `ImmediateResponse` with the brain's status, body
+  and the response headers the brain set; the upstream's other headers are
+  dropped. The ext_proc API documents an immediate response as the way to
+  override `:status`, so that is the one used, though Envoy may also accept
+  a `:status` mutation.
 - **A failed service fails the request.** `failure_mode_allow: false`: a
   request that cannot reach the service is 500, never forwarded unrewritten.
 

@@ -14,7 +14,7 @@ mod stack;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use stack::{Backend, CLIENT_TOKEN, up};
+use stack::{Backend, CLIENT_TOKEN, up, up_for_latency};
 
 async fn query(
     http: &reqwest::Client,
@@ -218,7 +218,7 @@ fn percentile(sorted: &[Duration], p: usize) -> u64 {
 #[ignore = "docker: cargo xtask e2e perf"]
 async fn three_leg_latency_of_a_cache_hit_is_recorded() {
     const N: usize = 2000;
-    let s = up("legs", true).await;
+    let s = up_for_latency("legs", true).await;
     let (leg, file) = match s.backend {
         Backend::Module => ("module", "three-leg.json"),
         Backend::ExtProc => ("extproc", "three-leg-extproc.json"),

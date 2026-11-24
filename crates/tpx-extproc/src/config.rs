@@ -2,8 +2,9 @@
 //!
 //! The filter config is the module's own JSON (`tpx_filter::FilterConfig`),
 //! read from a file rather than from Envoy's `filter_config`, so one
-//! config serves either backend. `runtime_threads` sizes the service's
-//! runtime here, which runs every stream rather than only resolves.
+//! config serves either backend. Its `runtime_threads` sizes only the
+//! module's resolve runtime; here one runtime runs every stream, so
+//! `--threads` sizes it, by default to every CPU the process may use.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use tpx_filter::FilterConfig;
 
 /// The usage line.
 pub const USAGE: &str =
-    "usage: tpx-extproc [--config FILE] [--socket PATH] [--metrics-addr HOST:PORT]";
+    "usage: tpx-extproc [--config FILE] [--socket PATH] [--metrics-addr HOST:PORT] [--threads N]";
 
 /// Where the service listens unless told otherwise, beside the resolver.
 pub const DEFAULT_SOCKET: &str = "/run/tpx/extproc.sock";
@@ -29,6 +30,17 @@ pub struct Args {
     pub socket: PathBuf,
     /// Where `GET /metrics` is answered.
     pub metrics_addr: String,
+    /// Runtime worker threads; `None` means one per available CPU.
+    pub threads: Option<usize>,
+}
+
+impl Args {
+    /// The runtime's worker threads: `--threads`, or one per CPU the
+    /// process may use (`available`, the OS's answer, when it has one).
+    #[must_use]
+    pub fn worker_threads(&self, available: Option<usize>) -> usize {
+        self.threads.or(available).unwrap_or(1)
+    }
 }
 
 impl Args {
@@ -43,6 +55,7 @@ impl Args {
             config: None,
             socket: DEFAULT_SOCKET.into(),
             metrics_addr: DEFAULT_METRICS_ADDR.into(),
+            threads: None,
         };
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
@@ -54,6 +67,13 @@ impl Args {
                 "--config" => out.config = Some(value()?.into()),
                 "--socket" => out.socket = value()?.into(),
                 "--metrics-addr" => out.metrics_addr = value()?,
+                "--threads" => {
+                    let v = value()?;
+                    match v.parse::<usize>() {
+                        Ok(n) if n > 0 => out.threads = Some(n),
+                        _ => return Err(format!("--threads {v:?}: a count above 0\n{USAGE}")),
+                    }
+                }
                 _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
             }
         }
@@ -135,6 +155,18 @@ mod tests {
         assert!(e.contains("--nope") && e.contains("usage"), "{e}");
         let e = args(&["--socket"]).unwrap_err();
         assert!(e.contains("needs a value") && e.contains("usage"), "{e}");
+        for bad in ["0", "many"] {
+            let e = args(&["--threads", bad]).unwrap_err();
+            assert!(e.contains("above 0"), "{e}");
+        }
+    }
+
+    #[test]
+    fn threads_default_to_every_available_cpu() {
+        let a = args(&[]).unwrap();
+        assert_eq!((a.worker_threads(Some(4)), a.worker_threads(None)), (4, 1));
+        let a = args(&["--threads", "2"]).unwrap();
+        assert_eq!(a.worker_threads(Some(4)), 2);
     }
 
     #[test]
