@@ -43,16 +43,9 @@ pub(crate) const UPSTREAM_KEY: &str = "tpuf-upstream-key";
 
 /// Settings that hold a key for the mock's `tpuf-local` and for `k`.
 pub(crate) fn settings() -> Settings {
-    let mut s = crate::FilterConfig::default().settings(
-        [
-            (
-                "tpuf-local".to_owned(),
-                SecretString::from(UPSTREAM_KEY.to_owned()),
-            ),
-            ("k".to_owned(), SecretString::from("key-k".to_owned())),
-        ]
-        .into(),
-    );
+    let key = |r: &str, k: &str| (r.to_owned(), SecretString::from(k.to_owned()));
+    let keys = [key("tpuf-local", UPSTREAM_KEY), key("k", "key-k")];
+    let mut s = crate::FilterConfig::default().settings(keys.into());
     s.strip.push("x-api-key".into());
     s
 }
@@ -81,7 +74,10 @@ pub(crate) async fn send<R: Resolver + 'static>(rig: &Rig<R>, a: &mut FakeAction
     f
 }
 
+/// The local reply's status. Also checks the reply was the last call: from a
+/// resumed callback Envoy may free the filter inside it.
 pub(crate) fn replied(a: &FakeActions) -> Option<u16> {
+    assert_eq!(a.after_reply, [""; 0], "called after the reply");
     a.local_reply.map(|r| r.status)
 }
 

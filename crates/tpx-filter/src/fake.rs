@@ -38,6 +38,11 @@ pub struct FakeActions {
     pub response_body: Vec<u8>,
     /// Every metric event, in order.
     pub metrics: Vec<Metric>,
+    /// Request-side calls made after the local reply. Envoy may free the
+    /// filter inside `send_local_reply` when it is sent from a resumed
+    /// callback, so the reply must be the callback's last call; a test
+    /// asserts this stays empty.
+    pub after_reply: Vec<&'static str>,
 }
 
 impl FakeActions {
@@ -83,6 +88,12 @@ impl FakeActions {
         self.response_body = body.to_vec();
     }
 
+    fn mark(&mut self, call: &'static str) {
+        if self.local_reply.is_some() {
+            self.after_reply.push(call);
+        }
+    }
+
     /// How often a resumer fired.
     #[must_use]
     pub fn resumes(&self) -> usize {
@@ -105,31 +116,38 @@ impl EnvoyActions for FakeActions {
     }
 
     fn set_request_header(&mut self, name: &str, value: &[u8]) {
+        self.mark("set_request_header");
         self.remove_request_header(name);
         self.request.push((name.to_owned(), value.to_vec()));
     }
 
     fn remove_request_header(&mut self, name: &str) {
+        self.mark("remove_request_header");
         self.request.retain(|(n, _)| n != name);
     }
 
     fn set_filter_state(&mut self, key: &str, value: &[u8]) {
+        self.mark("set_filter_state");
         self.filter_state.insert(key.to_owned(), value.to_vec());
     }
 
     fn clear_route_cache(&mut self) {
+        self.mark("clear_route_cache");
         self.route_cache_clears += 1;
     }
 
     fn send_local_reply(&mut self, reply: LocalReply) {
+        self.mark("send_local_reply");
         self.local_reply = Some(reply);
     }
 
     fn continue_decoding(&mut self) {
+        self.mark("continue_decoding");
         self.continued += 1;
     }
 
     fn resumer(&mut self) -> Box<dyn Resume> {
+        self.mark("resumer");
         Box::new(FakeResume(Arc::clone(&self.resumed)))
     }
 
@@ -162,6 +180,7 @@ impl EnvoyActions for FakeActions {
     }
 
     fn metric(&mut self, metric: Metric) {
+        self.mark("metric");
         self.metrics.push(metric);
     }
 }
@@ -179,6 +198,7 @@ impl fmt::Debug for FakeActions {
             )
             .field("local_reply", &self.local_reply.map(|r| r.status))
             .field("continued", &self.continued)
+            .field("after_reply", &self.after_reply)
             .finish_non_exhaustive()
     }
 }

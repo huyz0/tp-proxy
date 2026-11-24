@@ -28,6 +28,18 @@ pub const TIERS: &[Tier] = &[
         test: "mocks",
     },
     Tier {
+        name: "read",
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "read",
+    },
+    Tier {
+        name: "perf",
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "perf",
+    },
+    Tier {
         name: "capture",
         images: &[],
         package: "tpx-testkit",
@@ -184,9 +196,9 @@ mod tests {
         };
         let err = run(&["capture"], &env).unwrap_err();
         assert_eq!(err, "e2e capture: 1 test failed");
-        let err = run(&["read"], &env).unwrap_err();
+        let err = run(&["nope"], &env).unwrap_err();
         assert!(
-            err.contains("unknown tier `read`") && err.contains("mocks, capture"),
+            err.contains("unknown tier `nope`") && err.contains("mocks, read, perf, capture"),
             "{err}"
         );
         let env = Env {
@@ -208,7 +220,11 @@ mod tests {
                 .join(format!("{}.rs", t.test));
             assert!(file.is_file(), "{}", file.display());
             for i in t.images {
-                assert!(crate::images::SERVICES.iter().any(|s| s.name == *i), "{i}");
+                assert!(
+                    crate::images::find(i).is_ok()
+                        || crate::images::SERVICES.iter().any(|s| s.name == *i),
+                    "{i}"
+                );
             }
         }
     }

@@ -176,18 +176,21 @@ impl<R: Resolver + 'static> Filter<R> {
         }
     }
 
+    /// Answer locally. The reply is the last call: sent outside a filter
+    /// callback (from `on_scheduled`), it can end the stream and free this
+    /// filter before it returns, so nothing may touch `self` or Envoy after.
     fn reply(
         &mut self,
         a: &mut impl EnvoyActions,
         route: Option<Route>,
         code: ErrorCode,
     ) -> HeadersStatus {
-        a.send_local_reply(local_reply(code));
+        self.state = State::Done;
         a.metric(Metric::Request {
             route,
             outcome: Outcome::Replied(code),
         });
-        self.state = State::Done;
+        a.send_local_reply(local_reply(code));
         HeadersStatus::Stop
     }
 
@@ -258,13 +261,21 @@ impl<R: Resolver + 'static> Filter<R> {
             self.reply(a, None, ErrorCode::RouteNotSupported);
             return;
         };
-        let status = match answer.try_recv() {
-            Ok(Ok(grant)) => self.route(a, &headers, &c, grant, CacheResult::Miss),
-            Ok(Err(e)) => self.reply(a, Some(c.route), e.code()),
-            Err(_) => self.reply(a, Some(c.route), ErrorCode::ResolverUnavailable),
-        };
-        if status == HeadersStatus::Continue {
-            a.continue_decoding();
+        // Each arm's last call may end the stream (see `reply`), so nothing
+        // follows it.
+        match answer.try_recv() {
+            Ok(Ok(grant)) => {
+                if self.route(a, &headers, &c, grant, CacheResult::Miss) == HeadersStatus::Continue
+                {
+                    a.continue_decoding();
+                }
+            }
+            Ok(Err(e)) => {
+                self.reply(a, Some(c.route), e.code());
+            }
+            Err(_) => {
+                self.reply(a, Some(c.route), ErrorCode::ResolverUnavailable);
+            }
         }
     }
 

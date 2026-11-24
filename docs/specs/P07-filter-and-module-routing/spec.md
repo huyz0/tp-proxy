@@ -44,15 +44,15 @@ Out:
 `xtask trace` runs on every commit, so a criterion is declared (bold id) in
 the commit that adds its test; until then it is marked pending.
 
-- P07-AC1 (pending) Given tenant `acme` and logical `orders`, when the client queries `/v2/namespaces/orders/query` through Envoy, then minifugu receives `/v2/namespaces/t_acme__orders/query` and the client gets its rows.
-- P07-AC2 (pending) Given the client's `authorization: Bearer client-token`, when the request reaches the mock, then the mock sees the upstream key and never `client-token`.
-- P07-AC3 (pending) Given tenants `acme` and `globex`, when `globex` targets `orders`, then it reaches `t_globex__orders`, never `t_acme__orders`; list for `globex` never shows `acme` namespaces.
-- P07-AC4 (pending) Given an unknown route, when sent, then 404 `route_not_supported` and nothing reaches upstream.
-- P07-AC5 (pending) Given `x-tenant: refuse-x`, then 403 `tenant_refused`; given `boom-x` with no cached grant, then 503 `resolver_unavailable`.
-- P07-AC6 (pending) Given a resolver that takes 30 ms, when 100 requests for new tenants run on a one-worker Envoy, then cached-tenant requests interleaved with them complete in under 2 ms each (the worker is never blocked).
-- P07-AC7 (pending) Given region `b` in the grant, when routed, then the request reaches cluster `b`.
+- **P07-AC1** Given tenant `acme` and logical `orders`, when the client queries `/v2/namespaces/orders/query` through Envoy, then minifugu receives `/v2/namespaces/t_acme__orders/query` and the client gets its rows.
+- **P07-AC2** Given the client's `authorization: Bearer client-token`, when the request reaches the mock, then the mock sees the upstream key and never `client-token`.
+- **P07-AC3** Given tenants `acme` and `globex`, when `globex` targets `orders`, then it reaches `t_globex__orders`, never `t_acme__orders`; list for `globex` never shows `acme` namespaces.
+- **P07-AC4** Given an unknown route, when sent, then 404 `route_not_supported` and nothing reaches upstream.
+- **P07-AC5** Given `x-tenant: refuse-x`, then 403 `tenant_refused`; given `boom-x` with no cached grant, then 503 `resolver_unavailable`.
+- **P07-AC6** Given a resolver that takes 30 ms, when 100 requests for new tenants run on a one-worker Envoy, then cached-tenant requests interleaved with them complete in under 2 ms each (the worker is never blocked). ADR 0024 says how the 2 ms is measured: as added time against a quiet run of the same loop.
+- **P07-AC7** Given region `b` in the grant, when routed, then the request reaches cluster `b`.
 - P07-AC8 (pending) Given a cache hit, when benchmarked, then instructions and allocations are within the recorded budget.
-- P07-AC9 (pending) Given a query response of 10 MiB, when it passes the module, then it is not buffered (Envoy memory stays under 4 MiB above baseline).
+- **P07-AC9** Given a query response of 10 MiB, when it passes the module, then it is not buffered (Envoy memory stays under 4 MiB above baseline).
 
 ## Decisions made while building
 
@@ -74,3 +74,16 @@ the commit that adds its test; until then it is marked pending.
   in the access log.
 - **`authorization` is always removed**, then every `credential_headers`
   entry.
+- **A local reply is the callback's last call.** Sent from `on_scheduled`
+  (a resumed miss), `send_local_reply` may finish the stream and free the
+  filter before it returns; the first Docker run segfaulted recording the
+  metric after it. `Filter::reply` sets its state and records its metric
+  first, and `FakeActions` records any request-side call made after the
+  reply, which every test that checks a reply asserts is empty.
+- **The test clusters speak HTTP/1.1; the deployed ones TLS and HTTP/2.**
+  The mock turbopuffer serves HTTP/1.1 only, so the Docker tiers' generated
+  bootstrap uses plain h1 clusters; `deploy/envoy/module.yaml` uses TLS with
+  `h2` for real regions. Both come from `tpx_testkit::module_bootstrap`.
+- **The mock resolver gains `region-<r>-`.** A tenant prefixed
+  `region-b-` gets region `b`, so a test can reach the second cluster
+  (the mock) while plain tenants go to `local` (minifugu).
