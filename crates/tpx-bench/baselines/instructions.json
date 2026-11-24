@@ -1,14 +1,16 @@
 {
   "cases": {
-    "classify_list": 162,
+    "cache_hit": 4824,
+    "cache_miss": 8614,
+    "classify_list": 163,
     "classify_poll_operation": 723,
-    "classify_query": 508,
+    "classify_query": 496,
     "classify_unknown": 414,
-    "rewrite_list": 2105,
-    "rewrite_query": 398,
-    "scan_body_1kib": 5706,
+    "rewrite_list": 2108,
+    "rewrite_query": 399,
+    "scan_body_1kib": 5707,
     "scan_body_1kib_insert": 7466,
-    "scan_copy_rewrite": 9108,
+    "scan_copy_rewrite": 8999,
     "scan_text_per_kib": 12001,
     "scan_vectors_per_kib": 4188
   },

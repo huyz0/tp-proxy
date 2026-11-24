@@ -57,6 +57,10 @@ http-body-util = "0.1"
 tokio-stream = { version = "0.1", default-features = false }
 tempfile = "3"
 
+# Cache fingerprints (P06). A digest, not wire crypto: crypto-free allows it
+# (docs/standards/security.md).
+sha2 = { version = "0.10", default-features = false }
+
 # A panic in the dynamic module crashes an Envoy worker, so library code is
 # panic-free and every crate opts in with `[lints] workspace = true`.
 [workspace.lints.rust]

@@ -10,14 +10,24 @@ use std::cell::RefCell;
 use std::hint::black_box;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
-use tpx_core::{ListPrefix, LogicalNamespaceRef, PhysicalNamespace, Route};
+use tpx_cache::{Cache, CacheConfig, Lookup};
+use tpx_core::{
+    Credential, FakeClock, Grant, Header, KeyHeaders, ListPrefix, LogicalNamespace,
+    LogicalNamespaceRef, Permissions, PhysicalNamespace, Region, Resolved, Route, SecretBytes,
+    TenantId,
+};
 use tpx_json::{NoSources, Rules, Scanner};
 use tpx_route::{classify, rewrite_list_path, rewrite_path};
 
 struct Inputs {
     physical: PhysicalNamespace,
     prefix: ListPrefix,
+    cache: Cache,
+    /// Request headers as the filter would see them: the tenant header the
+    /// resolver keys on, a bearer token and a per-request id.
+    headers: Vec<Header>,
     rules: Arc<Rules>,
     /// A scanner inside `upsert_rows`, fed [`Inputs::vectors`] or
     /// [`Inputs::text`] one KiB at a time: the steady state of a large write.
@@ -26,6 +36,35 @@ struct Inputs {
     text: Vec<u8>,
     /// A whole 1 KiB write body.
     body: Vec<u8>,
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header {
+        name: name.into(),
+        value: SecretBytes::from(value.as_bytes()),
+    }
+}
+
+/// A cache holding one tenant's grant for `orders`, keyed on `x-tenant`.
+fn warm_cache(physical: &PhysicalNamespace, headers: &[Header]) -> Option<Cache> {
+    let cache = Cache::new(CacheConfig::default(), Arc::new(FakeClock::new()));
+    let resolved = Resolved {
+        tenant: TenantId::parse("acme").ok()?,
+        key_headers: KeyHeaders::new(["x-tenant"]).ok()?,
+        fingerprint_ttl: Duration::from_mins(1),
+        grant: Grant {
+            physical_namespace: Some(physical.clone()),
+            list_prefix: Some(ListPrefix::parse("t_acme__").ok()?),
+            region: Region::parse("local").ok()?,
+            upstream: Credential::SecretRef("tpuf".to_owned()),
+            kms: None,
+            permissions: Permissions::ALL,
+            ttl: Duration::from_mins(1),
+        },
+    };
+    let ns = LogicalNamespace::parse("orders").ok()?;
+    cache.insert(headers, Some(ns), resolved);
+    Some(cache)
 }
 
 /// The encryption member P08 will insert, at its realistic size.
@@ -142,6 +181,20 @@ const CASES: &[Case] = &[
             black_box(&i.physical),
         ));
     }),
+    // The hit path P07 runs on the worker: digest the key headers, find
+    // the fingerprint, find the grant.
+    ("cache_hit", |i| {
+        let ns = LogicalNamespaceRef::parse(black_box("orders")).ok();
+        let hit = i.cache.lookup(ns, black_box(i.headers.as_slice()));
+        assert!(matches!(hit, Lookup::Fresh(_)));
+        black_box(hit);
+    }),
+    ("cache_miss", |i| {
+        let ns = LogicalNamespaceRef::parse(black_box("users")).ok();
+        let miss = i.cache.lookup(ns, black_box(i.headers.as_slice()));
+        assert!(matches!(miss, Lookup::Miss));
+        black_box(miss);
+    }),
     ("rewrite_list", |i| {
         black_box(rewrite_list_path(
             black_box("/v1/namespaces?page_size=10&prefix=foo&cursor=c"),
@@ -159,6 +212,33 @@ const CASES: &[Case] = &[
     }),
 ];
 
+struct ScanInputs {
+    rules: Arc<Rules>,
+    rows: Scanner,
+    vectors: Vec<u8>,
+    text: Vec<u8>,
+    body: Vec<u8>,
+}
+
+/// The scanner cases' inputs, or `None` if the scanner refuses any of them.
+fn scan_inputs() -> Option<ScanInputs> {
+    let rules = Arc::new(Rules::turbopuffer_write());
+    let mut rows = Scanner::new(Arc::clone(&rules));
+    rows.feed(b"{\"upsert_rows\":[").ok()?;
+    let vectors = kib_of_rows(vector_row);
+    let mut body = b"{\"upsert_rows\":[".to_vec();
+    body.extend_from_slice(&vectors[..vectors.len() - 1]);
+    body.extend_from_slice(b"]}");
+    let text = kib_of_rows(text_row);
+    valid(&rules, &body, &[&vectors, &text]).then_some(ScanInputs {
+        rules,
+        rows,
+        vectors,
+        text,
+        body,
+    })
+}
+
 fn main() -> ExitCode {
     let (Ok(physical), Ok(prefix)) = (
         PhysicalNamespace::parse("t_acme__orders"),
@@ -166,28 +246,32 @@ fn main() -> ExitCode {
     ) else {
         return ExitCode::FAILURE;
     };
-    let rules = Arc::new(Rules::turbopuffer_write());
-    let mut rows = Scanner::new(Arc::clone(&rules));
-    if rows.feed(b"{\"upsert_rows\":[").is_err() {
+    let headers = vec![
+        header(":authority", "tpuf.internal"),
+        header(
+            "authorization",
+            "Bearer eyJhbGciOiJFUzI1NiJ9.payload.signature",
+        ),
+        header("x-request-id", "5b1f0c2e-8d3a-4e5f-9a7b-0c1d2e3f4a5b"),
+        header("x-tenant", "acme"),
+    ];
+    let Some(cache) = warm_cache(&physical, &headers) else {
         return ExitCode::FAILURE;
-    }
-    let vectors = kib_of_rows(vector_row);
-    let mut body = b"{\"upsert_rows\":[".to_vec();
-    body.extend_from_slice(&vectors[..vectors.len() - 1]);
-    body.extend_from_slice(b"]}");
-    let text = kib_of_rows(text_row);
-    if !valid(&rules, &body, &[&vectors, &text]) {
+    };
+    let Some(scan) = scan_inputs() else {
         eprintln!("instructions: the scanner refused a bench body");
         return ExitCode::FAILURE;
-    }
+    };
     let inputs = Inputs {
         physical,
         prefix,
-        rules,
-        rows: RefCell::new(rows),
-        text,
-        vectors,
-        body,
+        cache,
+        headers,
+        rules: scan.rules,
+        rows: RefCell::new(scan.rows),
+        text: scan.text,
+        vectors: scan.vectors,
+        body: scan.body,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
