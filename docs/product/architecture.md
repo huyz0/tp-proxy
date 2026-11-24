@@ -42,14 +42,16 @@ flowchart LR
    - Hit with a fresh or stale grant: continue on the worker (step 3). A stale
      grant schedules a background refresh.
    - Miss: return `StopIteration`, send the resolve on the module's runtime,
-     and resume through the SDK scheduler when it completes (P01 proves the
-     mechanism). Singleflight joins concurrent misses for the same key.
+     and resume through the SDK scheduler when it completes (ADR 0016). While
+     paused, the body phase returns `StopIterationAndWatermark`. Singleflight joins concurrent misses for the same key.
 2. **Resolve outcome.** Refused: 403 (cached negatively). Unavailable with no
    grant: 503 (not cached).
 3. **Rewrite.** Replace the namespace segment of `:path` with the physical
    namespace; for list, force `prefix` to the tenant's physical prefix. Remove
-   the client's `authorization` and any configured credential headers. Set the
-   upstream credential (mechanism fixed in P01, see D12). Set
+   the client's `authorization` and any configured credential headers. Put the
+   upstream credential in filter state, never in a header or dynamic metadata;
+   an upstream filter on the turbopuffer clusters turns it into `authorization`
+   (ADR 0018). Set
    `x-tpx-cluster: <region>` and clear the route cache so Envoy picks the
    region cluster. Set `x-tpx-tenant`, `x-tpx-logical-ns` and `x-tpx-physical-ns`
    for the access log and the mirror (never secrets).

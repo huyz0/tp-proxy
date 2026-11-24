@@ -10,6 +10,7 @@ mod commit_msg;
 mod coverage;
 mod crypto;
 mod gates;
+mod images;
 mod metadata;
 mod proc;
 mod sansio;
@@ -42,7 +43,9 @@ usage: cargo xtask <command>
   agent-hook <pre-edit|post-edit>
                       agent edit hooks; read the hook JSON on stdin
   bench               instruction counts for the hot-path cases, recorded
-  e2e | perf | fuzz | images | mutants
+  images <module|probe>
+                      build the module image (or the P01 probe image)
+  e2e | perf | fuzz | mutants
                       not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
@@ -50,7 +53,6 @@ usage: cargo xtask <command>
 /// Commands that exist so nobody wonders, each with the phase that builds it.
 const STUBS: &[(&str, &str)] = &[
     ("e2e", "P02 (Docker tiers)"),
-    ("images", "P01 (module image) and P02 (minifugu image)"),
     ("perf", "P07 (three-leg latency harness)"),
     ("fuzz", "P04 (tpx-json, then a tpx-route target)"),
     ("mutants", "P12"),
@@ -118,6 +120,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["tests-kept", "--base", base] => {
             tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
         }
+        ["images", name] => images::build(root, name),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;
             tests_kept_staged(root, file)
@@ -184,6 +187,8 @@ mod tests {
     #[test]
     fn stubs_fail_and_name_the_phase_that_builds_them() {
         let err = dispatch(Path::new("."), &["e2e", "read"]).unwrap_err();
+        assert!(err.contains("P02"), "{err}");
+        let err = dispatch(Path::new("."), &["images", "minifugu"]).unwrap_err();
         assert!(err.contains("P02"), "{err}");
         assert!(agent_hook_run(Path::new("."), "nope", "").is_err());
         assert!(agent_hook_run(Path::new("."), "pre-edit", "{}").is_ok());
