@@ -58,7 +58,17 @@ A call's outcome:
 
 ## `tpx-testkit`
 
-`FakeResolver`, filled in by P05.5.
+```rust
+#[derive(Default)]
+pub struct FakeResolver;
+impl FakeResolver {
+    pub fn new() -> Self;
+    pub fn calls(&self) -> u64;        // every call, refusals included
+    pub fn reset(&self);
+    pub fn set_down(&self, down: bool); // down: Unavailable(NotConnected) at once
+}
+impl Resolver for FakeResolver; // answers from prefix_plan; slow- sleeps on Tokio time
+```
 
 ## The mock's behaviour (`tpx_testkit::resolver`)
 
