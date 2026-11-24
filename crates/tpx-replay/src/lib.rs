@@ -17,6 +17,7 @@ pub mod kafka;
 pub mod lanes;
 pub mod outcome;
 pub mod record;
+pub mod report;
 pub mod run;
 pub mod send;
 pub mod source;
