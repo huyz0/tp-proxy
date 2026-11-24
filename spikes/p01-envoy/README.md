@@ -10,7 +10,6 @@ nothing here is a workspace member.
 | `module/` | The probe cdylib (`libtpx_p01_probe.so`), driven by `x-probe-*` headers. Its own Cargo project. |
 | `envoy/probe.yaml` | Bootstrap template: module listener, router-only listener, two HTTP/2 region clusters with the credential upstream filter, an SDS `credential_injector` cluster, the mirror (bridge) cluster, a resolver cluster for the callout probe, gRPC ALS. |
 | `harness/` | Recording upstream, ALS receiver, Envoy launcher, the probe tests (`tests/probe.rs`) and the latency bench (`src/bin/bench.rs`). |
-| `module.Dockerfile` | P01.1: the stock image plus the `.so`. |
 
 ## Run
 
@@ -23,6 +22,7 @@ cd harness
 cargo test --release -- --ignored --test-threads=1 --nocapture                   # Envoy binary copied from the image
 ENVOY_DOCKER=1 cargo test --release -- --ignored --test-threads=1 --nocapture    # inside envoyproxy/envoy:v1.37.0
 cargo run --release --bin bench -- 20000 1                                       # three-leg latency
+cargo xtask images probe                                                         # (repo root) image with the probe baked in
 ```
 
 The tests are `#[ignore]` because they start Envoy. They need

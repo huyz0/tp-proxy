@@ -143,21 +143,18 @@ How to read this:
   (`stats_flush_interval`).
 - **Build the module on a glibc no newer than 2.35.** A Debian bookworm
   builder (2.36) can produce a `.so` the image cannot load, so
-  `module.Dockerfile` builds on the image's own Ubuntu 22.04 base.
+  `deploy/docker/module.Dockerfile` builds on the image's own Ubuntu 22.04
+  base.
 
-## Not done here (by agreement with P00)
+## Image build
 
-- `xtask images module` and `deploy/docker/module.Dockerfile`. The
-  Dockerfile is `spikes/p01-envoy/module.Dockerfile`. Wiring it into xtask
-  is a small follow-up after P00's PR merges. **The image build itself was
-  not verified here:** this sandbox's Docker build cannot reach the internet
-  (rustup and Docker Hub were refused or rate-limited). What *was* verified
-  is that a `.so` built against glibc 2.34 or older loads and passes every
-  probe inside the unmodified `envoyproxy/envoy:v1.37.0` image.
-- The ADR index rows for 0016 to 0019 in `docs/decisions/README.md`. That
-  file arrives with P00's PR, so the rows are a one-line follow-up.
-- `cargo xtask gate P01`. The ADRs it checks exist with status Accepted, but
-  the gate itself is P00's code.
+`deploy/docker/module.Dockerfile` builds either the production module or this
+spike: `cargo xtask images module` or `cargo xtask images probe`. **The image
+build itself was not verified in the cloud sandbox**, because Docker builds
+there cannot reach the internet (rustup and Docker Hub were refused or
+rate-limited). What *was* verified is that a `.so` built against glibc 2.34 or
+older loads, and passes every probe, inside the unmodified
+`envoyproxy/envoy:v1.37.0` image.
 
 ## Reproduce
 
