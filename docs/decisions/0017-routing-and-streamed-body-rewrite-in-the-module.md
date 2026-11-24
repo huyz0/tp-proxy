@@ -46,8 +46,9 @@ Measured results (passing):
 
 ## Consequences
 
-- P04's scanner works on chunk boundaries, and only the chunk holding the
-  splice point is copied.
+- P04's scanner works on chunk boundaries. Only the chunk holding the splice
+  point needs copying; the probe also copies the chunks before it while it
+  looks for `{`, which P07 avoids by scanning the borrowed slices first.
 - A mirrored write costs a second window of about 15 MiB while in flight
   (about 31 MiB in total for one 64 MiB write). P09 sizes the bridge and
   mirror limits with that in mind.

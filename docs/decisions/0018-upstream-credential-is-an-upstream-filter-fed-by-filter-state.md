@@ -36,7 +36,10 @@ Measured results (passing):
   held inline and after a resume. The SDS `credential_injector` variant also
   worked.
 - P01-AC4 (`p01_ac4_access_log_fields`): with the credential in filter state,
-  the access-log entry carries neither it nor any dynamic metadata.
+  it appears in neither the entry's `metadata` nor its
+  `filter_state_objects`. The probe config deliberately lists
+  `authorization` in the logged headers, and through that header the entry
+  *does* carry the injected credential, which is hazard 2 below.
 
 ## Consequences
 

@@ -42,8 +42,9 @@ resolve).
   2 ms). Resolver deadlines are checked against the clock.
 - The module owns a small Tokio runtime per filter config (ADR 0003's
   "delicate code"). The scheduler handle is `Send + Sync`, so it can be
-  dropped on any thread. Envoy skips `on_scheduled` for a stream that is
-  already gone.
+  dropped on any thread. A commit for a stream that is already gone is
+  harmless: nothing is forwarded and Envoy keeps serving (the SDK documents
+  that `on_scheduled` is skipped then; the probe did not observe it directly).
 
 ## Alternatives rejected
 

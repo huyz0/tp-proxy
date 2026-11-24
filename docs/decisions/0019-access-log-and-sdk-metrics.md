@@ -36,6 +36,9 @@ histogram `tpx_probe_resume_overshoot_us` appeared after the stats flush.
 - The ALS entry's `request.path` is the *rewritten* path and
   `original_path` is empty, so the bridge relies on `x-tpx-logical-ns` and
   `x-tpx-physical-ns`, not on the path.
+- The probe set and logged `x-tpx-tenant` and `x-tpx-cluster` only; the
+  `x-tpx-logical-ns` and `x-tpx-physical-ns` headers follow the same path but
+  were not measured.
 - Histograms reach `/stats` only on the stats flush, so tests that read them
   set `stats_flush_interval`.
 - The access log is lossy by design (Envoy's ALS has no acknowledgements).

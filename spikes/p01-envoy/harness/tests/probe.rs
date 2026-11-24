@@ -104,6 +104,7 @@ async fn p01_ac1_pause_resume_off_worker() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let hist = f.envoy.admin("/stats?filter=tpx_probe_resume_overshoot_us").await.unwrap();
     println!("AC1: resume overshoot histogram: {}", hist.trim());
+    assert!(hist.contains("tpx_probe_resume_overshoot_us: P0("), "histogram not exported: {hist}");
 }
 
 /// P01-AC2: the module's `x-tpx-cluster` (set inline or after a resume)
