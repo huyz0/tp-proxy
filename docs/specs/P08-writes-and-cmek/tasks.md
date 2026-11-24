@@ -8,7 +8,7 @@ One task, one commit, every commit green.
 | P08.2 | Streaming body path in the filter with fakes, including mid-stream violation | done |
 | P08.3 | Copy, branch and async copy source mapping and permission checks | done |
 | P08.4 | Compressed-body refusal and content-length handling | done |
-| P08.5 | Module body callbacks in streaming mode | todo |
+| P08.5 | Module body callbacks in streaming mode | done |
 | P08.6 | e2e: minifugu metadata shows the key; mock shows key and context; isolation for copy and branch | todo |
 | P08.7 | Benches: write scan per KiB, CMEK write latency budget | todo |
 

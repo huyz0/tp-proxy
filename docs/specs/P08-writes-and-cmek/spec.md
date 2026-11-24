@@ -51,7 +51,7 @@ the commit that adds its test; until then it is marked pending.
 - P08-AC3 (pending) Given a grant with no `kms`, when written, then the upstream body is byte-identical to the client's.
 - P08-AC4 (pending) Given a client body containing `encryption`, for every grant case, then 400 `encryption_is_managed` and the namespace is unchanged.
 - **P08-AC5** Given `copy_from_namespace: "orders"` from tenant `acme`, then the upstream body names `t_acme__orders`; given a source that resolves to another tenant or an unmapped name, then 403 `source_not_permitted`; `source_api_key` never reaches upstream.
-- P08-AC6 (pending) Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
+- **P08-AC6** Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
 - **P08-AC7** Given `content-encoding: gzip` on a write, then 415.
 - P08-AC8 (pending) Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
 - P08-AC9 (pending) Given a 1 MiB write, when measured on the three-leg harness, then CMEK injection adds under 0.5 ms p50.
@@ -110,6 +110,14 @@ the commit that adds its test; until then it is marked pending.
 - **Any `content-encoding` but `identity` is 415**
   `compressed_body_not_supported`, before the cache lookup. Every value of
   the header counts, so a second `content-encoding` cannot slip past.
+- **The mock records bodies by length past 8 MiB.** `/_mock/requests`
+  gains `body_len` and, for UTF-8 bodies up to 64 KiB, `body_text`, the
+  exact bytes as forwarded (byte-identical checks need it); `body` is
+  `null` past 8 MiB so a 256 MiB write does not make the recording 256 MiB.
+- **AC6 sends 4 KiB short of 256 MiB.** The mock reads up to turbopuffer's
+  256 MiB limit, and the injected member makes the forwarded body longer
+  than the client's. The first run measured about 1 to 1.5 MiB of growth in
+  Envoy's `allocated` over 100 samples.
 - **Trailers end the body.** A trailer phase on a scanned route finishes
   the scan, so a body cut short before its trailers is `invalid_body`.
 

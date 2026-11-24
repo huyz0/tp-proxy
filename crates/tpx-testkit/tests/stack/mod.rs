@@ -152,6 +152,38 @@ impl Stack {
         }
     }
 
+    /// Send `body` as it is, through `base` (the proxy unless a test means
+    /// to bypass it), as `tenant`, with extra `headers`.
+    pub async fn send_raw(
+        &self,
+        base: &str,
+        path: &str,
+        tenant: Option<&str>,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Got {
+        let mut r = self
+            .http
+            .post(format!("{base}{path}"))
+            .bearer_auth(CLIENT_TOKEN)
+            .header("content-type", "application/json");
+        if let Some(t) = tenant {
+            r = r.header("x-tenant", t);
+        }
+        for (n, v) in headers {
+            r = r.header(*n, *v);
+        }
+        let resp = r.body(body).send().await.unwrap();
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let bytes = resp.bytes().await.unwrap();
+        Got {
+            status,
+            headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        }
+    }
+
     /// The mock's recording, oldest first.
     pub async fn recorded(&self) -> Vec<Value> {
         self.direct_mock().await.mock_requests().await.unwrap()

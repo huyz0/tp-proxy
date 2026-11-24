@@ -6,6 +6,14 @@
 use axum::http::request::Parts;
 use serde_json::{Value, json};
 
+/// Bodies up to this size are recorded as JSON; larger ones only by length,
+/// so a 256 MiB write does not make the recording 256 MiB.
+pub const RECORD_JSON_CAP: usize = 8 << 20;
+
+/// Bodies up to this size are also recorded as their exact text, for tests
+/// that need the bytes as forwarded.
+pub const RECORD_TEXT_CAP: usize = 64 << 10;
+
 /// One recorded request.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recorded {
@@ -17,8 +25,13 @@ pub struct Recorded {
     pub query: Option<String>,
     /// Every header in arrival order, names lowercase, values lossy UTF-8.
     pub headers: Vec<(String, String)>,
-    /// The body: JSON when it parses, the text otherwise, `null` when empty.
+    /// The body: JSON when it parses, the text otherwise, `null` when empty
+    /// or over [`RECORD_JSON_CAP`].
     pub body: Value,
+    /// The body's length in bytes.
+    pub body_len: usize,
+    /// The body exactly, when it is UTF-8 and at most [`RECORD_TEXT_CAP`].
+    pub body_text: Option<String>,
     /// The status the mock answered with.
     pub status: u16,
     /// The OpenAPI violation, when the request broke the spec.
@@ -38,7 +51,11 @@ impl Recorded {
                 )
             })
             .collect();
-        let body = if body.is_empty() {
+        let body_len = body.len();
+        let body_text = (body_len <= RECORD_TEXT_CAP)
+            .then(|| std::str::from_utf8(body).ok().map(str::to_owned))
+            .flatten();
+        let body = if body.is_empty() || body_len > RECORD_JSON_CAP {
             Value::Null
         } else {
             serde_json::from_slice(body)
@@ -50,6 +67,8 @@ impl Recorded {
             query: parts.uri.query().map(str::to_owned),
             headers,
             body,
+            body_len,
+            body_text,
             status: 0,
             violation: None,
         }
@@ -65,6 +84,8 @@ impl Recorded {
             "query": self.query,
             "headers": headers,
             "body": self.body,
+            "body_len": self.body_len,
+            "body_text": self.body_text,
             "status": self.status,
             "violation": self.violation,
         })
@@ -99,5 +120,18 @@ mod tests {
         let v = empty.to_value();
         assert_eq!(v["headers"][1], json!(["x-a", "1"]));
         assert_eq!(v["query"], Value::Null);
+    }
+
+    #[test]
+    fn bodies_are_kept_exactly_when_small_and_by_length_when_large() {
+        let r = Recorded::new(&parts("/"), br#"{"k": 1 }"#);
+        assert_eq!(r.body_text.as_deref(), Some(r#"{"k": 1 }"#));
+        assert_eq!(r.body_len, 9);
+        let big = vec![b' '; RECORD_JSON_CAP + 1];
+        let r = Recorded::new(&parts("/"), &big);
+        assert_eq!((r.body.clone(), r.body_text.clone()), (Value::Null, None));
+        assert_eq!(r.to_value()["body_len"], json!(RECORD_JSON_CAP + 1));
+        let r = Recorded::new(&parts("/"), &[0xff]);
+        assert_eq!(r.body_text, None, "not UTF-8");
     }
 }
