@@ -91,7 +91,8 @@ async fn a_job_reads_to_the_end_commits_and_resumes_from_its_commit() {
     let first = got.iter().find(|g| g.0 == 1).unwrap();
     assert_eq!(first.2, "{\"id\":5}");
     // Commit partway, as a stopped job does.
-    s.commit(&BTreeMap::from([(0, 3), (1, 3)])).unwrap();
+    s.commit(&BTreeMap::from([(0, 3), (1, 3)]), Wait::Sync)
+        .unwrap();
     assert_eq!(s.lag(&BTreeMap::from([(0, 3), (1, 3)])), 2);
     drop(s);
     produce(&b, 0, 8..10);

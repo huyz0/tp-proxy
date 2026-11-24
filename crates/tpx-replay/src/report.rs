@@ -73,6 +73,9 @@ pub fn summary(s: &Summary) -> Value {
         "lag": s.lag,
         "stopped": s.stopped.as_str(),
     });
+    if s.abandoned > 0 {
+        inner["abandoned"] = s.abandoned.into();
+    }
     if let Some(e) = &s.error {
         inner["error"] = e.as_str().into();
     }
@@ -208,6 +211,9 @@ mod tests {
         assert_eq!(summary(&s)["summary"]["error"], "kafka: down");
         assert_eq!(summary(&s)["summary"]["stopped"], "failure");
         assert_eq!(Stopped::Signal.as_str(), "signal");
+        assert!(summary(&s)["summary"].get("abandoned").is_none());
+        s.abandoned = 2;
+        assert_eq!(summary(&s)["summary"]["abandoned"], 2);
     }
 
     struct Broken;

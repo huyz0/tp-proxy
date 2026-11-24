@@ -14,7 +14,7 @@ use rdkafka::{ClientConfig, Offset, TopicPartitionList};
 
 use crate::config::{Job, KafkaSettings, Start, Stop};
 use crate::record::Polled;
-use crate::source::{Source, SourceError};
+use crate::source::{Source, SourceError, Wait};
 
 /// How long a metadata, watermark or offset query may take.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -289,13 +289,17 @@ impl Source for KafkaSource {
         }
     }
 
-    fn commit(&mut self, next: &BTreeMap<i32, i64>) -> Result<(), SourceError> {
+    fn commit(&mut self, next: &BTreeMap<i32, i64>, wait: Wait) -> Result<(), SourceError> {
         let mut tpl = TopicPartitionList::new();
         for (p, o) in next {
             tpl.add_partition_offset(&self.topic, *p, Offset::Offset(*o))
                 .map_err(err)?;
         }
-        self.consumer.commit(&tpl, CommitMode::Sync).map_err(err)
+        let mode = match wait {
+            Wait::Background => CommitMode::Async,
+            Wait::Sync => CommitMode::Sync,
+        };
+        self.consumer.commit(&tpl, mode).map_err(err)
     }
 
     fn lag(&self, next: &BTreeMap<i32, i64>) -> u64 {

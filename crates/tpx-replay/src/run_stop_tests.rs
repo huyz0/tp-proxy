@@ -101,3 +101,59 @@ async fn a_failed_final_commit_fails_the_run() {
     assert_eq!(s.stopped, Stopped::Failure);
     assert_eq!(s.error.as_deref(), Some("commit: kafka: commit refused"));
 }
+
+/// Never answers: a retry loop against a proxy that stays away.
+struct Away;
+
+impl Transport for Away {
+    async fn send(&self, _req: &Request) -> Result<Reply, TransportError> {
+        std::future::pending().await
+    }
+}
+
+/// A signal waits at most `STOP_GRACE` for what is in flight, then gives
+/// up on it: the record stays uncommitted, so a restart sends it again.
+#[tokio::test(start_paused = true)]
+async fn a_signal_abandons_what_is_still_in_flight_after_the_grace() {
+    let mut src = MemorySource::default();
+    src.push(rec("orders", 0));
+    let j = job(&serde_json::json!({}));
+    let stop = tokio::time::sleep(std::time::Duration::from_millis(10));
+    let mut out: Vec<Outcome> = Vec::new();
+    // With time paused, a witness that wakes just before the grace ends
+    // shows the run waited for it, and the timeout that it did not wait
+    // much longer.
+    let waited = tokio::spawn(tokio::time::sleep(
+        super::STOP_GRACE
+            .checked_sub(std::time::Duration::from_millis(1))
+            .unwrap(),
+    ));
+    let s = tokio::time::timeout(
+        super::STOP_GRACE * 2,
+        run(&j, &mut src, &Away, &no_claims(), &mut out, stop),
+    )
+    .await
+    .expect("the grace ended the run");
+    assert!(waited.is_finished(), "the run did not wait for the grace");
+    assert_eq!(s.stopped, Stopped::Signal);
+    assert_eq!(s.abandoned, 1);
+    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(src.committed.get(&0).copied().unwrap_or(0), 0);
+}
+
+/// Periodic commits do not wait for the broker; the last one does.
+#[tokio::test]
+async fn only_the_final_commit_waits_for_the_broker() {
+    let mut src = MemorySource::default();
+    src.push(rec("orders", 0));
+    let (s, _) = go(&job(&serde_json::json!({})), &mut src, &Fake::default()).await;
+    assert_eq!(s.applied, 1);
+    let waits = &src.commit_waits;
+    assert_eq!(waits.last(), Some(&crate::source::Wait::Sync), "{waits:?}");
+    assert!(
+        waits[..waits.len() - 1]
+            .iter()
+            .all(|w| *w == crate::source::Wait::Background),
+        "{waits:?}"
+    );
+}

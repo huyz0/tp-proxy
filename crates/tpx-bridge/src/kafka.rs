@@ -97,7 +97,7 @@ impl KafkaProducer {
         }
         let inner: FutureProducer = cfg
             .create()
-            .map_err(|e| ProduceError::Rejected(e.to_string()))?;
+            .map_err(|e| ProduceError::Rejected(config_error(&e)))?;
         Ok(Self {
             inner,
             topic: c.topic.clone(),
@@ -108,6 +108,16 @@ impl KafkaProducer {
     /// Wait up to `timeout` for every queued record to be acknowledged.
     pub fn flush(&self, timeout: Duration) {
         let _ = rdkafka::producer::Producer::flush(&self.inner, timeout);
+    }
+}
+
+/// A client creation error, naming a refused setting by its key only:
+/// `rdkafka` prints the value, librdkafka's description may quote it, and an
+/// extra setting can be a SASL password or a key passphrase.
+fn config_error(e: &KafkaError) -> String {
+    match e {
+        KafkaError::ClientConfig(_, _, key, _) => format!("kafka setting `{key}` refused"),
+        other => other.to_string(),
     }
 }
 
@@ -200,6 +210,19 @@ mod tests {
             },
             value: vec![b'x'; len],
         }
+    }
+
+    /// A refused setting is named by its key; its value, which can be a
+    /// password, never reaches the error.
+    #[test]
+    fn a_refused_setting_is_named_without_its_value() {
+        let mut c = config();
+        c.extra
+            .0
+            .insert("socket.timeout.ms".into(), "hunter2-secret".into());
+        let err = KafkaProducer::new(&c).unwrap_err().to_string();
+        assert!(err.contains("`socket.timeout.ms`"), "{err}");
+        assert!(!err.contains("hunter2"), "{err}");
     }
 
     #[test]

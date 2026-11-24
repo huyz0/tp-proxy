@@ -151,6 +151,9 @@ pub struct Summary {
     pub conditional: u64,
     /// Records left between the committed offsets and the end.
     pub lag: u64,
+    /// Writes in flight given up on [`crate::run::STOP_GRACE`] after a
+    /// signal, left uncommitted for a restart to send again.
+    pub abandoned: u64,
     /// Why it ended.
     pub stopped: Stopped,
     /// The source's error when it ended the run, or the final commit's
@@ -169,6 +172,7 @@ impl Summary {
             ignored: 0,
             conditional: 0,
             lag: 0,
+            abandoned: 0,
             stopped: Stopped::End,
             error: None,
         }

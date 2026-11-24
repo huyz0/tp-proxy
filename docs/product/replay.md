@@ -33,16 +33,19 @@ partition of the topic. Its committed offsets are the checkpoint:
 - `stop: "now"` ends at the offsets the topic had when the job started;
   `stop: "follow"` runs until SIGTERM or SIGINT.
 - A stop reads nothing more, lets what is in flight finish (retries
-  included), and commits before exiting. After the end of `stop: "now"`
+  included, for at most 20 s after a signal), and commits before exiting. After the end of `stop: "now"`
   or a signal, running the same job again applies nothing twice. After a
   failed record, the restart sends it again together with any later
   record of the same partition that another namespace's lane had already
   applied. After a crash, writes since the last commit (offsets are
   committed every second) are sent again. Upserts, patches and deletes by
   id converge; conditional and by-filter writes may not.
-- In-flight retries are not cut short, so give the container a stop
-  timeout longer than a retry (`docker stop -t 60`, or the orchestrator's
-  grace period). A kill before the commit is a crash.
+- After a signal, writes still in flight 20 s later are abandoned and left
+  uncommitted (the summary counts them as `abandoned`), so the restart
+  sends them again: one may have reached turbopuffer, so the restart is
+  at-least-once for those. The default 30 s grace of Kubernetes and
+  `docker stop -t 30` cover the 20 s plus the final commit. A kill before
+  the commit is a crash.
 
 Order is kept per target namespace: one write in flight for each, up to
 `max_in_flight` namespaces at once. A 429, 502, 503, 504 or a connection
