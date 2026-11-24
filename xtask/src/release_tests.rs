@@ -82,3 +82,27 @@ fn curl_output_splits_into_body_and_status() {
     assert_eq!(split_status("no status"), None);
     assert_eq!(split_status("x\nabc"), None);
 }
+
+#[test]
+fn a_workspace_file_is_collected_under_its_release_name() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("built"), b"elf").unwrap();
+    let dist = dir.path().join("dist");
+    std::fs::create_dir(&dist).unwrap();
+    let a = Artifact {
+        name: "tpx-x-0.1.0-linux-x86_64".into(),
+        source: Source::File("built".into()),
+    };
+    collect(dir.path(), &dist, &a).unwrap();
+    assert_eq!(std::fs::read(dist.join(&a.name)).unwrap(), b"elf");
+    let missing = Artifact {
+        name: "n".into(),
+        source: Source::File("absent".into()),
+    };
+    assert!(
+        collect(dir.path(), &dist, &missing)
+            .unwrap_err()
+            .contains("absent")
+    );
+    assert!(run(dir.path(), &["--bogus"]).unwrap_err().contains("usage"));
+}

@@ -68,3 +68,29 @@ fn p12_runs_every_earlier_gate_each_distinct_check_once() {
     let perf = at(|c| matches!(c, Check::E2e(t) if t.contains(&"perf")));
     assert!(perf < three_leg);
 }
+
+#[test]
+fn repeated_checks_after_the_first_are_skipped_and_cheap_ones_run_for_real() {
+    let root = crate::proc::workspace_root();
+    let fail = |_: &Path| -> Outcome { Err("not called".into()) };
+    let fail2 = |_: &Path, _: &str| -> Outcome { Err("not called".into()) };
+    let fns = Runners {
+        ci: &fail,
+        cov: &fail2,
+        e2e: &fail2,
+    };
+    let mut done = BTreeSet::new();
+    let skills = Check::Skills(&[]);
+    let proto = Check::FrozenProto("proto/tpx/resolver/v1/resolver.proto");
+    for c in [&Check::Traced, &Check::Adrs(29), &skills, &proto] {
+        one(&root, "P12", c, &fns, &mut done).unwrap();
+    }
+    // Each again is a no-op, so a check that would fail cannot run twice.
+    let ci = Check::Ci;
+    done.insert(format!("{ci:?}"));
+    for c in [&Check::Traced, &Check::Adrs(29), &skills, &proto, &ci] {
+        one(&root, "P12", c, &fns, &mut done).unwrap();
+    }
+    // Traced is per phase: another phase's runs.
+    assert!(one(&root, "P99", &Check::Traced, &fns, &mut done).is_err());
+}
