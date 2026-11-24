@@ -12,8 +12,11 @@
 - `xtask images minifugu` builds `tpx-minifugu:0.2.2`.
 - `tpx-testkit`: testcontainers helpers to start Envoy (with a given bootstrap and
   optional module image), minifugu, the mock, Redpanda, and to wait for readiness;
-  `FakeClock`, `FakeActions`, `InMemoryProducer`; a turbopuffer test client
-  (thin reqwest wrapper) used by e2e tests.
+  a turbopuffer test client (thin reqwest wrapper) used by e2e tests.
+- Amended in P02: `FakeClock`, `FakeActions` and `InMemoryProducer` were listed
+  here, but each fakes a trait a later phase defines, so each lands with its
+  trait: `FakeClock` beside `Clock` in P03.2, `FakeActions` in P07.1,
+  `InMemoryProducer` beside the `Producer` trait in P09.4.
 - `xtask e2e` runs `#[ignore]`d Docker tests by tier.
 - `deploy/compose/docker-compose.yml` for running the stack by hand.
 
@@ -31,7 +34,7 @@
 
 ## Acceptance criteria
 
-- **P02-AC1** Given the mock, when a write with an unknown top-level field arrives, then it succeeds (lenient like turbopuffer); given minifugu, then 422.
+- **P02-AC1** Given the mock, when a write with an unknown top-level field arrives, then it succeeds (lenient like turbopuffer); given minifugu, then 400 `unsupported write field` (amended in P02: minifugu 0.2.2 answers 400, not 422).
 - **P02-AC2** Given a request that violates the OpenAPI schema, when it reaches the mock, then the mock answers 400 with `spec_violation` and records it.
 - **P02-AC3** Given a first write with key K and context C, when a second write sends key K2 or context C2, then the mock answers 400; metadata shows K and C.
 - **P02-AC4** Given namespace `fault-429-x`, when any request targets it, then the mock answers 429.

@@ -1,0 +1,224 @@
+//! `xtask e2e [tier] [--no-build]`: the Docker tiers. Each tier is one
+//! `#[ignore]`d test target, run with `--ignored` after building the images
+//! it needs. Without a working Docker daemon it fails before running
+//! anything: a Docker tier that passes because nothing ran proves nothing
+//! (P02-AC7).
+
+use std::path::Path;
+
+use crate::proc::{Outcome, capture, on_path};
+
+/// One Docker tier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tier {
+    pub name: &'static str,
+    /// Images built first, by `xtask images` name.
+    pub images: &'static [&'static str],
+    pub package: &'static str,
+    /// The integration test target (`tests/<test>.rs`).
+    pub test: &'static str,
+}
+
+/// Every tier, in the order `xtask e2e` runs them.
+pub const TIERS: &[Tier] = &[
+    Tier {
+        name: "mocks",
+        images: &["minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "mocks",
+    },
+    Tier {
+        name: "capture",
+        images: &[],
+        package: "tpx-testkit",
+        test: "capture",
+    },
+];
+
+/// What `e2e` needs from the outside, so its decisions are testable.
+pub struct Env<'a> {
+    /// `Ok` when a Docker daemon answers.
+    pub docker: &'a dyn Fn() -> Result<(), String>,
+    /// Build one image by name.
+    pub image: &'a dyn Fn(&str) -> Outcome,
+    /// Run `cargo` with these arguments.
+    pub cargo: &'a dyn Fn(&[&str]) -> Outcome,
+}
+
+/// Whether a Docker daemon answers `docker info`.
+///
+/// # Errors
+///
+/// No `docker` on `PATH`, or the daemon does not answer.
+pub fn docker_available(root: &Path) -> Result<(), String> {
+    if !on_path("docker") {
+        return Err("no `docker` on PATH".into());
+    }
+    capture(root, "docker", &["info", "--format", "{{.ServerVersion}}"]).map(drop)
+}
+
+/// The tiers `args` select, and whether to build images.
+fn select(args: &[&str]) -> Result<(Vec<&'static Tier>, bool), String> {
+    let build = !args.contains(&"--no-build");
+    let names: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| *a != "--no-build")
+        .collect();
+    if names.is_empty() {
+        return Ok((TIERS.iter().collect(), build));
+    }
+    let mut tiers = Vec::new();
+    for n in names {
+        let tier = TIERS.iter().find(|t| t.name == n).ok_or_else(|| {
+            let all: Vec<_> = TIERS.iter().map(|t| t.name).collect();
+            format!(
+                "e2e: unknown tier `{n}`; expected one of: {}",
+                all.join(", ")
+            )
+        })?;
+        tiers.push(tier);
+    }
+    Ok((tiers, build))
+}
+
+/// Run the selected tiers.
+pub fn run(args: &[&str], env: &Env<'_>) -> Outcome {
+    let (tiers, build) = select(args)?;
+    (env.docker)().map_err(|e| {
+        format!(
+            "e2e: Docker is not available ({e}). The Docker tiers need a running \
+             Docker daemon and never pass without one; start Docker and rerun."
+        )
+    })?;
+    for tier in tiers {
+        if build {
+            for image in tier.images {
+                (env.image)(image)?;
+            }
+        }
+        let args = [
+            "test",
+            "-p",
+            tier.package,
+            "--test",
+            tier.test,
+            "--",
+            "--ignored",
+        ];
+        (env.cargo)(&args).map_err(|e| format!("e2e {}: {e}", tier.name))?;
+        println!("e2e: tier {} passed", tier.name);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn record<'a>(
+        log: &'a RefCell<Vec<String>>,
+    ) -> (
+        impl Fn(&str) -> Outcome + 'a,
+        impl Fn(&[&str]) -> Outcome + 'a,
+    ) {
+        (
+            move |i: &str| {
+                log.borrow_mut().push(format!("image {i}"));
+                Ok(())
+            },
+            move |a: &[&str]| {
+                log.borrow_mut().push(format!("cargo {}", a.join(" ")));
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn p02_ac7_without_docker_e2e_fails_before_running_anything() {
+        let log = RefCell::new(Vec::new());
+        let (image, cargo) = record(&log);
+        let env = Env {
+            docker: &|| Err("no `docker` on PATH".into()),
+            image: &image,
+            cargo: &cargo,
+        };
+        let err = run(&["mocks"], &env).unwrap_err();
+        assert!(err.contains("Docker is not available"), "{err}");
+        assert!(err.contains("no `docker` on PATH"), "{err}");
+        assert!(err.contains("never pass without one"), "{err}");
+        assert!(log.borrow().is_empty(), "ran {:?}", log.borrow());
+    }
+
+    #[test]
+    fn a_tier_builds_its_images_then_runs_its_ignored_tests() {
+        let log = RefCell::new(Vec::new());
+        let (image, cargo) = record(&log);
+        let env = Env {
+            docker: &|| Ok(()),
+            image: &image,
+            cargo: &cargo,
+        };
+        run(&["mocks"], &env).unwrap();
+        assert_eq!(
+            *log.borrow(),
+            [
+                "image minifugu",
+                "image mock-tpuf",
+                "cargo test -p tpx-testkit --test mocks -- --ignored"
+            ]
+        );
+        log.borrow_mut().clear();
+        run(&["--no-build"], &env).unwrap();
+        assert_eq!(log.borrow().len(), TIERS.len());
+        assert!(log.borrow().iter().all(|l| l.starts_with("cargo")));
+    }
+
+    #[test]
+    fn failures_and_unknown_tiers_are_reported() {
+        let env = Env {
+            docker: &|| Ok(()),
+            image: &|_| Ok(()),
+            cargo: &|_| Err("1 test failed".into()),
+        };
+        let err = run(&["capture"], &env).unwrap_err();
+        assert_eq!(err, "e2e capture: 1 test failed");
+        let err = run(&["read"], &env).unwrap_err();
+        assert!(
+            err.contains("unknown tier `read`") && err.contains("mocks, capture"),
+            "{err}"
+        );
+        let env = Env {
+            docker: &|| Ok(()),
+            image: &|i| Err(format!("{i} failed")),
+            cargo: &|_| Ok(()),
+        };
+        assert_eq!(run(&["mocks"], &env).unwrap_err(), "minifugu failed");
+    }
+
+    #[test]
+    fn every_tier_names_a_real_test_target_and_known_images() {
+        let root = crate::proc::workspace_root();
+        for t in TIERS {
+            let file = root
+                .join("crates")
+                .join(t.package)
+                .join("tests")
+                .join(format!("{}.rs", t.test));
+            assert!(file.is_file(), "{}", file.display());
+            for i in t.images {
+                assert!(crate::images::SERVICES.iter().any(|s| s.name == *i), "{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn docker_probe_fails_cleanly_when_docker_is_missing_or_down() {
+        // Whatever this machine has, the probe answers without panicking,
+        // and a failure names its cause.
+        if let Err(e) = docker_available(Path::new(".")) {
+            assert!(!e.is_empty());
+        }
+    }
+}

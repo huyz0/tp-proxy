@@ -72,6 +72,7 @@ cargo xtask ci                     # every per-commit check
 cargo xtask check-crate <crate>    # fast loop for one crate
 cargo xtask coverage [crate]       # per-crate line coverage floors
 cargo xtask gate P00               # a phase's completion gate
+cargo xtask e2e mocks              # Docker tier: builds images, fails without Docker
 cargo xtask help                   # everything else
 ```
 

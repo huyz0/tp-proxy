@@ -48,6 +48,7 @@ Out:
 - **P02-AC4** Given namespace `fault-429-x`, when any request targets it, then the mock answers 429.
 - **P02-AC5** Given `MOCK_LATENCY_MS=5`, when 100 queries run, then p50 is between 5 and 6 ms.
 - **P02-AC6** Given the minifugu image, when the test client writes and queries a namespace, then the rows come back.
+- **P02-AC7** Given `xtask e2e`, when Docker is absent, then it exits non-zero with a clear message rather than passing vacuously.
 
 ## Decisions made while building
 

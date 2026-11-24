@@ -70,6 +70,21 @@ mod tests {
     }
 
     #[test]
+    fn the_compose_bootstrap_is_the_generated_one() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../deploy/compose/envoy.yaml"
+        );
+        let file = std::fs::read_to_string(path).unwrap();
+        let start = file.find("admin:").unwrap();
+        assert_eq!(
+            file[start..],
+            proxy_bootstrap(10000, "mock:8080").unwrap(),
+            "deploy/compose/envoy.yaml drifted from proxy_bootstrap; regenerate it"
+        );
+    }
+
+    #[test]
     fn a_malformed_upstream_is_refused() {
         for bad in ["mock", "mock:", ":80", "mock:http"] {
             assert!(proxy_bootstrap(1, bad).is_err(), "{bad}");

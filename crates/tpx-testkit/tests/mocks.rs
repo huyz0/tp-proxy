@@ -5,17 +5,16 @@
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tpx_testkit::containers::start;
 use tpx_testkit::envoy::proxy_bootstrap;
 use tpx_testkit::services::{envoy, minifugu, mock_tpuf};
-use tpx_testkit::{TpufClient, network_name};
+use tpx_testkit::{Network, TpufClient, start};
 
 const KEY: &str = "tpuf_test_key";
 
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e mocks"]
 async fn p02_ac1_minifugu_refuses_an_unknown_write_field_the_mock_accepts() {
-    let net = network_name("ac1");
+    let net = Network::create("ac1").await.unwrap();
     let strict = start(minifugu(), &net).await.unwrap();
     let lenient = start(mock_tpuf(), &net).await.unwrap();
     let body = json!({"upsert_rows": [{"id": 1}], "not_a_turbopuffer_field": true});
@@ -38,7 +37,7 @@ async fn p02_ac1_minifugu_refuses_an_unknown_write_field_the_mock_accepts() {
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e mocks"]
 async fn p02_ac6_minifugu_returns_the_rows_the_client_wrote() {
-    let net = network_name("ac6");
+    let net = Network::create("ac6").await.unwrap();
     let mf = start(minifugu(), &net).await.unwrap();
     let c = TpufClient::new(&mf.url().await.unwrap(), KEY).unwrap();
     let rows = json!({"upsert_rows": [{"id": 1, "t": "a"}, {"id": 2, "t": "b"}]});
@@ -56,7 +55,7 @@ async fn p02_ac6_minifugu_returns_the_rows_the_client_wrote() {
 #[ignore = "docker: cargo xtask e2e mocks"]
 #[allow(clippy::disallowed_methods)] // measuring real latency is the point
 async fn p02_ac5_mock_latency_sets_the_query_p50_in_the_container() {
-    let net = network_name("ac5");
+    let net = Network::create("ac5").await.unwrap();
     let m = start(mock_tpuf().with_env("MOCK_LATENCY_MS", "5"), &net)
         .await
         .unwrap();
@@ -84,7 +83,7 @@ async fn p02_ac5_mock_latency_sets_the_query_p50_in_the_container() {
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e mocks"]
 async fn stock_envoy_forwards_to_the_mock_and_the_recording_shows_it() {
-    let net = network_name("envoy");
+    let net = Network::create("envoy").await.unwrap();
     let m = start(mock_tpuf(), &net).await.unwrap();
     let bootstrap = proxy_bootstrap(10000, &m.internal_addr()).unwrap();
     let e = start(envoy(&bootstrap, 10000, None), &net).await.unwrap();
@@ -107,7 +106,7 @@ async fn stock_envoy_forwards_to_the_mock_and_the_recording_shows_it() {
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e mocks"]
 async fn mock_faults_reach_the_client() {
-    let net = network_name("faults");
+    let net = Network::create("faults").await.unwrap();
     let m = start(mock_tpuf(), &net).await.unwrap();
     let c = TpufClient::new(&m.url().await.unwrap(), KEY).unwrap();
     assert_eq!(c.metadata("fault-429-x").await.unwrap().status, 429);

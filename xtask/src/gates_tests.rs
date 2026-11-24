@@ -1,0 +1,183 @@
+use super::*;
+use crate::proc::testutil::write;
+
+const ADR: &str = "# T\n\nStatus: Accepted\n\n## Context\n## Decision\n## Consequences\n## Alternatives rejected\n";
+
+#[test]
+fn an_undefined_phase_fails_and_names_where_to_define_it() {
+    let err = run(
+        Path::new("."),
+        "P42",
+        &|_| Ok(()),
+        &|_, _| Ok(()),
+        &|_, _| Ok(()),
+    )
+    .unwrap_err();
+    assert!(err.contains("xtask/src/gates.rs"), "{err}");
+}
+
+#[test]
+fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    assert!(
+        run(
+            d,
+            "P00",
+            &|_| Err("ci red".into()),
+            &|_, _| Ok(()),
+            &|_, _| Ok(())
+        )
+        .unwrap_err()
+        .contains("ci red")
+    );
+    let err = run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(
+        err.contains("no spec under docs/specs/ lists a P00-ACN id"),
+        "{err}"
+    );
+    write(d, "docs/specs/P00-x/spec.md", "- **P00-AC1** Given x.\n");
+    write(d, "xtask/src/lib.rs", "/// P00-AC1\n#[test]\nfn x() {}\n");
+    assert!(
+        run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(()))
+            .unwrap_err()
+            .contains("expected at least 15")
+    );
+    for i in 1..=15 {
+        write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
+    }
+    assert!(
+        run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(()))
+            .unwrap_err()
+            .contains("tdd/SKILL.md is missing")
+    );
+    for s in ["tdd", "spec", "adr", "next-task", "review"] {
+        write(
+            d,
+            &format!(".agents/skills/{s}/SKILL.md"),
+            &format!("---\nname: {s}\ndescription: Use it.\n---\n# x\n"),
+        );
+    }
+    run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap();
+}
+
+#[test]
+fn p01_gate_needs_19_adrs_with_0016_to_0019_accepted_and_measured() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for i in 1..=19 {
+        write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
+    }
+    let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(
+        err.contains("0016-t.md: names no `Measured result`"),
+        "{err}"
+    );
+    let measured_adr = format!("{ADR}Measured result: 1 ms.\n");
+    for i in 16..=19 {
+        write(d, &format!("docs/decisions/{i:04}-t.md"), &measured_adr);
+    }
+    write(
+        d,
+        "docs/decisions/0019-t.md",
+        &measured_adr.replace("Accepted", "Proposed"),
+    );
+    let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("0019-t.md: not `Status: Accepted`"), "{err}");
+    write(d, "docs/decisions/0019-t.md", &measured_adr);
+    run(d, "P01", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap();
+    assert!(
+        measured(d, &["0042"])
+            .unwrap_err()
+            .contains("ADR 0042 is missing")
+    );
+}
+
+#[test]
+fn adrs_must_be_numbered_without_gaps_and_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "docs/decisions/0001-a.md", ADR);
+    write(dir.path(), "docs/decisions/0003-c.md", "# C\n## Context\n");
+    write(dir.path(), "docs/decisions/README.md", "index");
+    let err = adrs(dir.path(), 1).unwrap_err();
+    assert!(err.contains("0003-c.md: expected number 0002-"), "{err}");
+    assert!(err.contains("0003-c.md: no `Status:` line"), "{err}");
+    assert!(
+        err.contains("0003-c.md: missing `## Consequences`"),
+        "{err}"
+    );
+    assert!(!err.contains("0001-a.md"), "{err}");
+}
+
+#[test]
+fn skill_frontmatter_rules() {
+    let ok = "---\nname: next-task\ndescription: Pick work.\n---\n";
+    assert!(frontmatter(ok, "next-task").is_ok());
+    assert!(
+        frontmatter("# no frontmatter", "x")
+            .unwrap_err()
+            .contains("start")
+    );
+    assert!(
+        frontmatter("---\nname: x\n", "x")
+            .unwrap_err()
+            .contains("closed")
+    );
+    assert!(
+        frontmatter("---\ndescription: d\n---\n", "x")
+            .unwrap_err()
+            .contains("no `name:`")
+    );
+    assert!(
+        frontmatter("---\nname: Next_Task\ndescription: d\n---\n", "Next_Task")
+            .unwrap_err()
+            .contains("lowercase")
+    );
+    assert!(
+        frontmatter("---\nname: a\ndescription: d\n---\n", "b")
+            .unwrap_err()
+            .contains("directory")
+    );
+    assert!(
+        frontmatter("---\nname: a\n---\n", "a")
+            .unwrap_err()
+            .contains("no `description:`")
+    );
+    assert!(
+        frontmatter("---\nname: a\ndescription: <x>\n---\n", "a")
+            .unwrap_err()
+            .contains("angle")
+    );
+}
+
+#[test]
+fn p02_gate_measures_both_crates_runs_the_mocks_tier_and_traces() {
+    use std::cell::RefCell;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let calls = RefCell::new(Vec::new());
+    let cov = |_: &Path, c: &str| {
+        calls.borrow_mut().push(format!("coverage {c}"));
+        Ok(())
+    };
+    let e2e = |_: &Path, t: &str| {
+        calls.borrow_mut().push(format!("e2e {t}"));
+        Ok(())
+    };
+    let err = run(d, "P02", &|_| Ok(()), &cov, &e2e).unwrap_err();
+    assert!(err.contains("P02-ACN"), "{err}");
+    assert_eq!(
+        *calls.borrow(),
+        [
+            "coverage tpx-mock-tpuf",
+            "coverage tpx-testkit",
+            "e2e mocks"
+        ]
+    );
+    write(d, "docs/specs/P02-x/spec.md", "- **P02-AC7** Given x.\n");
+    write(d, "xtask/src/lib.rs", "#[test]\nfn p02_ac7_x() {}\n");
+    run(d, "P02", &|_| Ok(()), &cov, &e2e).unwrap();
+    let red = |_: &Path, _: &str| Err("docker is down".to_owned());
+    let err = run(d, "P02", &|_| Ok(()), &cov, &red).unwrap_err();
+    assert_eq!(err, "docker is down");
+}

@@ -24,6 +24,9 @@ pub enum Check {
     /// These ADRs (by number) are `Status: Accepted` and each records a
     /// `Measured result`, for phases that decide by experiment (P01).
     Measured(&'static [&'static str]),
+    /// `cargo xtask e2e <tier>` for each tier: the Docker tiers, which fail
+    /// without Docker rather than pass vacuously.
+    E2e(&'static [&'static str]),
 }
 
 /// The gate table.
@@ -48,6 +51,17 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::Measured(&["0016", "0017", "0018", "0019"]),
         ],
     ),
+    // P02: the mocks and the harness. Coverage holds the binary floor (85%)
+    // for the mock and the testkit, and the `mocks` Docker tier must pass.
+    (
+        "P02",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-mock-tpuf", "tpx-testkit"]),
+            Check::E2e(&["mocks"]),
+            Check::Traced,
+        ],
+    ),
 ];
 
 /// Run the gate for `phase`.
@@ -56,6 +70,7 @@ pub fn run(
     phase: &str,
     ci: &dyn Fn(&Path) -> Outcome,
     cov: &dyn Fn(&Path, &str) -> Outcome,
+    e2e: &dyn Fn(&Path, &str) -> Outcome,
 ) -> Outcome {
     let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
         return Err(format!(
@@ -74,6 +89,11 @@ pub fn run(
             Check::Adrs(n) => adrs(root, *n)?,
             Check::Skills(required) => skills(root, required)?,
             Check::Measured(numbers) => measured(root, numbers)?,
+            Check::E2e(tiers) => {
+                for t in *tiers {
+                    e2e(root, t)?;
+                }
+            }
         }
     }
     println!("\nxtask: gate {phase} passed");
@@ -252,143 +272,5 @@ fn frontmatter(text: &str, dirname: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::proc::testutil::write;
-
-    const ADR: &str = "# T\n\nStatus: Accepted\n\n## Context\n## Decision\n## Consequences\n## Alternatives rejected\n";
-
-    #[test]
-    fn an_undefined_phase_fails_and_names_where_to_define_it() {
-        let err = run(Path::new("."), "P42", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
-        assert!(err.contains("xtask/src/gates.rs"), "{err}");
-    }
-
-    #[test]
-    fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        assert!(
-            run(d, "P00", &|_| Err("ci red".into()), &|_, _| Ok(()))
-                .unwrap_err()
-                .contains("ci red")
-        );
-        let err = run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
-        assert!(
-            err.contains("no spec under docs/specs/ lists a P00-ACN id"),
-            "{err}"
-        );
-        write(d, "docs/specs/P00-x/spec.md", "- **P00-AC1** Given x.\n");
-        write(d, "xtask/src/lib.rs", "/// P00-AC1\n#[test]\nfn x() {}\n");
-        assert!(
-            run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
-                .unwrap_err()
-                .contains("expected at least 15")
-        );
-        for i in 1..=15 {
-            write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
-        }
-        assert!(
-            run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
-                .unwrap_err()
-                .contains("tdd/SKILL.md is missing")
-        );
-        for s in ["tdd", "spec", "adr", "next-task", "review"] {
-            write(
-                d,
-                &format!(".agents/skills/{s}/SKILL.md"),
-                &format!("---\nname: {s}\ndescription: Use it.\n---\n# x\n"),
-            );
-        }
-        run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap();
-    }
-
-    #[test]
-    fn p01_gate_needs_19_adrs_with_0016_to_0019_accepted_and_measured() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        for i in 1..=19 {
-            write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
-        }
-        let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
-        assert!(
-            err.contains("0016-t.md: names no `Measured result`"),
-            "{err}"
-        );
-        let measured_adr = format!("{ADR}Measured result: 1 ms.\n");
-        for i in 16..=19 {
-            write(d, &format!("docs/decisions/{i:04}-t.md"), &measured_adr);
-        }
-        write(
-            d,
-            "docs/decisions/0019-t.md",
-            &measured_adr.replace("Accepted", "Proposed"),
-        );
-        let err = run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
-        assert!(err.contains("0019-t.md: not `Status: Accepted`"), "{err}");
-        write(d, "docs/decisions/0019-t.md", &measured_adr);
-        run(d, "P01", &|_| Ok(()), &|_, _| Ok(())).unwrap();
-        assert!(
-            measured(d, &["0042"])
-                .unwrap_err()
-                .contains("ADR 0042 is missing")
-        );
-    }
-
-    #[test]
-    fn adrs_must_be_numbered_without_gaps_and_complete() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "docs/decisions/0001-a.md", ADR);
-        write(dir.path(), "docs/decisions/0003-c.md", "# C\n## Context\n");
-        write(dir.path(), "docs/decisions/README.md", "index");
-        let err = adrs(dir.path(), 1).unwrap_err();
-        assert!(err.contains("0003-c.md: expected number 0002-"), "{err}");
-        assert!(err.contains("0003-c.md: no `Status:` line"), "{err}");
-        assert!(
-            err.contains("0003-c.md: missing `## Consequences`"),
-            "{err}"
-        );
-        assert!(!err.contains("0001-a.md"), "{err}");
-    }
-
-    #[test]
-    fn skill_frontmatter_rules() {
-        let ok = "---\nname: next-task\ndescription: Pick work.\n---\n";
-        assert!(frontmatter(ok, "next-task").is_ok());
-        assert!(
-            frontmatter("# no frontmatter", "x")
-                .unwrap_err()
-                .contains("start")
-        );
-        assert!(
-            frontmatter("---\nname: x\n", "x")
-                .unwrap_err()
-                .contains("closed")
-        );
-        assert!(
-            frontmatter("---\ndescription: d\n---\n", "x")
-                .unwrap_err()
-                .contains("no `name:`")
-        );
-        assert!(
-            frontmatter("---\nname: Next_Task\ndescription: d\n---\n", "Next_Task")
-                .unwrap_err()
-                .contains("lowercase")
-        );
-        assert!(
-            frontmatter("---\nname: a\ndescription: d\n---\n", "b")
-                .unwrap_err()
-                .contains("directory")
-        );
-        assert!(
-            frontmatter("---\nname: a\n---\n", "a")
-                .unwrap_err()
-                .contains("no `description:`")
-        );
-        assert!(
-            frontmatter("---\nname: a\ndescription: <x>\n---\n", "a")
-                .unwrap_err()
-                .contains("angle")
-        );
-    }
-}
+#[path = "gates_tests.rs"]
+mod tests;

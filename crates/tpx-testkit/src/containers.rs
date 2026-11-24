@@ -1,17 +1,13 @@
 //! Starting a [`Service`] on a private Docker network and waiting until it
-//! answers. Each test makes its own network with [`network_name`], so tests
-//! run in parallel without sharing state; containers are removed when their
-//! [`Running`] drops.
+//! answers, through the `docker` CLI. Each test makes its own [`Network`], so
+//! tests run in parallel without sharing state. A [`Running`] container is
+//! removed when it drops, and its network after it.
 //!
-//! This module talks to Docker and is covered by the Docker tiers, not tier 1;
-//! everything it decides is in [`crate::services`].
+//! Tier 1 drives every call through a stand-in `docker` script
+//! ([`Network::create_with`]); the Docker tiers run the real one.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-
-use testcontainers::core::IntoContainerPort;
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, ContainerRequest, GenericImage, ImageExt};
 
 use crate::services::Service;
 
@@ -27,13 +23,97 @@ pub fn network_name(test: &str) -> String {
     format!("tpx-{test}-{}-{n}", std::process::id())
 }
 
-/// A started, ready container.
+/// The `docker` command line: the program, then any leading arguments.
+type Program = Vec<String>;
+
+fn command(program: &[String]) -> std::process::Command {
+    let (first, rest) = program
+        .split_first()
+        .map_or(("docker", &[][..]), |(f, r)| (f.as_str(), r));
+    let mut c = std::process::Command::new(first);
+    c.args(rest);
+    c
+}
+
+/// Run `docker` with `args`, returning its trimmed stdout.
+async fn docker(program: &[String], args: &[String]) -> Result<String, String> {
+    let out = tokio::process::Command::from(command(program))
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| format!("docker: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(format!(
+            "docker {}: {}",
+            args.first().map_or("", String::as_str),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// Best-effort cleanup from `Drop`, which cannot be async.
+fn docker_quietly(program: &[String], args: &[&str]) {
+    let _ = command(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// A Docker network for one test, removed on drop.
+#[derive(Debug)]
+pub struct Network {
+    name: String,
+    program: Program,
+}
+
+impl Network {
+    /// Create a network named by [`network_name`].
+    ///
+    /// # Errors
+    ///
+    /// Docker refused.
+    pub async fn create(test: &str) -> Result<Self, String> {
+        Self::create_with(test, &["docker"]).await
+    }
+
+    /// [`Network::create`] through another `docker` command line (a program
+    /// and its leading arguments), which every container started on this
+    /// network uses too.
+    ///
+    /// # Errors
+    ///
+    /// The program failed.
+    pub async fn create_with(test: &str, program: &[&str]) -> Result<Self, String> {
+        let name = network_name(test);
+        let program: Program = program.iter().map(|&p| p.to_owned()).collect();
+        docker(&program, &["network".into(), "create".into(), name.clone()]).await?;
+        Ok(Self { name, program })
+    }
+
+    /// The network's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        docker_quietly(&self.program, &["network", "rm", &self.name]);
+    }
+}
+
+/// A started, ready container, removed on drop.
 #[derive(Debug)]
 pub struct Running {
     /// What was started.
     pub service: Service,
     host: String,
-    container: ContainerAsync<GenericImage>,
+    id: String,
+    program: Program,
 }
 
 impl Running {
@@ -43,8 +123,7 @@ impl Running {
         format!("{}:{}", self.host, self.service.port)
     }
 
-    /// `http://127.0.0.1:<published port>` for the service port, from the
-    /// host running the test.
+    /// `http://127.0.0.1:<published port>` for the service port.
     ///
     /// # Errors
     ///
@@ -59,47 +138,102 @@ impl Running {
     ///
     /// The port is not published.
     pub async fn url_on(&self, port: u16) -> Result<String, String> {
-        let p = self
-            .container
-            .get_host_port_ipv4(port.tcp())
-            .await
-            .map_err(|e| format!("{}: port {port}: {e}", self.host))?;
+        let args = ["port".into(), self.id.clone(), format!("{port}/tcp")];
+        let out = docker(&self.program, &args).await?;
+        let p = parse_port(&out).ok_or_else(|| format!("{}: port {port}: {out:?}", self.host))?;
         Ok(format!("http://127.0.0.1:{p}"))
     }
 
-    /// Everything the container wrote to stdout and stderr so far, for log
-    /// scans and failure messages.
+    /// Everything the container wrote to stdout and stderr so far.
     ///
     /// # Errors
     ///
     /// Docker refused the logs.
     pub async fn logs(&self) -> Result<String, String> {
-        let c = &self.container;
-        let out = c.stdout_to_vec().await.map_err(|e| e.to_string())?;
-        let err = c.stderr_to_vec().await.map_err(|e| e.to_string())?;
-        Ok(String::from_utf8_lossy(&[out, err].concat()).into_owned())
+        let out = tokio::process::Command::from(command(&self.program))
+            .args(["logs", &self.id])
+            .output()
+            .await
+            .map_err(|e| format!("docker logs: {e}"))?;
+        Ok(String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned())
     }
 }
 
-/// Start `service` on `network` (created if missing) and wait until ready.
+impl Drop for Running {
+    fn drop(&mut self) {
+        docker_quietly(&self.program, &["rm", "-f", "-v", &self.id]);
+    }
+}
+
+/// The `docker create` arguments for `service` on `network`: name, network,
+/// every port published on a random loopback port, environment, image and
+/// command.
+#[must_use]
+pub fn create_args(service: &Service, network: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "create".into(),
+        "--name".into(),
+        service.host_on(network),
+        "--network".into(),
+        network.into(),
+    ];
+    for p in std::iter::once(service.port).chain(service.extra_ports.iter().copied()) {
+        args.extend(["-p".into(), format!("127.0.0.1::{p}")]);
+    }
+    for (k, v) in &service.env {
+        args.extend(["-e".into(), format!("{k}={v}")]);
+    }
+    args.push(format!("{}:{}", service.image, service.tag));
+    args.extend(service.cmd_on(network));
+    args
+}
+
+/// The host port in `docker port` output, IPv4 first: `127.0.0.1:32768`.
+#[must_use]
+pub fn parse_port(out: &str) -> Option<u16> {
+    out.lines()
+        .find_map(|l| {
+            l.strip_prefix("127.0.0.1:")
+                .or_else(|| l.strip_prefix("0.0.0.0:"))
+        })
+        .and_then(|p| p.trim().parse().ok())
+}
+
+/// Start `service` on `network` and wait until ready.
 ///
 /// # Errors
 ///
 /// The image is missing (build it with `cargo xtask images`), the container
 /// does not start, or it is not ready in time; the message carries its logs.
-pub async fn start(service: Service, network: &str) -> Result<Running, String> {
-    let host = service.host_on(network);
-    let container = request(&service, network).start().await.map_err(|e| {
-        format!(
-            "start {}:{} ({e}); is the image built? `cargo xtask images` lists them",
-            service.image, service.tag
-        )
-    })?;
+pub async fn start(service: Service, network: &Network) -> Result<Running, String> {
+    let host = service.host_on(network.name());
+    let program = network.program.clone();
+    let id = docker(&program, &create_args(&service, network.name()))
+        .await
+        .map_err(|e| format!("{e}; is the image built? `cargo xtask images` builds it"))?;
     let running = Running {
         service,
         host,
-        container,
+        id,
+        program,
     };
+    let dir = std::env::temp_dir();
+    for (i, (path, bytes)) in running.service.files.iter().enumerate() {
+        let tmp = dir.join(format!("{}-{i}", running.host));
+        std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let copied = docker(
+            &running.program,
+            &[
+                "cp".into(),
+                tmp.display().to_string(),
+                format!("{}:{path}", running.id),
+            ],
+        )
+        .await;
+        let _ = std::fs::remove_file(&tmp);
+        copied?;
+    }
+    docker(&running.program, &["start".into(), running.id.clone()]).await?;
     let (port, path) = running.service.ready_target();
     let url = format!("{}{path}", running.url_on(port).await?);
     let within = running.service.ready_within;
@@ -108,29 +242,6 @@ pub async fn start(service: Service, network: &str) -> Result<Running, String> {
         return Err(format!("{}: {e}\n--- logs ---\n{logs}", running.host));
     }
     Ok(running)
-}
-
-/// The container request for `service` on `network`: image, published
-/// ports, name, environment, command and files.
-pub fn request(service: &Service, network: &str) -> ContainerRequest<GenericImage> {
-    let mut image =
-        GenericImage::new(&service.image, &service.tag).with_exposed_port(service.port.tcp());
-    for p in &service.extra_ports {
-        image = image.with_exposed_port(p.tcp());
-    }
-    let mut req = image
-        .with_network(network)
-        .with_container_name(service.host_on(network));
-    for (k, v) in &service.env {
-        req = req.with_env_var(k, v);
-    }
-    if !service.cmd.is_empty() {
-        req = req.with_cmd(service.cmd_on(network));
-    }
-    for (path, bytes) in &service.files {
-        req = req.with_copy_to(path.clone(), bytes.clone());
-    }
-    req
 }
 
 /// Call `probe` every `step` until it succeeds or `within` has passed.
@@ -191,78 +302,5 @@ pub async fn wait_http(url: &str, within: Duration, bearer: bool) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use crate::services::{envoy, mock_tpuf, redpanda};
-    use std::cell::Cell;
-
-    #[test]
-    fn the_request_carries_everything_the_service_declares() {
-        let s = mock_tpuf().with_env("MOCK_LATENCY_MS", "5");
-        let r = request(&s, "n1");
-        assert_eq!(r.network().as_deref(), Some("n1"));
-        assert_eq!(r.container_name().as_deref(), Some("n1-mock"));
-        let env: Vec<_> = r
-            .env_vars()
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-        assert_eq!(env, [("MOCK_LATENCY_MS".to_owned(), "5".to_owned())]);
-        assert_eq!(r.cmd().count(), 0);
-        let e = request(&envoy("x: 1", 10000, None), "n1");
-        assert_eq!(e.copy_to_sources().count(), 1);
-        let rp = request(&redpanda(), "n2");
-        assert!(rp.cmd().any(|a| a == "internal://n2-redpanda:9092"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn waiting_retries_until_the_probe_succeeds_or_time_runs_out() {
-        let calls = Cell::new(0);
-        let probe = || {
-            calls.set(calls.get() + 1);
-            let n = calls.get();
-            async move {
-                if n < 3 {
-                    Err(format!("attempt {n}"))
-                } else {
-                    Ok(())
-                }
-            }
-        };
-        let step = Duration::from_millis(100);
-        wait_until(probe, Duration::from_secs(1), step)
-            .await
-            .unwrap();
-        assert_eq!(calls.get(), 3);
-        let never = || async { Err::<(), _>("refused".to_owned()) };
-        let err = wait_until(never, Duration::from_millis(250), step)
-            .await
-            .unwrap_err();
-        assert!(err.contains("refused") && err.contains("250ms"), "{err}");
-    }
-
-    /// Port 1 refuses at once, so this needs no listener and no sleep.
-    #[tokio::test]
-    async fn http_readiness_gives_up_with_the_last_error() {
-        let err = wait_http("http://127.0.0.1:1/ready", Duration::ZERO, true)
-            .await
-            .unwrap_err();
-        assert!(
-            err.starts_with("http://127.0.0.1:1/ready: not ready"),
-            "{err}"
-        );
-        let err = wait_http("http://127.0.0.1:1/", Duration::ZERO, false)
-            .await
-            .unwrap_err();
-        assert!(err.contains("not ready"), "{err}");
-    }
-
-    #[test]
-    fn network_names_are_unique_and_docker_safe() {
-        let a = network_name("p02 ac6/minifugu");
-        let b = network_name("p02 ac6/minifugu");
-        assert_ne!(a, b);
-        assert!(a.starts_with("tpx-p02-ac6-minifugu-"), "{a}");
-        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-    }
-}
+#[path = "containers_tests.rs"]
+mod tests;

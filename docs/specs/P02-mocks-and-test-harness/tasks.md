@@ -10,7 +10,7 @@ One task, one commit, every commit green.
 | P02.4 | (landed with P02.1) | done |
 | P02.5 | minifugu and mock images, `xtask images`, builds behind a TLS-intercepting proxy | done |
 | P02.6 | testkit container helpers and the test client, Docker tests | done |
-| P02.7 | `xtask e2e`, the P02 gate, CI job, compose file, docs | not started |
+| P02.7 | `xtask e2e`, the P02 gate, CI job, compose file, docs | done |
 
 P02.1 to P02.4 of the phase file landed as one commit: one handler validates,
 delays, faults, dispatches and records every request, and none of those parts

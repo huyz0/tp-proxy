@@ -3,7 +3,7 @@
 //! - [`services`]: what each test container is (image, port, environment,
 //!   readiness), as plain data that tier 1 checks.
 //! - [`containers`]: starting a [`services::Service`] on a private Docker
-//!   network and waiting until it answers.
+//!   [`Network`] through the `docker` CLI and waiting until it answers.
 //! - [`client`]: [`TpufClient`], a thin reqwest client for the turbopuffer
 //!   API and the mock's `/_mock/*` routes.
 //! - [`envoy`]: bootstraps for a stock Envoy in front of a test upstream.
@@ -18,5 +18,5 @@ pub mod envoy;
 pub mod services;
 
 pub use client::{Reply, Request, TpufClient, Transport};
-pub use containers::{Running, network_name};
+pub use containers::{Network, Running, network_name, start};
 pub use services::Service;
