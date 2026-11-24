@@ -1,0 +1,15 @@
+{
+  "cases": {
+    "classify_list": 163,
+    "classify_poll_operation": 734,
+    "classify_query": 496,
+    "classify_unknown": 414,
+    "rewrite_list": 2105,
+    "rewrite_query": 398
+  },
+  "iterations": 1000,
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "tool": "cachegrind --cache-sim=no",
+  "unit": "instructions per call",
+  "valgrind": "valgrind-3.22.0"
+}

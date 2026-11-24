@@ -3,6 +3,7 @@
 
 mod agent_hook;
 mod arch;
+mod bench;
 mod budgets;
 mod ci;
 mod commit_msg;
@@ -41,9 +42,10 @@ usage: cargo xtask <command>
   commit-msg <file>   the commit-msg hook: subject, trailer, tests-kept
   agent-hook <pre-edit|post-edit>
                       agent edit hooks; read the hook JSON on stdin
+  bench               instruction counts for the hot-path cases, recorded
   images <module|probe>
                       build the module image (or the P01 probe image)
-  e2e | perf | bench | fuzz | mutants
+  e2e | perf | fuzz | mutants
                       not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
@@ -51,9 +53,8 @@ usage: cargo xtask <command>
 /// Commands that exist so nobody wonders, each with the phase that builds it.
 const STUBS: &[(&str, &str)] = &[
     ("e2e", "P02 (Docker tiers)"),
-    ("bench", "P07 (instruction and allocation counts)"),
     ("perf", "P07 (three-leg latency harness)"),
-    ("fuzz", "P04 (tpx-json) and P03 (tpx-route)"),
+    ("fuzz", "P04 (tpx-json, then a tpx-route target)"),
     ("mutants", "P12"),
 ];
 
@@ -105,6 +106,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["clippy"] => ci::clippy(root, None),
         ["test"] => ci::test(root, None),
         ["doc"] => ci::doc(root),
+        ["bench"] => bench::run(root),
         ["budgets"] => budgets::check(root),
         ["arch"] => arch::check(root),
         ["crypto-free"] => crypto::check(root),
