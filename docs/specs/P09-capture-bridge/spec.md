@@ -3,7 +3,8 @@
 Source: [docs/plan/phases/P09-capture-bridge.md](../../plan/phases/P09-capture-bridge.md).
 Decisions: ADR 0011 (mirror and outcome join), 0012 and 0018 (the credential
 never reaches the mirror or Kafka), 0019 (outcomes from the gRPC access log),
-0026 (the capture record and the producer seam live in `tpx-core`).
+0027 (the capture record and the producer seam live in `tpx-core`), 0028
+(durability level 2 and record encryption wait).
 
 ## Problem
 
@@ -129,8 +130,10 @@ the commit that adds its test; until then it is marked pending.
 
 ## Open questions
 
-- **Durability level 2 and record encryption.** Asked in the thread:
-  defer both. Level 2 needs the filter to hold the whole write until the
-  bridge answers, which breaks the streamed body path (ADR 0010) and the
-  latency goal; record encryption needs real KMS clients that cannot be
-  tested without accounts.
+- **Durability level 2 and record encryption.** Asked in the thread; the
+  owner was away and the coordinator relayed to ship level 1 only. ADR
+  0028 records why and how either would be added: level 2 needs the filter
+  to hold each write until the bridge answers, which costs the streamed
+  body path (ADR 0010) and the latency goal; record encryption needs real
+  KMS clients that cannot be tested without accounts. Still open until the
+  owner answers.

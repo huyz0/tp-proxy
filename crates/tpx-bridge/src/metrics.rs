@@ -90,6 +90,19 @@ impl Metrics {
         self.add(name, pairs, 1);
     }
 
+    /// Count one gap on `route`, and raise `tpx_bridge_gap_alert` once the
+    /// total passes `threshold`. True only on the gap that raised it, so
+    /// the caller logs once.
+    pub fn gap(&self, route: &'static str, threshold: u64) -> bool {
+        self.inc("tpx_bridge_gap_total", &[("route", route)]);
+        let over = self.total("tpx_bridge_gap_total") > threshold;
+        let raised = over && self.gauge("tpx_bridge_gap_alert") == 0;
+        if raised {
+            self.set("tpx_bridge_gap_alert", 1);
+        }
+        raised
+    }
+
     /// Set a gauge.
     pub fn set(&self, name: &'static str, v: u64) {
         self.gauges
@@ -197,5 +210,17 @@ mod tests {
         assert_eq!(m.total("tpx_bridge_outcomes_total"), 1);
         assert_eq!(m.gauge("tpx_bridge_spooled_bytes"), 42);
         assert_eq!(m.gauge("tpx_bridge_pending"), 0);
+    }
+
+    #[test]
+    fn the_gap_alert_rises_once_past_the_threshold() {
+        let m = Metrics::default();
+        assert!(!m.gap("write", 2) && !m.gap("delete_namespace", 2));
+        assert_eq!(m.gauge("tpx_bridge_gap_alert"), 0);
+        assert!(m.gap("write", 2), "the third gap passes 2");
+        assert!(!m.gap("write", 2), "raised once");
+        assert_eq!(m.gauge("tpx_bridge_gap_alert"), 1);
+        assert_eq!(m.get("tpx_bridge_gap_total", &[("route", "write")]), 3);
+        assert!(Metrics::default().gap("write", 0), "0 alerts on the first");
     }
 }

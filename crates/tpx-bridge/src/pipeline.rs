@@ -71,6 +71,8 @@ pub struct Shared {
     pub spool: Arc<Mutex<Spool>>,
     /// Wakes the sender after an append.
     pub appended: Arc<Notify>,
+    /// `tpx_bridge_gap_alert` turns 1 once the gap total passes this.
+    pub gap_alert_threshold: u64,
 }
 
 impl std::fmt::Debug for Shared {
@@ -79,14 +81,19 @@ impl std::fmt::Debug for Shared {
     }
 }
 
-fn count_emit(m: &Metrics, e: &Emit) {
+fn count_emit(m: &Metrics, e: &Emit, gap_alert_threshold: u64) {
     match e {
         Emit::Dropped { reason, .. } => {
             m.inc("tpx_bridge_dropped_total", &[("reason", reason.as_str())]);
         }
         Emit::Gap { route } => {
             let r = route.map_or("unknown", tpx_core::Route::as_str);
-            m.inc("tpx_bridge_gap_total", &[("route", r)]);
+            if m.gap(r, gap_alert_threshold) {
+                tracing_like_error(
+                    "capture gap over the alert threshold",
+                    &"successful writes were not captured",
+                );
+            }
         }
         Emit::Publish { .. } | Emit::DeadLetter { .. } => {}
     }
@@ -119,7 +126,7 @@ pub async fn run_join(
             _ = tick.tick() => join.tick(shared.clock.now()),
         }
         for e in join.drain() {
-            count_emit(&shared.metrics, &e);
+            count_emit(&shared.metrics, &e, shared.gap_alert_threshold);
             if let Some(r) = ToRecord::from_emit(e)
                 && records.send(r).await.is_err()
             {

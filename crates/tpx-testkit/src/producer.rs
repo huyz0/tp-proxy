@@ -1,5 +1,5 @@
 //! [`InMemoryProducer`]: the fake of `tpx_core::capture::Producer` (ADR
-//! 0026). It behaves like a broker that keeps order per key: a record is
+//! 0027). It behaves like a broker that keeps order per key: a record is
 //! delivered when its ack resolves, and a test can hold acks (a broker that
 //! has not answered yet), lose what it holds (the bridge died first), or
 //! fail enqueues and acks.

@@ -3,9 +3,9 @@
 
 use super::Check;
 use crate::budgets::{
-    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, CMEK_WRITE_ADDED_P50_US, FUZZ_GATE_SECONDS,
-    QUERY_HIT_INSTRUCTIONS, WRITE_INSERT_INSTRUCTIONS_1KIB, WRITE_SCAN_INSTRUCTIONS_PER_KIB,
-    WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
+    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, CAPTURE_ADDED_P50_US, CMEK_WRITE_ADDED_P50_US,
+    FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS, WRITE_INSERT_INSTRUCTIONS_1KIB,
+    WRITE_SCAN_INSTRUCTIONS_PER_KIB, WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
 };
 
 /// The gate table.
@@ -148,6 +148,21 @@ pub const GATES: &[(&str, &[Check])] = &[
             },
         ],
     ),
+    // P09: the bridge's own crate and the record in tpx-core hold their
+    // floors, every criterion is traced, the capture tier passes (prove
+    // mode included) and writes the latency record judged after it.
+    (
+        "P09",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-bridge", "tpx-core"]),
+            Check::Traced,
+            Check::E2e(&["capture"]),
+            Check::CaptureWrite {
+                p50_us: CAPTURE_ADDED_P50_US,
+            },
+        ],
+    ),
     // P11: the shared tiers on both backends, the ext_proc tier (crash,
     // region b, memory), and the three-leg record on each, perf first so
     // the comparison reads fresh records.
@@ -172,3 +187,7 @@ pub const GATES: &[(&str, &[Check])] = &[
         ],
     ),
 ];
+
+#[cfg(test)]
+#[path = "gate_table_tests.rs"]
+mod tests;

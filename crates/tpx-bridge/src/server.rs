@@ -62,6 +62,7 @@ impl Bridge {
             clock,
             metrics: Arc::clone(&metrics),
             spool: Arc::new(Mutex::new(spool)),
+            gap_alert_threshold: config.gap_alert_threshold,
             appended: Arc::new(Notify::new()),
         };
         let (events, events_rx) = mpsc::channel(EVENTS);

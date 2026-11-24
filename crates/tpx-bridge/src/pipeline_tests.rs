@@ -245,6 +245,7 @@ async fn a_success_without_mirror_is_a_gap() {
         r.metric("tpx_bridge_gap_total", &[("route", "write")]) == 1
     })
     .await;
+    assert_eq!(r.bridge.shared.metrics.gauge("tpx_bridge_gap_alert"), 1);
 }
 
 #[tokio::test(start_paused = true)]
