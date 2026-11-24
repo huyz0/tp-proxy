@@ -87,10 +87,10 @@ impl<R: Resolver + 'static> Brain<R> {
     }
 }
 
-#[expect(dead_code, reason = "the response phases read it (P07.4)")]
 pub(crate) struct Routed {
     pub(crate) route: Route,
     pub(crate) grant: Arc<CachedGrant>,
+    #[expect(dead_code, reason = "the decision header reads it (P07.8)")]
     pub(crate) cache: CacheResult,
     pub(crate) buffering: bool,
 }
@@ -102,7 +102,7 @@ enum State {
         headers: RequestHeaders,
         started: Timestamp,
     },
-    Routed(#[expect(dead_code, reason = "the response phases read it (P07.4)")] Routed),
+    Routed(Routed),
     Done,
 }
 
@@ -135,6 +135,29 @@ fn resolve_request(headers: &RequestHeaders, c: &Classified<'_>) -> ResolveReque
     }
 }
 
+/// Write the routing decision into the request headers.
+fn apply(
+    a: &mut impl EnvoyActions,
+    headers: &RequestHeaders,
+    new_path: &str,
+    grant: &CachedGrant,
+    c: &Classified<'_>,
+    physical: Option<&tpx_core::PhysicalNamespace>,
+) {
+    for (name, _) in headers.iter().filter(|(n, _)| n.starts_with(OWN_PREFIX)) {
+        if let Ok(name) = std::str::from_utf8(name) {
+            a.remove_request_header(name);
+        }
+    }
+    a.set_request_header(":path", new_path.as_bytes());
+    a.set_request_header(TENANT_HEADER, grant.tenant().as_str().as_bytes());
+    if let (Some(ns), Some(phys)) = (c.namespace, physical) {
+        a.set_request_header(LOGICAL_HEADER, ns.as_str().as_bytes());
+        a.set_request_header(PHYSICAL_HEADER, phys.as_str().as_bytes());
+    }
+    a.set_request_header(CLUSTER_HEADER, grant.grant().region.as_str().as_bytes());
+}
+
 fn classified(headers: &RequestHeaders) -> Option<Classified<'_>> {
     classify(headers.get_str(":method")?, headers.get_str(":path")?)
 }
@@ -146,7 +169,6 @@ impl<R: Resolver + 'static> Filter<R> {
         matches!(self.state, State::Resolving { .. })
     }
 
-    #[expect(dead_code, reason = "the response phases call it (P07.4)")]
     pub(crate) fn routed(&mut self) -> Option<&mut Routed> {
         match &mut self.state {
             State::Routed(r) => Some(r),
@@ -301,18 +323,12 @@ impl<R: Resolver + 'static> Filter<R> {
             a.remove_request_header(name);
         }
         a.set_filter_state(CREDENTIAL_STATE, key);
-        for (name, _) in headers.iter().filter(|(n, _)| n.starts_with(OWN_PREFIX)) {
-            if let Ok(name) = std::str::from_utf8(name) {
-                a.remove_request_header(name);
-            }
+        if route.maps_response() {
+            // The response is mapped as bytes; a compressed one could not be
+            // (ADR 0023).
+            a.remove_request_header("accept-encoding");
         }
-        a.set_request_header(":path", new_path.as_bytes());
-        a.set_request_header(TENANT_HEADER, grant.tenant().as_str().as_bytes());
-        if let (Some(ns), Some(phys)) = (c.namespace, physical) {
-            a.set_request_header(LOGICAL_HEADER, ns.as_str().as_bytes());
-            a.set_request_header(PHYSICAL_HEADER, phys.as_str().as_bytes());
-        }
-        a.set_request_header(CLUSTER_HEADER, g.region.as_str().as_bytes());
+        apply(a, headers, &new_path, &grant, c, physical);
         a.clear_route_cache();
         a.metric(Metric::Request {
             route: Some(route),

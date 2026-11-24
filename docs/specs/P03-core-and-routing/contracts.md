@@ -187,9 +187,10 @@ pub enum ErrorCode {
     CompressedBodyNotSupported, // 415
     InvalidBody,                // 400
     InvalidGrant,               // 502
+    UpstreamResponseInvalid,    // 502, added in P07 (ADR 0023)
 }
 impl ErrorCode {
-    pub const ALL: [Self; 9];
+    pub const ALL: [Self; 10];
     pub const fn status(self) -> u16;
     pub const fn as_str(self) -> &'static str;  // the code, e.g. "tenant_refused"
     pub const fn message(self) -> &'static str; // fixed text, never request data

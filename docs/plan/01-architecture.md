@@ -196,6 +196,7 @@ All local replies use turbopuffer's error shape `{"status":"error","error":"<cod
 | compressed body on a write route | 415 | `compressed_body_not_supported` |
 | body is not a JSON object | 400 | `invalid_body` |
 | physical namespace invalid (resolver bug) | 502 | `invalid_grant` |
+| list or metadata response the proxy cannot map back (ADR 0023) | 502 | `upstream_response_invalid` |
 
 Upstream errors, including 429, pass through unchanged.
 

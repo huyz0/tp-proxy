@@ -1,7 +1,7 @@
 # P07 contracts
 
 What P08 and P11 code against. P07 changes one `tpx-core` contract: it adds
-`ErrorCode::UpstreamResponseInvalid` (ADR 0021, with P07.4).
+`ErrorCode::UpstreamResponseInvalid` (ADR 0023, with P07.4).
 
 ## `tpx-filter`: the seams
 
@@ -84,3 +84,52 @@ impl FilterConfig {
 pub struct Settings { pub strip: Vec<Box<str>>, pub credentials: HashMap<String, SecretString>, pub decision_header: bool }
 pub enum ConfigError { Json(String), Invalid(&'static str) }
 ```
+
+## `tpx-filter`: the filter
+
+```rust
+pub const TENANT_HEADER: &str = "x-tpx-tenant";
+pub const LOGICAL_HEADER: &str = "x-tpx-logical-ns";   // absent for List
+pub const PHYSICAL_HEADER: &str = "x-tpx-physical-ns"; // absent for List
+pub const CLUSTER_HEADER: &str = "x-tpx-cluster";      // the grant's region
+pub const CREDENTIAL_STATE: &str = "tpx.credential";   // filter state, the turbopuffer key
+pub const OWN_PREFIX: &[u8] = b"x-tpx-";               // client copies removed
+
+pub struct Brain<R>; // one per filter config
+impl<R: Resolver + 'static> Brain<R> {
+    pub fn new(cache: Cache, resolver: Arc<R>, spawner: Arc<dyn Spawn>,
+               clock: Arc<dyn Clock>, settings: Settings) -> Arc<Self>;
+    pub fn cache(&self) -> &Cache;
+    pub fn filter(self: &Arc<Self>) -> Filter<R>; // one per stream
+}
+pub struct Filter<R>;
+impl<R: Resolver + 'static> Filter<R> {
+    pub fn on_request_headers(&mut self, a: &mut impl EnvoyActions) -> HeadersStatus;
+    pub fn on_request_body(&mut self) -> BodyStatus;           // Watermark while resolving
+    pub fn on_scheduled(&mut self, a: &mut impl EnvoyActions); // after a resume: route or reply, then continue
+    pub fn is_resolving(&self) -> bool;
+    pub fn on_response_headers(&mut self, a: &mut impl EnvoyActions, end_of_stream: bool) -> HeadersStatus;
+    pub fn on_response_body(&mut self, a: &mut impl EnvoyActions, end_of_stream: bool) -> BodyStatus;
+}
+```
+
+The request, in order: classify (404 `route_not_supported` for no route,
+and for `Write` and `AsyncCopy` until P08); cache lookup (fresh or stale:
+route now, a stale ticket spawns `Cache::refresh`; refused: 403; miss: spawn
+`Cache::resolve`, return `Stop`); permission (403
+`operation_not_permitted`); path rewrite (502 `invalid_grant` if the grant
+has no physical name or list prefix for the route); credential (502
+`invalid_grant` for an unknown `secret_ref` or an empty key); then remove
+every `x-tpx-*` header, `authorization` and `credential_headers`, and
+`accept-encoding` on list and metadata; set `:path`, the four `x-tpx-*`
+headers and `tpx.credential`; clear the route cache.
+
+The response: a 2xx list or metadata response with a body is buffered
+(`content-length` removed) and mapped; one that cannot be mapped, or is
+compressed, becomes 502 `upstream_response_invalid` (ADR 0023). Everything
+else passes through unbuffered.
+
+## `tpx-core`: the error mapping table
+
+`ErrorCode` gains `UpstreamResponseInvalid` (502, `upstream_response_invalid`);
+`ErrorCode::ALL` is `[Self; 10]` (ADR 0023).

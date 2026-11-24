@@ -25,11 +25,14 @@ pub enum ErrorCode {
     InvalidBody,
     /// 502: the resolver returned a grant the proxy cannot use.
     InvalidGrant,
+    /// 502: a list or metadata response the proxy must map back to logical
+    /// names could not be read, so it is not forwarded (ADR 0023).
+    UpstreamResponseInvalid,
 }
 
 impl ErrorCode {
     /// Every code, in table order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::RouteNotSupported,
         Self::TenantRefused,
         Self::ResolverUnavailable,
@@ -39,6 +42,7 @@ impl ErrorCode {
         Self::CompressedBodyNotSupported,
         Self::InvalidBody,
         Self::InvalidGrant,
+        Self::UpstreamResponseInvalid,
     ];
 
     /// The HTTP status.
@@ -50,7 +54,7 @@ impl ErrorCode {
             Self::ResolverUnavailable => 503,
             Self::EncryptionIsManaged | Self::InvalidBody => 400,
             Self::CompressedBodyNotSupported => 415,
-            Self::InvalidGrant => 502,
+            Self::InvalidGrant | Self::UpstreamResponseInvalid => 502,
         }
     }
 
@@ -67,6 +71,7 @@ impl ErrorCode {
             Self::CompressedBodyNotSupported => "compressed_body_not_supported",
             Self::InvalidBody => "invalid_body",
             Self::InvalidGrant => "invalid_grant",
+            Self::UpstreamResponseInvalid => "upstream_response_invalid",
         }
     }
 
@@ -86,6 +91,9 @@ impl ErrorCode {
             }
             Self::InvalidBody => "the request body must be a JSON object",
             Self::InvalidGrant => "the tenant resolver returned an unusable grant",
+            Self::UpstreamResponseInvalid => {
+                "the upstream response could not be mapped to the tenant's names"
+            }
         }
     }
 }
@@ -118,6 +126,7 @@ mod tests {
                 (415, "compressed_body_not_supported"),
                 (400, "invalid_body"),
                 (502, "invalid_grant"),
+                (502, "upstream_response_invalid"),
             ]
         );
         for c in ErrorCode::ALL {
