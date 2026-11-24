@@ -1853,10 +1853,15 @@ dependencies = [
 name = "tpx-filter"
 version = "0.0.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
  "tpx-cache",
  "tpx-core",
  "tpx-json",
  "tpx-route",
+ "tpx-testkit",
 ]
 
 [[package]]

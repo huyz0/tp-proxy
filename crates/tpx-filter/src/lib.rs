@@ -1,3 +1,19 @@
 //! The filter brain: a per-request state machine over an `EnvoyActions` trait.
 //!
-//! Populated in P07.
+//! Sans-I/O: the brain reads headers through [`EnvoyActions`], hands
+//! resolves to a [`Spawn`]er and is woken through a [`Resume`] handle. The
+//! module glue (`tpx-module-sdk`) implements those over the Envoy SDK and a
+//! Tokio runtime; [`fake`] implements them in memory. See
+//! `docs/specs/P07-filter-and-module-routing/`.
+
+mod actions;
+mod config;
+pub mod fake;
+mod headers;
+
+pub use actions::{
+    BodyStatus, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Resume, Spawn, Task,
+    route_label,
+};
+pub use config::{ConfigError, FilterConfig, Settings};
+pub use headers::RequestHeaders;
