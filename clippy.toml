@@ -11,8 +11,9 @@ cognitive-complexity-threshold = 15
 doc-valid-idents = ["turbopuffer", "Envoy", "ext_proc", "OpenAPI", "CMEK", "BYOK", "KMS", "gRPC", ".."]
 
 # Determinism: behaviour never reads the real clock directly. Code takes an
-# injected `Clock` (tpx-core). The single sanctioned call site carries an
-# `#[allow]` with a reason. `xtask sans-io` repeats this for library crates as a
+# injected `Clock` (tpx-core). The single sanctioned site,
+# crates/tpx-core/src/clock.rs, needs both an `#[allow]` here and the
+# `// sans-io: allow(<reason>)` marker for the text check. `xtask sans-io` repeats this for library crates as a
 # text check so it also covers code clippy does not compile (excluded crates).
 disallowed-methods = [
     { path = "std::time::Instant::now", reason = "inject a Clock instead (docs/standards/rust.md)" },

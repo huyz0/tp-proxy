@@ -230,7 +230,7 @@ mod tests {
             "{err}"
         );
         write(d, "docs/specs/P00-x/spec.md", "- **P00-AC1** Given x.\n");
-        write(d, "xtask/src/lib.rs", "/// P00-AC1\n");
+        write(d, "xtask/src/lib.rs", "/// P00-AC1\n#[test]\nfn x() {}\n");
         assert!(
             run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
                 .unwrap_err()

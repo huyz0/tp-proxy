@@ -1,8 +1,9 @@
 //! `xtask trace`: every acceptance criterion in a spec has a test.
 //!
 //! A criterion is a list item that opens with its id in bold,
-//! `- **P07-AC3** Given ...`. Each one listed under `docs/specs/` must appear in at least
-//! one test function name (`p07_ac3_...`) or doc comment (`/// P07-AC3: ...`)
+//! `- **PNN-ACN** Given ...`. Each one listed under `docs/specs/` must appear in at least
+//! one test function name (`pnn_acn_...`) or the doc comment on a test
+//! (`/// PNN-ACN: ...`)
 //! somewhere in the Rust sources. This is the defence against docs claiming
 //! behaviour that no test checks.
 
@@ -54,24 +55,56 @@ pub fn spec_ids(root: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(out)
 }
 
-/// Whether `src` names `id` in a test function or a doc comment.
+/// Whether `src` names `id` on a test: in the name of a function carrying a
+/// test attribute, or in the doc comments directly above one. A module doc, a
+/// helper function or a string that mentions the id does not count.
 pub fn traced_in(src: &str, id: &str) -> bool {
     let snake = id.to_ascii_lowercase().replace('-', "_");
-    src.lines().map(str::trim).any(|line| {
-        let is_doc =
-            line.starts_with("///") || line.starts_with("//!") || line.starts_with("#[doc");
-        (is_doc && has_token(line, id)) || (line.contains("fn ") && has_token(line, &snake))
-    })
+    tests_with_docs(src)
+        .iter()
+        .any(|(name, docs)| has_token(name, &snake) || has_token(docs, id))
 }
 
-/// `needle` occurs in `hay` and is not followed by another digit, so `AC1`
-/// does not match `AC12`.
+/// Every test function in `src`, with the doc comment lines above it.
+fn tests_with_docs(src: &str) -> Vec<(String, String)> {
+    const TEST_ATTRS: &[&str] = &["#[test]", "#[tokio::test", "#[rstest", "#[test_case"];
+    let mut out = Vec::new();
+    let mut docs = String::new();
+    let mut is_test = false;
+    for line in src.lines().map(str::trim) {
+        if line.starts_with("///") || line.starts_with("#[doc") {
+            docs.push_str(line);
+            docs.push('\n');
+        } else if line.starts_with("#[") {
+            is_test |= TEST_ATTRS.iter().any(|a| line.starts_with(a));
+        } else if let Some(at) = line.find("fn ").filter(|_| is_test) {
+            let name: String = line[at + 3..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            out.push((name, std::mem::take(&mut docs)));
+            is_test = false;
+        } else {
+            docs.clear();
+            is_test = false;
+        }
+    }
+    out
+}
+
+/// `needle` occurs in `hay` as a whole token: not preceded by a letter or
+/// digit, and not followed by another digit, so `AC1` does not match `AC12`.
 fn has_token(hay: &str, needle: &str) -> bool {
     hay.match_indices(needle).any(|(i, _)| {
-        !hay[i + needle.len()..]
+        let before = hay[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        let after = hay[i + needle.len()..]
             .chars()
             .next()
-            .is_some_and(|c| c.is_ascii_digit())
+            .is_some_and(|c| c.is_ascii_digit());
+        !before && !after
     })
 }
 
@@ -131,30 +164,48 @@ mod tests {
     }
 
     #[test]
-    fn doc_comments_count_and_numbers_do_not_prefix_match() {
+    fn only_tests_and_their_doc_comments_count() {
+        let t = "#[test]";
         assert!(traced_in(
-            "    /// P07-AC3: the cap holds\n    #[test]\n",
-            "P07-AC3"
+            &format!("    /// P99-AC3: holds\n    {t}\n    fn x() {{}}\n"),
+            "P99-AC3"
         ));
-        assert!(!traced_in("/// P07-AC31\n", "P07-AC3"));
-        assert!(!traced_in("fn p07_ac31_x() {}\n", "p07_ac3"));
-        assert!(!traced_in("// P07-AC3 in a plain comment\n", "P07-AC3"));
-        assert!(traced_in("fn p07_ac3_x() {}\n", "P07-AC3"));
+        assert!(traced_in(
+            &format!("{t}\n#[should_panic]\nfn p99_ac3_x() {{}}\n"),
+            "P99-AC3"
+        ));
+        assert!(!traced_in(
+            &format!("/// P99-AC31\n{t}\nfn x() {{}}\n"),
+            "P99-AC3"
+        ));
+        assert!(!traced_in(
+            &format!("{t}\nfn p99_ac31_x() {{}}\n"),
+            "P99-AC3"
+        ));
+        assert!(!traced_in(&format!("{t}\nfn xp99_ac3() {{}}\n"), "P99-AC3"));
+        assert!(!traced_in("//! P99-AC3 in a module doc\n", "P99-AC3"));
+        assert!(!traced_in(
+            "/// P99-AC3 on a helper\nfn helper() {}\n",
+            "P99-AC3"
+        ));
+        assert!(!traced_in("fn p99_ac3_helper() {}\n", "P99-AC3"));
+        let detached = format!("/// P99-AC3\nconst X: u8 = 1;\n{t}\nfn x() {{}}\n");
+        assert!(!traced_in(&detached, "P99-AC3"));
     }
 
     #[test]
     fn only_bold_list_items_declare_criteria() {
         assert_eq!(
-            declared("- **P07-AC3** Given a").as_deref(),
-            Some("P07-AC3")
+            declared("- **P99-AC3** Given a").as_deref(),
+            Some("P99-AC3")
         );
         assert_eq!(
-            declared("  - **P07-AC3** nested").as_deref(),
-            Some("P07-AC3")
+            declared("  - **P99-AC3** nested").as_deref(),
+            Some("P99-AC3")
         );
         assert_eq!(declared("Given `P99-AC1` in a sentence"), None);
-        assert_eq!(declared("- **Note** P07-AC3"), None);
-        assert_eq!(declared("- **P07-AC3 extra** x"), None);
+        assert_eq!(declared("- **Note** P99-AC3"), None);
+        assert_eq!(declared("- **P99-AC3 extra** x"), None);
     }
 
     #[test]

@@ -30,5 +30,8 @@ on is the command line of `xtask` and the files it reads.
   `/// P07-AC3: ...` on the test.
 - Commit subject `P07.3: <lowercase summary>` with a `Co-Authored-By:` trailer.
 - A removed test needs `Removes-test: <name>` in the commit message.
-- A pure crate keeps the real clock behind the one line marked
-  `// sans-io: allow(<reason>)`.
+- The real clock appears only in `crates/tpx-core/src/clock.rs`, on lines
+  marked `// sans-io: allow(<reason>)` and carrying
+  `#[allow(clippy::disallowed_methods)]`. The marker anywhere else fails.
+- A criterion is traced only by a test: a function with a test attribute whose
+  name contains `pnn_acn`, or whose doc comment names `PNN-ACN`.

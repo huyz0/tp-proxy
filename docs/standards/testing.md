@@ -26,7 +26,8 @@ when Docker is absent rather than passing vacuously.
 - **Name tests after behaviour**: `refuses_client_encryption_field`, not
   `test_scan`.
 - **Trace every criterion.** A test proving `P07-AC3` is named `p07_ac3_...` or
-  carries `/// P07-AC3: ...`. `xtask trace` fails on any criterion in
+  carries `/// P07-AC3: ...` directly above it. Only functions with a test
+  attribute count; a module doc or helper that mentions the id does not. `xtask trace` fails on any criterion in
   `docs/specs/` without one.
 - **Fakes, not mocks.** `tpx-testkit` holds working in-memory implementations
   (`FakeResolver`, `FakeClock`, `FakeActions`, `InMemoryProducer`). A fake

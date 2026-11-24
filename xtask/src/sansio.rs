@@ -27,21 +27,36 @@ pub const BANNED: &[&str] = &[
     "UnixStream",
     "UnixListener",
     "UnixDatagram",
-    "tokio::time::sleep",
-    "std::thread::sleep",
+    "time::sleep",
+    "thread::sleep",
+    "Utc::now",
+    "Local::now",
+    "OffsetDateTime::now",
 ];
 
-/// The one way to keep a banned token: a marker on the same line with a reason,
-/// for the single sanctioned `SystemClock` in `tpx-core`. Review watches it.
+/// The one way to keep a banned token: a marker on the same line with a
+/// reason, and only in [`CLOCK_FILE`], which holds the single `SystemClock`.
+/// The marker anywhere else is itself a violation.
 pub const ALLOW_MARKER: &str = "// sans-io: allow(";
+
+/// The only file where [`ALLOW_MARKER`] is honoured.
+pub const CLOCK_FILE: &str = "crates/tpx-core/src/clock.rs";
 
 /// Check the pure crates under `root/crates`.
 pub fn check(root: &Path) -> Outcome {
     let mut hits = Vec::new();
     for krate in PURE {
         for path in rust_sources(&root.join("crates").join(krate)) {
+            let is_clock = rel(root, &path) == CLOCK_FILE;
             for (n, line) in read(&path)?.lines().enumerate() {
                 if line.contains(ALLOW_MARKER) {
+                    if !is_clock {
+                        hits.push(format!(
+                            "  {}:{}: `{ALLOW_MARKER}` is honoured only in {CLOCK_FILE}",
+                            rel(root, &path),
+                            n + 1
+                        ));
+                    }
                     continue;
                 }
                 let code = line.split("//").next().unwrap_or_default();
@@ -91,6 +106,25 @@ mod tests {
             err.contains("crates/tpx-cache/src/io.rs:1: `tokio::net`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn the_allow_marker_outside_the_clock_file_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "crates/tpx-cache/src/lib.rs",
+            "let n = Instant::now(); // sans-io: allow(sneaky)\n",
+        );
+        let err = check(dir.path()).unwrap_err();
+        assert!(err.contains("crates/tpx-cache/src/lib.rs:1"), "{err}");
+        assert!(err.contains("honoured only in"), "{err}");
+        write(
+            dir.path(),
+            "crates/tpx-cache/src/lib.rs",
+            "std::thread::sleep(d);\n",
+        );
+        assert!(check(dir.path()).unwrap_err().contains("thread::sleep"));
     }
 
     #[test]

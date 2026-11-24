@@ -14,6 +14,8 @@ One task, one commit, every commit green.
 | P00.8 | `AGENTS.md`, `CLAUDE.md`, standards, product docs | done |
 | P00.9 | ADRs 0001 to 0015 | done |
 | P00.10 | Skills and the quality reviewer | done |
+| P00.11 | Review: trace counts only tests, the clock marker only in `clock.rs` | done |
+| P00.12 | Review: tighter crypto, ignore and sleep checks, CI on push, stated limits | done |
 
 `xtask sans-io` (P00-AC2) landed with P00.3 because it is the same kind of
 check. The commit-msg check, the agent hooks and the stub commands landed

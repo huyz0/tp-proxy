@@ -35,8 +35,10 @@ actions out. The pure crates are `tpx-core`, `tpx-route`, `tpx-json`,
 `tpx-cache` and `tpx-filter`. They:
 
 - name no socket type (`xtask sans-io`);
-- read no real clock: they take `tpx_core::Clock`, and the one `SystemClock`
-  carries a `// sans-io: allow(<reason>)` marker;
+- read no real clock: they take `tpx_core::Clock`. The one `SystemClock` lives
+  in `crates/tpx-core/src/clock.rs`, and each real-clock line there needs both
+  a `// sans-io: allow(<reason>)` marker (for `xtask sans-io`, which honours it
+  in that file only) and `#[allow(clippy::disallowed_methods)]` (for clippy);
 - depend only downward (`xtask arch`): `tpx-core` on nothing internal, the
   next three on `tpx-core` only, `tpx-filter` on those four.
 
