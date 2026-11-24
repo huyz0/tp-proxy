@@ -7,7 +7,12 @@ use tower::ServiceExt;
 const CTX: &str = "encryption_context";
 
 fn app_with(config: Config) -> (Arc<Mock>, Router) {
-    let mock = Arc::new(Mock::new(config).unwrap().with_clock(|| UNIX_EPOCH));
+    let mock = Arc::new(
+        Mock::new(config)
+            .unwrap()
+            .with_clock(|| UNIX_EPOCH)
+            .with_tokio_timer(),
+    );
     (mock.clone(), mock.router())
 }
 

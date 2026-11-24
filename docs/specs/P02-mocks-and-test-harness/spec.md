@@ -47,6 +47,7 @@ Out:
 - **P02-AC3** Given a first write with key K and context C, when a second write sends key K2 or context C2, then the mock answers 400; metadata shows K and C.
 - **P02-AC4** Given namespace `fault-429-x`, when any request targets it, then the mock answers 429.
 - **P02-AC5** Given `MOCK_LATENCY_MS=5`, when 100 queries run, then p50 is between 5 and 6 ms.
+- **P02-AC6** Given the minifugu image, when the test client writes and queries a namespace, then the rows come back.
 
 ## Decisions made while building
 
@@ -67,6 +68,13 @@ Out:
   minifugu 0.2.2 answers 400 `unsupported write field <name>`, checked
   against the built image, so P02-AC1 says 400. The point of the criterion,
   strict minifugu against lenient mock, is unchanged.
+- The mock's fixed latency waits on a blocking-pool thread, not tokio's
+  timer: tokio's timer rounds up to the next millisecond, which put the
+  measured p50 at 6.9 ms for `MOCK_LATENCY_MS=5`. On a thread it lands just
+  above 5 ms. Tier 1 switches to tokio's timer so it can pause the clock.
+- Docker has no network aliases through testcontainers, so each container is
+  named `<network>-<alias>` and reached by that name; every test makes its
+  own network, so tests run in parallel.
 - Like turbopuffer and minifugu, the mock answers 401 to a request without
   `Authorization: Bearer <key>`. It does not check which key: that is each
   test's assertion, made on the recording.

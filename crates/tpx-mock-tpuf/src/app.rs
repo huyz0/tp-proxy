@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::body::to_bytes;
@@ -39,6 +39,7 @@ pub struct Mock {
     store: Mutex<Store>,
     recorded: Mutex<Vec<Recorded>>,
     now: Clock,
+    precise: bool,
 }
 
 impl std::fmt::Debug for Mock {
@@ -68,7 +69,28 @@ impl Mock {
             store: Mutex::new(Store::default()),
             recorded: Mutex::new(Vec::new()),
             now: Box::new(time::system_now),
+            precise: true,
         })
+    }
+
+    /// Wait on tokio's timer instead of a blocking-pool thread, so tests can
+    /// pause the clock. tokio's timer has millisecond resolution and rounds
+    /// up, which adds about a millisecond to every delay: fine for a test,
+    /// wrong for the fixed latency of a perf run, so the binary never uses it.
+    #[must_use]
+    pub fn with_tokio_timer(mut self) -> Self {
+        self.precise = false;
+        self
+    }
+
+    /// Wait `d`: on a blocking-pool thread by default, which overshoots by
+    /// tens of microseconds rather than tokio's millisecond.
+    async fn delay(&self, d: Duration) {
+        if self.precise {
+            let _ = tokio::task::spawn_blocking(move || std::thread::sleep(d)).await;
+        } else {
+            tokio::time::sleep(d).await;
+        }
     }
 
     /// Replace the clock that stamps `created_at` and `updated_at`.
@@ -106,7 +128,7 @@ async fn handle(State(mock): State<Arc<Mock>>, req: Request) -> Response {
     }
     let mut rec = Recorded::new(&parts, &bytes);
     if !mock.config.latency.is_zero() {
-        tokio::time::sleep(mock.config.latency).await;
+        mock.delay(mock.config.latency).await;
     }
     let response = match route {
         None => ApiError::new(StatusCode::NOT_FOUND, "route not found").into_response(),
@@ -153,7 +175,7 @@ async fn respond(
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             return Err(ApiError::new(status, format!("fault injected: {code}")));
         }
-        Some(Fault::Slow(d)) => tokio::time::sleep(d).await,
+        Some(Fault::Slow(d)) => mock.delay(d).await,
         Some(Fault::Reset) => {
             let mut r =
                 ApiError::new(StatusCode::BAD_GATEWAY, "fault injected: reset").into_response();

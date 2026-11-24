@@ -1,3 +1,22 @@
-//! Fakes, Docker harness helpers and golden fixtures for tests.
+//! Docker harness helpers and the turbopuffer test client.
 //!
-//! Populated in P02.
+//! - [`services`]: what each test container is (image, port, environment,
+//!   readiness), as plain data that tier 1 checks.
+//! - [`containers`]: starting a [`services::Service`] on a private Docker
+//!   network and waiting until it answers.
+//! - [`client`]: [`TpufClient`], a thin reqwest client for the turbopuffer
+//!   API and the mock's `/_mock/*` routes.
+//! - [`envoy`]: bootstraps for a stock Envoy in front of a test upstream.
+//!
+//! `FakeClock`, `FakeActions` and `InMemoryProducer` land with the traits
+//! they fake (P03, P07, P09). Docker tests are `#[ignore]`d and run through
+//! `cargo xtask e2e`, which fails when Docker is absent.
+
+pub mod client;
+pub mod containers;
+pub mod envoy;
+pub mod services;
+
+pub use client::{Reply, Request, TpufClient, Transport};
+pub use containers::{Running, network_name};
+pub use services::Service;
