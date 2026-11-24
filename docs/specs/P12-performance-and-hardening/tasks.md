@@ -10,7 +10,7 @@ One task, one commit, every commit green.
 | P12.4 | Security pass and prove mode for all properties | done |
 | P12.5 | User guide with tested configs | done |
 | P12.6 | Release workflow and v0.1.0 | done (the tag waits for Huy) |
-| P12.7 | Real turbopuffer smoke suite (not gated) | todo |
+| P12.7 | Real turbopuffer smoke suite (not gated) | done (not run: no turbopuffer account here) |
 | P12.8 | Carried-over hardening: replayer stop deadline, non-blocking commit, bridge Kafka errors | done |
 
 The spec and test plan land with P12.8, the first commit; each criterion

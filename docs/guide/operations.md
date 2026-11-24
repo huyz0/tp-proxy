@@ -59,3 +59,18 @@ measured by `cargo xtask e2e scale` and recorded in
   not know rather than guessing.
 - Drain a proxy node the way you drain any Envoy (`/healthcheck/fail`, then
   stop). The cache is per node and refills from the resolver.
+
+## Checking a deployment against real turbopuffer
+
+The proxy's own tests run against a mock built from turbopuffer's API
+documentation. To check the module against the real service, with a key
+for a throwaway organisation (the suite writes and then deletes one
+namespace):
+
+```bash
+TPUF_API_KEY=... TPUF_REGION=aws-us-east-1 cargo xtask smoke --real
+```
+
+It runs the guide's config for that region unchanged, with the mock
+resolver granting a tenant without CMEK, and checks a write, a query, a
+scoped namespace list and a delete. It is not part of any gate.

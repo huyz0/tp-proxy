@@ -20,6 +20,7 @@ mod proc;
 mod release;
 mod sansio;
 mod secrets;
+mod smoke;
 mod tests_kept;
 mod trace;
 
@@ -60,6 +61,8 @@ usage: cargo xtask <command>
   release --dry-run | --version <v>
                       host-arch release artifacts, SHA256SUMS, and the
                       module loaded in stock Envoy v1.37.0 (target/dist)
+  smoke --real        the manual suite against a real turbopuffer
+                      (TPUF_API_KEY, TPUF_REGION); not gated
   perf                not built yet; names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
@@ -142,6 +145,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["mutants", krate] => mutants::run(root, Some(krate)),
         ["e2e", rest @ ..] => e2e_run(root, rest),
         ["release", rest @ ..] => release::run(root, rest),
+        ["smoke", rest @ ..] => smoke::run(root, rest),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;
             tests_kept_staged(root, file)
