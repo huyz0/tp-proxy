@@ -261,9 +261,18 @@ impl<R: Resolver + 'static> Filter<R> {
         let Some(c) = classified(&headers) else {
             return self.reply(a, None, ErrorCode::RouteNotSupported);
         };
-        // Every scanned route needs a JSON object.
-        if c.route.scans_body() && end_of_stream {
-            return self.reply(a, Some(c.route), ErrorCode::InvalidBody);
+        if c.route.scans_body() {
+            // The scanner reads JSON, never a compressed body (ADR 0010).
+            // Every value counts: a second header must not slip past.
+            if headers.iter().any(|(n, v)| {
+                n == b"content-encoding" && !v.trim_ascii().eq_ignore_ascii_case(b"identity")
+            }) {
+                return self.reply(a, Some(c.route), ErrorCode::CompressedBodyNotSupported);
+            }
+            // Every scanned route needs a JSON object.
+            if end_of_stream {
+                return self.reply(a, Some(c.route), ErrorCode::InvalidBody);
+            }
         }
         let brain = Arc::clone(&self.brain);
         match brain.cache.lookup(c.namespace, &headers) {

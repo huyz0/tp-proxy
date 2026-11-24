@@ -52,7 +52,7 @@ the commit that adds its test; until then it is marked pending.
 - P08-AC4 (pending) Given a client body containing `encryption`, for every grant case, then 400 `encryption_is_managed` and the namespace is unchanged.
 - **P08-AC5** Given `copy_from_namespace: "orders"` from tenant `acme`, then the upstream body names `t_acme__orders`; given a source that resolves to another tenant or an unmapped name, then 403 `source_not_permitted`; `source_api_key` never reaches upstream.
 - P08-AC6 (pending) Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
-- P08-AC7 (pending) Given `content-encoding: gzip` on a write, then 415.
+- **P08-AC7** Given `content-encoding: gzip` on a write, then 415.
 - P08-AC8 (pending) Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
 - P08-AC9 (pending) Given a 1 MiB write, when measured on the three-leg harness, then CMEK injection adds under 0.5 ms p50.
 
@@ -108,7 +108,8 @@ the commit that adds its test; until then it is marked pending.
   length. Envoy re-frames the body: HTTP/2 needs nothing, and the HTTP/1.1
   test clusters get chunked encoding.
 - **Any `content-encoding` but `identity` is 415**
-  `compressed_body_not_supported`, before the cache lookup.
+  `compressed_body_not_supported`, before the cache lookup. Every value of
+  the header counts, so a second `content-encoding` cannot slip past.
 - **Trailers end the body.** A trailer phase on a scanned route finishes
   the scan, so a body cut short before its trailers is `invalid_body`.
 

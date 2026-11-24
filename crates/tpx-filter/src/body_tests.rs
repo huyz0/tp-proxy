@@ -205,3 +205,70 @@ async fn a_body_held_during_a_miss_is_scanned_on_resume() {
     assert_eq!(a.continued, 0);
     assert!(a.forwarded.is_empty());
 }
+
+/// P08-AC7: a compressed write is refused before the cache is asked.
+#[tokio::test]
+async fn p08_ac7_a_compressed_write_is_415_and_identity_is_not_compressed() {
+    let rig = rig();
+    for (path, encoding) in [
+        ("/v2/namespaces/orders", "gzip"),
+        ("/v2/namespaces/orders/async", "br"),
+        ("/v2/namespaces/orders", "identity, gzip"),
+    ] {
+        let mut a = FakeActions::request(
+            "POST",
+            path,
+            &[("x-tenant", "acme"), ("content-encoding", encoding)],
+        );
+        let mut f = rig.brain.filter();
+        assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Stop);
+        assert_eq!(replied(&a), Some(415), "{encoding}");
+        assert!(
+            a.local_reply
+                .unwrap()
+                .body
+                .contains("compressed_body_not_supported")
+        );
+    }
+    let mut a = FakeActions::request(
+        "POST",
+        "/v2/namespaces/orders",
+        &[
+            ("x-tenant", "acme"),
+            ("content-encoding", "identity"),
+            ("content-encoding", "gzip"),
+        ],
+    );
+    rig.brain.filter().on_request_headers(&mut a, false);
+    assert_eq!(replied(&a), Some(415), "a second value counts");
+    assert_eq!(rig.spawner.pending(), 0, "no resolve");
+    // `identity` is no compression, and a query's encoding is not ours.
+    for (path, encoding) in [
+        ("/v2/namespaces/orders", "Identity"),
+        ("/v2/namespaces/orders/query", "gzip"),
+    ] {
+        let mut a = FakeActions::request(
+            "POST",
+            path,
+            &[("x-tenant", "acme"), ("content-encoding", encoding)],
+        );
+        rig.brain.filter().on_request_headers(&mut a, false);
+        assert_eq!(a.local_reply, None, "{path} {encoding}");
+    }
+}
+
+#[tokio::test]
+async fn content_length_goes_only_on_scanned_routes() {
+    let rig = rig();
+    warm(&rig, "acme").await;
+    let mut a = write("acme");
+    rig.brain.filter().on_request_headers(&mut a, false);
+    assert_eq!(a.header("content-length"), None);
+    let mut q = FakeActions::request(
+        "POST",
+        "/v2/namespaces/orders/query",
+        &[("x-tenant", "acme"), ("content-length", "2")],
+    );
+    send(&rig, &mut q).await;
+    assert_eq!(q.header("content-length"), Some("2"));
+}
