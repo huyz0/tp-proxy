@@ -32,7 +32,7 @@ Envoy v1.37.0.
 
 ### Measured
 
-- Added p99 over plain Envoy on a cache hit: about 0.1 to 0.25 ms below
+- Added p99 over plain Envoy on a cache hit: between -0.15 and +0.4 ms below
   saturation on a shared four-vCPU host (`docs/product/perf/`).
 - 1,000 concurrent requests for a new tenant: one resolver call.
 - A soak with a two-minute resolver outage: no errors for cached tenants,

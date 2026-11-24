@@ -98,6 +98,25 @@ pub use table::GATES;
 mod checks;
 use checks::{Runners, one};
 
+/// The checks a gate runs, each with the phase it belongs to: `phase`'s
+/// own, with [`Check::Previous`] expanded in place to every earlier row's.
+pub fn sequence(
+    phase: &'static str,
+    checks: &'static [Check],
+) -> Vec<(&'static str, &'static Check)> {
+    let mut out = Vec::new();
+    for check in checks {
+        if let Check::Previous = check {
+            for (earlier, rows) in GATES.iter().take_while(|(p, _)| *p != phase) {
+                out.extend(rows.iter().map(|c| (*earlier, c)));
+            }
+        } else {
+            out.push((phase, check));
+        }
+    }
+    out
+}
+
 /// Run the gate for `phase`.
 pub fn run(
     root: &Path,
@@ -106,23 +125,15 @@ pub fn run(
     cov: &dyn Fn(&Path, &str) -> Outcome,
     e2e: &dyn Fn(&Path, &str) -> Outcome,
 ) -> Outcome {
-    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
+    let Some((phase, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
         return Err(format!(
             "gate {phase} is not defined: {phase} adds its row to GATES in xtask/src/gate_table.rs"
         ));
     };
     let fns = Runners { ci, cov, e2e };
     let mut done = BTreeSet::new();
-    for check in *checks {
-        if let Check::Previous = check {
-            for (earlier, rows) in GATES.iter().take_while(|(p, _)| *p != phase) {
-                for c in *rows {
-                    one(root, earlier, c, &fns, &mut done)?;
-                }
-            }
-        } else {
-            one(root, phase, check, &fns, &mut done)?;
-        }
+    for (p, check) in sequence(phase, checks) {
+        one(root, p, check, &fns, &mut done)?;
     }
     println!("\nxtask: gate {phase} passed");
     Ok(())

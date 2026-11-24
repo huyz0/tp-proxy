@@ -4,11 +4,12 @@ use super::*;
 use crate::proc::testutil::write;
 
 fn attempt(envoy_p99: u64, p50: u64, p99: u64) -> Value {
-    json!({"envoy": {"p50_us": 100, "p99_us": envoy_p99}, "module": {"p50_us": p50, "p99_us": p99}})
+    json!({"envoy": {"p50_us": 100, "p99_us": envoy_p99, "n": 5000}, "module": {"p50_us": p50, "p99_us": p99, "n": 5000}})
 }
 
 fn level(c: u64, envoy_p99: u64, p50: u64, p99: u64) -> Value {
-    json!({"c": c, "attempts": [attempt(envoy_p99, p50, p99)]})
+    let a = attempt(envoy_p99, p50, p99);
+    json!({"c": c, "attempts": [a, a, a]})
 }
 
 fn sweep_doc(levels: &[Value]) -> String {
@@ -32,9 +33,21 @@ fn p12_ac1_the_sweep_is_judged_at_every_level() {
 
     // One clean attempt among noisy ones passes the level.
     let mut retried = ok.clone();
-    retried[3] = json!({"c": 128, "attempts": [attempt(900, 500, 1900), attempt(900, 500, 1500)]});
+    let noisy = attempt(900, 500, 1900);
+    retried[3] = json!({"c": 128, "attempts": [noisy, noisy, attempt(900, 500, 1500)]});
     write(dir.path(), SWEEP, &sweep_doc(&retried));
     assert!(sweep(dir.path(), 1000, 5.0).is_ok());
+    // Best of three means three were measured, each on enough requests.
+    retried[3] = json!({"c": 128, "attempts": [attempt(900, 500, 1500)]});
+    write(dir.path(), SWEEP, &sweep_doc(&retried));
+    let err = sweep(dir.path(), 1000, 5.0).unwrap_err();
+    assert!(err.contains("c=128: 1 attempt(s), not 3"), "{err}");
+    let mut thin = attempt(900, 500, 1500);
+    thin["module"]["n"] = json!(12);
+    retried[3] = json!({"c": 128, "attempts": [thin, thin, thin]});
+    write(dir.path(), SWEEP, &sweep_doc(&retried));
+    let err = sweep(dir.path(), 1000, 5.0).unwrap_err();
+    assert!(err.contains("module measured 12 requests"), "{err}");
     retried[3] = json!({"c": 128, "attempts": []});
     write(dir.path(), SWEEP, &sweep_doc(&retried));
     assert!(

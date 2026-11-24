@@ -89,3 +89,11 @@ added p50 15 to 175 µs, tail amplification 1.6 to 3.8 except one c = 128
 attempt at 5.5, with Envoy alone's at 5.3 in the same attempt. Five-minute
 soak on the module with capture: 60,008 requests, no error, 120 new-tenant
 503s all inside the outage, no capture gap, Envoy memory +0.6%.
+
+## Amendment (P12 review)
+
+"Best of three" means three were measured: the judge also refuses a level
+with fewer than three attempts (`SWEEP_ATTEMPTS`) and an attempt with
+fewer than 1,000 requests on either leg (`SWEEP_MIN_SAMPLES`). The
+recorded runs hold about 4,200 to 10,600 per leg. Both tighten the
+criterion; no budget moved.

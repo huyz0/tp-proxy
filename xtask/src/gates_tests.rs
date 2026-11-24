@@ -390,3 +390,6 @@ fn p11_compares_the_backends_after_both_perf_tiers_and_needs_both_records() {
     write(dir.path(), crate::bench::THREE_LEG_EXTPROC, &rec("extproc"));
     assert!(backend_comparison(dir.path()).is_ok());
 }
+
+#[path = "gates_previous_tests.rs"]
+mod previous;

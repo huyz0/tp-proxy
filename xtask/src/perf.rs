@@ -97,7 +97,7 @@ fn show(a: &[Attempt]) -> String {
 /// `p99_us` to Envoy alone's p99 with tail amplification under `tail_max`
 /// (ADR 0029). The ext_proc sweep is printed beside it when present.
 pub fn sweep(root: &Path, p99_us: u64, tail_max: f64) -> Outcome {
-    let mut bad = Vec::new();
+    let mut bad = measured_enough(root, SWEEP)?;
     for (c, attempts) in sweep_levels(root, SWEEP)? {
         println!(
             "sweep: module c={c:<3} added p99/tail per attempt: {}",
@@ -126,6 +126,37 @@ pub fn sweep(root: &Path, p99_us: u64, tail_max: f64) -> Outcome {
     } else {
         Err(format!("sweep: {}", bad.join("; ")))
     }
+}
+
+/// Levels of `file` with fewer than [`SWEEP_ATTEMPTS`](crate::budgets::SWEEP_ATTEMPTS) attempts, or an
+/// attempt with fewer than [`SWEEP_MIN_SAMPLES`](crate::budgets::SWEEP_MIN_SAMPLES) requests on a leg: "best
+/// of three" means three were measured.
+fn measured_enough(root: &Path, file: &str) -> Result<Vec<String>, String> {
+    use crate::budgets::{SWEEP_ATTEMPTS, SWEEP_MIN_SAMPLES};
+    let doc = load(root, file)?;
+    let leg = doc["leg"].as_str().unwrap_or("module").to_owned();
+    let mut bad = Vec::new();
+    for l in doc["levels"].as_array().cloned().unwrap_or_default() {
+        let c = l["c"].as_u64().unwrap_or(0);
+        let attempts = l["attempts"].as_array().cloned().unwrap_or_default();
+        if !attempts.is_empty() && attempts.len() < SWEEP_ATTEMPTS {
+            bad.push(format!(
+                "c={c}: {} attempt(s), not {SWEEP_ATTEMPTS}",
+                attempts.len()
+            ));
+        }
+        for a in &attempts {
+            for side in ["envoy", leg.as_str()] {
+                let n = a[side]["n"].as_u64().unwrap_or(0);
+                if n < SWEEP_MIN_SAMPLES {
+                    bad.push(format!(
+                        "c={c}: {side} measured {n} requests, under {SWEEP_MIN_SAMPLES}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(bad)
 }
 
 /// What a soak record breaks, if anything.

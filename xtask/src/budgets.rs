@@ -37,6 +37,12 @@ pub const COLD_STORM_RESOLVER_CALLS: u64 = 1;
 /// Tail amplification p99 / p50 across the concurrency sweep.
 pub const TAIL_AMPLIFICATION_MAX: f64 = 5.0;
 
+/// Attempts each sweep level must record to be judged (ADR 0029).
+pub const SWEEP_ATTEMPTS: usize = 3;
+
+/// Requests per leg an attempt must hold to be judged at all.
+pub const SWEEP_MIN_SAMPLES: u64 = 1_000;
+
 /// Seconds a soak must run for the gate to judge it (P12-AC2).
 pub const SOAK_SECONDS: u64 = 1_800;
 

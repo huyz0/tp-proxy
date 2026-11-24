@@ -34,7 +34,15 @@ pub(super) fn one(
         }
         Check::E2e(tiers) => {
             for t in *tiers {
-                if first(format!("e2e {t}")) {
+                // A perf tier writes the record a later judge in the same
+                // row reads, so it runs again rather than leave that judge
+                // a record from much earlier in the gate (ADR 0024).
+                let key = if t.starts_with("perf") {
+                    format!("e2e {t} for {phase}")
+                } else {
+                    format!("e2e {t}")
+                };
+                if first(key) {
                     (fns.e2e)(root, t)?;
                 }
             }

@@ -40,6 +40,8 @@ jobs:
           name: dist-${{ matrix.arch }}
           path: target/dist
           if-no-files-found: error
+      # Per-architecture tags only; the version tags users pull are the
+      # manifests `publish` makes once both architectures built.
       - name: Push the images, tagged by version and architecture
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,6 +79,8 @@ jobs:
             cat "dist/$arch/SHA256SUMS" >> out/SHA256SUMS
             find "dist/$arch" -type f ! -name SHA256SUMS -exec mv {} out/ \;
           done
+          # Artifacts lose the executable bit in transit; the binaries need it.
+          chmod +x out/tpx-*
           (cd out && sha256sum --check --strict SHA256SUMS)
       - name: Multi-architecture image manifests
         env:

@@ -63,12 +63,10 @@ usage: cargo xtask <command>
                       module loaded in stock Envoy v1.37.0 (target/dist)
   smoke --real        the manual suite against a real turbopuffer
                       (TPUF_API_KEY, TPUF_REGION); not gated
-  perf                not built yet; names the phase that builds it
+  perf                judge the scale tier's records (sweep, storm, soaks)
+                      in target/perf against the budgets
   skills | adrs       skill frontmatter and ADR structure
 ";
-
-/// Commands that exist so nobody wonders, each with the phase that builds it.
-const STUBS: &[(&str, &str)] = &[("perf", "P07 (three-leg latency harness)")];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -145,17 +143,27 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["mutants", krate] => mutants::run(root, Some(krate)),
         ["e2e", rest @ ..] => e2e_run(root, rest),
         ["release", rest @ ..] => release::run(root, rest),
+        ["perf"] => perf_judge(root),
         ["smoke", rest @ ..] => smoke::run(root, rest),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;
             tests_kept_staged(root, file)
         }
-        [cmd, ..] if STUBS.iter().any(|(c, _)| c == cmd) => {
-            let phase = STUBS.iter().find(|(c, _)| c == cmd).map_or("", |(_, p)| *p);
-            Err(format!("`{cmd}` is not built yet; it arrives in {phase}"))
-        }
         _ => Err(format!("unknown command `{}`\n{USAGE}", args.join(" "))),
     }
+}
+
+/// `xtask perf`: the P12 gate's judges over the records the scale tier
+/// left, so the nightly run fails on a regression rather than only
+/// uploading the numbers.
+fn perf_judge(root: &Path) -> Outcome {
+    use budgets::{
+        CACHE_HIT_ADDED_P99_US, COLD_STORM_RESOLVER_CALLS, SOAK_MEMORY_GROWTH_PCT, SOAK_SECONDS,
+        TAIL_AMPLIFICATION_MAX,
+    };
+    perf::sweep(root, CACHE_HIT_ADDED_P99_US, TAIL_AMPLIFICATION_MAX)?;
+    perf::cold_storm(root, COLD_STORM_RESOLVER_CALLS)?;
+    perf::soak(root, SOAK_SECONDS, SOAK_MEMORY_GROWTH_PCT)
 }
 
 /// `xtask e2e` with the real Docker, image builds and cargo.
@@ -221,9 +229,9 @@ mod tests {
     }
 
     #[test]
-    fn stubs_fail_and_name_the_phase_that_builds_them() {
-        let err = dispatch(Path::new("."), &["perf"]).unwrap_err();
-        assert!(err.contains("P07"), "{err}");
+    fn perf_fails_without_records_and_hooks_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(dispatch(dir.path(), &["perf"]).is_err());
         assert!(agent_hook_run(Path::new("."), "nope", "").is_err());
         assert!(agent_hook_run(Path::new("."), "pre-edit", "{}").is_ok());
     }
