@@ -19,6 +19,7 @@
 pub mod client;
 pub mod containers;
 pub mod envoy;
+mod extproc_yaml;
 mod fake_resolver;
 mod module_yaml;
 pub mod resolver;

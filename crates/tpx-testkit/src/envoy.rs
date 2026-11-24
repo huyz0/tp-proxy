@@ -1,9 +1,14 @@
 //! Envoy bootstraps for tests. P02 needs only a plain proxy in front of a test
 //! upstream; P07 adds the module's filter chain ([`module_bootstrap`]), which
-//! also generates `deploy/envoy/module.yaml`.
+//! also generates `deploy/envoy/module.yaml`, and P11 the ext_proc stack's
+//! ([`extproc_bootstrap`], `deploy/envoy/extproc.yaml`).
 
 use crate::services::ENVOY_ADMIN_PORT;
 
+pub use crate::extproc_yaml::{
+    ALLOWED_MODES, BASE_MODE, DEPLOY_EXTPROC_HEADER, DEPLOY_MESSAGE_TIMEOUT_MS,
+    EXTPROC_CREDENTIAL_HEADER, ExtProcBootstrap, deploy_extproc_bootstrap, extproc_bootstrap,
+};
 pub use crate::module_yaml::{
     DEPLOY_FILTER_CONFIG, DEPLOY_HEADER, DEPLOY_REGIONS, ModuleBootstrap, NO_REGION_BODY,
     RegionCluster, deploy_bootstrap, module_bootstrap,

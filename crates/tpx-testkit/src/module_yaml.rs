@@ -53,14 +53,14 @@ fn region_valid(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-fn router() -> &'static str {
+pub(crate) fn router() -> &'static str {
     "          - name: envoy.filters.http.router
             typed_config:
               '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 "
 }
 
-fn cluster(
+pub(crate) fn cluster(
     name: &str,
     upstream: &str,
     tls_sni: Option<&str>,
@@ -135,7 +135,7 @@ fn cluster(
 pub(crate) const TRUSTED_CA: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 /// The router-only listener of the three-leg method.
-fn plain_listener(port: u16) -> String {
+pub(crate) fn plain_listener(port: u16) -> String {
     format!(
             "  - name: plain
     address:
@@ -197,22 +197,18 @@ static_resources:
     )
 }
 
-/// The module bootstrap: one listener with the `tpx` filter and a
-/// header-matched route per region, a catch-all 502 for a region with no
-/// cluster, and one cluster per region carrying the credential filter. No
-/// access log lists a credential header (ADR 0018); P09 adds the access log.
-///
-/// # Errors
-///
-/// An upstream that is not `host:port`, a region name outside
-/// `[A-Za-z0-9-_.]`, or no region.
-pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
-    if b.regions.is_empty() {
+/// One header-matched route and one credential-carrying cluster per
+/// region, as `(routes, clusters)`. Both backends route the same way: the
+/// brain sets `x-tpx-cluster` and clears the route cache, so the re-match
+/// lands on a region's cluster or on the catch-all 502 after these routes,
+/// never on a 404 (ADR 0017).
+pub(crate) fn region_routes(regions: &[RegionCluster<'_>]) -> Result<(String, String), String> {
+    if regions.is_empty() {
         return Err("a module bootstrap needs at least one region".into());
     }
     let mut routes = String::new();
     let mut clusters = String::new();
-    for r in b.regions {
+    for r in regions {
         if !region_valid(r.name) {
             return Err(format!("region {:?} is not a valid cluster suffix", r.name));
         }
@@ -230,6 +226,20 @@ pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
             true,
         )?);
     }
+    Ok((routes, clusters))
+}
+
+/// The module bootstrap: one listener with the `tpx` filter and a
+/// header-matched route per region, a catch-all 502 for a region with no
+/// cluster, and one cluster per region carrying the credential filter. No
+/// access log lists a credential header (ADR 0018); P09 adds the access log.
+///
+/// # Errors
+///
+/// An upstream that is not `host:port`, a region name outside
+/// `[A-Za-z0-9-_.]`, or no region.
+pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
+    let (routes, mut clusters) = region_routes(b.regions)?;
     let config = b.filter_config.replace('\'', "''");
     let body = NO_REGION_BODY.replace('\'', "''");
     let mut out = module_listener(b.listen_port, &routes, &config, &body);

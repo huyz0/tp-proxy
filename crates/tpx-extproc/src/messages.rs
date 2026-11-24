@@ -292,4 +292,35 @@ mod tests {
             }
         }
     }
+
+    fn yaml(m: &ProcessingMode) -> String {
+        let h = |v: i32| {
+            HeaderSendMode::try_from(v)
+                .unwrap()
+                .as_str_name()
+                .to_owned()
+        };
+        let b = |v: i32| BodySendMode::try_from(v).unwrap().as_str_name().to_owned();
+        format!(
+            "{{ request_header_mode: {}, response_header_mode: {}, request_body_mode: {}, response_body_mode: {}, request_trailer_mode: {}, response_trailer_mode: {} }}",
+            h(m.request_header_mode),
+            h(m.response_header_mode),
+            b(m.request_body_mode),
+            b(m.response_body_mode),
+            h(m.request_trailer_mode),
+            h(m.response_trailer_mode),
+        )
+    }
+
+    /// The bootstrap generator writes the allowed modes and the base mode
+    /// by hand; they must be the ones this service asks for.
+    #[test]
+    fn the_bootstrap_allows_exactly_the_modes_asked_for() {
+        let ours: Vec<String> = allowed_modes().iter().map(yaml).collect();
+        assert_eq!(ours, tpx_testkit::envoy::ALLOWED_MODES);
+        assert_eq!(
+            yaml(&mode(false, false, false)),
+            tpx_testkit::envoy::BASE_MODE
+        );
+    }
 }

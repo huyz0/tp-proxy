@@ -10,6 +10,8 @@
 //!   `crates/tpx-mock-tpuf` on `scratch` (`deploy/docker/mock-tpuf.Dockerfile`).
 //! - `mock-resolver`: `tpx-mock-resolver:dev`, the same for
 //!   `crates/tpx-mock-resolver` (`deploy/docker/mock-resolver.Dockerfile`, P07).
+//! - `extproc`: `tpx-extproc:dev`, the same for `crates/tpx-extproc`
+//!   (`deploy/docker/extproc.Dockerfile`, P11).
 //!
 //! Behind a TLS-intercepting proxy, set `TPX_BUILD_CA_CERT` to its CA file:
 //! every image build then use the host network, receive `HTTPS_PROXY` and
@@ -50,6 +52,12 @@ pub const SERVICES: &[Service] = &[
         dockerfile: "deploy/docker/mock-resolver.Dockerfile",
         tag: "tpx-mock-resolver:dev",
         static_bin: Some("tpx-mock-resolver"),
+    },
+    Service {
+        name: "extproc",
+        dockerfile: "deploy/docker/extproc.Dockerfile",
+        tag: "tpx-extproc:dev",
+        static_bin: Some("tpx-extproc"),
     },
 ];
 
@@ -251,7 +259,7 @@ mod tests {
     fn unknown_images_fail_naming_every_valid_one() {
         let err = find("nope").unwrap_err();
         assert!(
-            err.contains("module, probe, minifugu, mock-tpuf, mock-resolver"),
+            err.contains("module, probe, minifugu, mock-tpuf, mock-resolver, extproc"),
             "{err}"
         );
     }

@@ -221,6 +221,54 @@ pub fn module_envoy(bootstrap: &str, listen_port: u16, image: &str) -> Service {
     s
 }
 
+/// Stock Envoy running `bootstrap` on one worker in front of the ext_proc
+/// service, sharing the volume its socket is in, as root like
+/// [`module_envoy`].
+#[must_use]
+pub fn extproc_envoy(bootstrap: &str, listen_port: u16) -> Service {
+    let mut s = envoy(bootstrap, listen_port, None)
+        .with_volume(RESOLVER_VOLUME, RESOLVER_DIR)
+        .with_env("ENVOY_UID", "0");
+    s.cmd = ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]
+        .map(String::from)
+        .to_vec();
+    s
+}
+
+/// The ext_proc service's socket, beside the resolver's.
+pub const EXTPROC_SOCKET: &str = "/run/tpx/extproc.sock";
+/// Where [`extproc`] puts its filter config.
+pub const EXTPROC_CONFIG: &str = "/etc/tpx/extproc.json";
+/// The service's metrics side port.
+pub const EXTPROC_METRICS_PORT: u16 = 9902;
+
+/// The ext_proc service (`cargo xtask images extproc`), alias `extproc`,
+/// reading `config` (the module's filter config JSON), serving on
+/// [`EXTPROC_SOCKET`] in the shared volume, with its metrics on
+/// [`EXTPROC_METRICS_PORT`]. Ready when `/metrics` answers.
+#[must_use]
+pub fn extproc(config: &str) -> Service {
+    let mut s = Service::new(
+        "tpx-extproc",
+        "dev",
+        "extproc",
+        EXTPROC_METRICS_PORT,
+        Ready::Http("/metrics"),
+    )
+    .with_volume(RESOLVER_VOLUME, RESOLVER_DIR)
+    .with_file(EXTPROC_CONFIG, config.as_bytes());
+    s.cmd = [
+        "--config".to_owned(),
+        EXTPROC_CONFIG.to_owned(),
+        "--socket".to_owned(),
+        EXTPROC_SOCKET.to_owned(),
+        "--metrics-addr".to_owned(),
+        format!("0.0.0.0:{EXTPROC_METRICS_PORT}"),
+    ]
+    .to_vec();
+    s
+}
+
 /// Redpanda in dev mode, alias `redpanda`, Kafka on 9092 for containers on
 /// the same network (advertised under its host name there). Ready when the admin
 /// API on 9644 reports ready. P09 adds a host-reachable listener if its
@@ -302,6 +350,27 @@ mod tests {
         assert_eq!(e.cmd, ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]);
         assert_eq!(e.files.last().unwrap().0, "/k");
         assert!(RESOLVER_SOCKET.starts_with(RESOLVER_DIR));
+    }
+
+    #[test]
+    fn the_extproc_stack_shares_the_volume_and_reads_its_config() {
+        let x = extproc(r#"{"decision_header":true}"#);
+        assert_eq!((x.image.as_str(), x.tag.as_str()), ("tpx-extproc", "dev"));
+        assert_eq!(x.ready_target(), (EXTPROC_METRICS_PORT, "/metrics"));
+        assert_eq!(x.volumes, mock_resolver().volumes);
+        assert_eq!(
+            x.files[0],
+            (
+                EXTPROC_CONFIG.to_owned(),
+                br#"{"decision_header":true}"#.to_vec()
+            )
+        );
+        assert!(x.cmd.windows(2).any(|w| w == ["--socket", EXTPROC_SOCKET]));
+        assert!(EXTPROC_SOCKET.starts_with(RESOLVER_DIR));
+        let e = extproc_envoy("x", 10000);
+        assert_eq!((e.image.as_str(), e.tag.as_str()), (STOCK_ENVOY, "v1.37.0"));
+        assert_eq!(e.volumes, x.volumes);
+        assert_eq!(e.cmd, ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]);
     }
 
     #[test]
