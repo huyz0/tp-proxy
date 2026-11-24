@@ -9,7 +9,9 @@
 //! libFuzzer needs a nightly-only instrumentation flag. Rather than a second
 //! toolchain, the pinned one builds the targets with `RUSTC_BOOTSTRAP=1`, so
 //! the fuzzed code is compiled by the same compiler as everything else. No
-//! sanitizer is used: the crates under test forbid `unsafe`.
+//! sanitizer is used: the crates under test forbid `unsafe`, so a sanitizer
+//! would only watch `memchr` and `serde_json`, at several times the cost per
+//! run. Panics and timeouts are still caught.
 
 use std::path::Path;
 

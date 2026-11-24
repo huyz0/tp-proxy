@@ -1,4 +1,4 @@
-//! P04.4: rewriting copy and branch sources.
+//! Plan task P04.4 (spec P04.1): rewriting copy and branch sources.
 
 use tpx_core::{LogicalNamespaceRef, PhysicalNamespace};
 
@@ -125,4 +125,14 @@ fn the_held_value_is_forwarded_only_once_rewritten() {
         br#"{"source_namespace":"t_acme__a"},"x":1}"#
     );
     s.finish().unwrap();
+}
+
+#[test]
+fn debug_output_never_shows_a_held_api_key() {
+    let mut s = scanner();
+    s.feed(br#"{"copy_from_namespace":{"source_api_key":"tpuf_SECRET","#)
+        .unwrap();
+    let shown = format!("{s:?}");
+    assert!(!shown.contains("tpuf_SECRET"), "{shown}");
+    assert!(shown.contains("holding"), "{shown}");
 }

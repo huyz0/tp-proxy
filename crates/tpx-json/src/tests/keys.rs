@@ -1,4 +1,4 @@
-//! P04.2: top-level key events and forbidden keys.
+//! Plan task P04.2 (spec P04.1): top-level key events and forbidden keys.
 
 use std::sync::Arc;
 

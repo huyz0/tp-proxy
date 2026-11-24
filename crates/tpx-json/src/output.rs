@@ -1,5 +1,7 @@
 //! What a chunk produces: the bytes to forward and the keys that ended.
 
+use std::fmt;
+
 /// A top-level key, reported once its value has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TopLevelKey<'a> {
@@ -26,7 +28,6 @@ pub(crate) struct KeyRecord {
 
 /// What one chunk produced: the bytes to forward now, and the top-level keys
 /// whose values ended in it.
-#[derive(Debug)]
 pub struct Output<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) unchanged: bool,
@@ -57,5 +58,16 @@ impl<'a> Output<'a> {
             name: names.get(k.name.0..k.name.1).unwrap_or_default(),
             value: k.value,
         })
+    }
+}
+
+/// Shows lengths only: the bytes may hold the inserted encryption member.
+impl fmt::Debug for Output<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Output")
+            .field("len", &self.bytes.len())
+            .field("unchanged", &self.unchanged)
+            .field("keys", &self.keys.len())
+            .finish()
     }
 }

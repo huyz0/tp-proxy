@@ -1,4 +1,4 @@
-//! P04.3: inserting a member after the opening brace.
+//! Plan task P04.3 (spec P04.1): inserting a member after the opening brace.
 
 use super::{every_split, rules};
 use crate::{NoSources, ScanError, Scanner};
@@ -60,4 +60,21 @@ fn an_insertion_never_rescues_a_bad_body() {
         every_split(b"{\"a\":1", inserting),
         Err(ScanError::InvalidBody { .. })
     ));
+}
+
+#[test]
+fn an_empty_insertion_inserts_nothing() {
+    let body = br#"{"a":1}"#;
+    let mut s = Scanner::with(rules(), Some(Box::new([])), NoSources);
+    assert_eq!(super::run(&mut s, &[body]).unwrap().0, body);
+}
+
+#[test]
+fn debug_output_never_shows_the_inserted_key_name() {
+    let mut s = inserting();
+    assert!(!format!("{s:?}").contains("projects/p/keys/k"));
+    let o = s.feed(b"{\"a\":1}").unwrap();
+    let shown = format!("{o:?}");
+    assert!(!shown.contains("projects/p/keys/k"), "{shown}");
+    assert!(shown.contains("len"), "{shown}");
 }

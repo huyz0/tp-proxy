@@ -5,7 +5,8 @@
 use memchr::memchr2;
 
 /// Deepest nesting a value may reach. `serde_json` refuses past 128, so every
-/// body a strict parser accepts is within this.
+/// body it accepts is within this; turbopuffer is assumed to be at least as
+/// strict.
 pub const MAX_DEPTH: usize = 512;
 
 /// JSON's four whitespace bytes.

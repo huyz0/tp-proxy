@@ -49,8 +49,9 @@ impl ScanError { pub const fn code(&self) -> ErrorCode; }
 
 ## Guarantees
 
-- For a body a strict JSON parser accepts as an object, with no insertion and
-  no rewritten keys, the concatenated output equals the input, whatever the
+- For a body `serde_json` accepts as an object whose top-level keys are within
+  `KEY_CAP` and whose nesting is within `MAX_DEPTH`, with no insertion and no
+  rewritten keys, the concatenated output equals the input, whatever the
   chunking.
 - With an insertion, the output equals the input with the member and, unless
   the object is empty, a comma inserted before the first token after the

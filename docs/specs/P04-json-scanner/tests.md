@@ -38,7 +38,10 @@ matches, and nesting to the depth limit.
 - `scan_roundtrip`: inputs `serde_json` accepts as an object, arbitrary
   chunking: with no rules the output equals the input; with an insertion the
   output parses and equals the input plus the insertion; a body with a
-  top-level `encryption` is refused; the key events match the parsed keys.
+  top-level `encryption` is refused; the key events match the parsed keys in
+  order, duplicates included; with the write rules every top-level copy and
+  branch source in the output is mapped and carries no `source_api_key`, and
+  every other member is unchanged.
 
 ## Not tested here
 

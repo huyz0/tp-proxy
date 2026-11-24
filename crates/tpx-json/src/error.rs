@@ -10,8 +10,9 @@ use tpx_core::ErrorCode;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ScanError {
     /// The body is not a JSON object, or its structure is broken: an
-    /// unterminated string, unbalanced brackets, a bad top-level key, value or
-    /// separator, bytes after the closing brace, or a body that ends early.
+    /// unterminated string, unbalanced brackets, a bad top-level key,
+    /// separator, number or literal, bytes after the closing brace, or a body
+    /// that ends early. String values are only delimited (ADR 0020).
     #[error("invalid body at byte {offset}: {reason}")]
     InvalidBody {
         /// Offset into the body of the byte that broke it.

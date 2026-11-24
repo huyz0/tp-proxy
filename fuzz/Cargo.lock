@@ -197,6 +197,7 @@ name = "tpx-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "serde",
  "serde_json",
  "tpx-core",
  "tpx-json",

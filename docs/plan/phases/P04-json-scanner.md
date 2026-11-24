@@ -37,6 +37,9 @@ body. This is what lets 512 MB writes stream through with CMEK injection.
 | P04.5 | cargo-fuzz targets: no panic on any input; for valid input, output parses and equals input plus the insertion |
 | P04.6 | Benches: instructions per KiB for pass-through and for insertion |
 
+The spec's [tasks.md](../../specs/P04-json-scanner/tasks.md) lands P04.1 to
+P04.4 as one task (spec P04.1), and P04.5 and P04.6 as spec P04.2 and P04.3.
+
 ## Acceptance criteria
 
 - **P04-AC1** Given any valid JSON object split at any byte boundary, when fed chunk by chunk with no policies, then the output equals the input byte for byte.
@@ -45,7 +48,7 @@ body. This is what lets 512 MB writes stream through with CMEK injection.
 - **P04-AC4** Given a body whose last top-level key is `encryption`, when scanned with `forbid_keys`, then the scanner reports the violation when it reaches that key, after earlier chunks were already emitted.
 - **P04-AC5** Given `"copy_from_namespace":{"source_namespace":"a","source_api_key":"k"}` and a mapping `a -> t_acme__a`, when scanned, then the output value is `{"source_namespace":"t_acme__a"}`.
 - **P04-AC6** Given a string containing `{`, `}`, `"` escapes or a top-level-looking key inside a nested object, when scanned, then no false key event fires.
-- **P04-AC7** Given a non-object or structurally malformed JSON (ADR 0020: the top level is checked strictly, inside values only strings and brackets), when scanned, then `ScanError::InvalidBody`, never a panic (fuzzed).
+- **P04-AC7** Given a non-object or structurally malformed JSON (ADR 0020: top-level keys, separators, numbers and literals are checked strictly; strings and the inside of values only delimited), when scanned, then `ScanError::InvalidBody`, never a panic (fuzzed).
 
 ## Gate
 

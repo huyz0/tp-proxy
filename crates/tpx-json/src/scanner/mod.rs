@@ -1,13 +1,16 @@
 //! The scanner: a state machine over the top level of one JSON object, fed a
 //! chunk at a time.
 //!
-//! The top level is checked strictly: an object, string keys, colons, commas,
-//! well-formed values, nothing after the closing brace. Inside a top-level
+//! The top level is checked strictly: an object, string keys (unescaped and
+//! validated), colons, commas, numbers and literals, nothing after the closing
+//! brace. Top-level string values are only delimited, like strings inside
+//! values. Inside a top-level
 //! array or object the scanner only tracks strings and brackets, which is all
 //! it needs to find where the value ends. It skips those bytes eight at a time
 //! and leaves their grammar to turbopuffer, which refuses a malformed body
 //! anyway (ADR 0020).
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::ScanError;
@@ -51,7 +54,6 @@ enum State {
 /// [`Scanner::finish`] at the end of the stream. Memory is bounded by the
 /// caps, not the body: nothing is buffered except a key being compared or a
 /// value being rewritten.
-#[derive(Debug)]
 pub struct Scanner<M = NoSources> {
     rules: Arc<Rules>,
     insert: Option<Box<[u8]>>,
@@ -74,6 +76,21 @@ pub struct Scanner<M = NoSources> {
     failed: Option<ScanError>,
 }
 
+/// Shows the scanner's position only. The insertion carries the tenant's key
+/// name and a held value may carry a `source_api_key`, so no buffer is shown.
+impl<M> fmt::Debug for Scanner<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scanner")
+            .field("state", &self.state)
+            .field("depth", &self.stack.depth())
+            .field("offset", &self.offset)
+            .field("inserting", &self.insert.is_some())
+            .field("holding", &self.held.len())
+            .field("failed", &self.failed)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Scanner<NoSources> {
     /// A scanner that enforces `rules` and inserts nothing.
     #[must_use]
@@ -87,11 +104,12 @@ impl<M: SourceMap> Scanner<M> {
     /// and, when `insert` is set, inserts it as the object's first member.
     /// `insert` is a member without a trailing comma, such as
     /// `"encryption":{...}`; the scanner adds the comma unless the object is
-    /// empty. It goes in before the first token after the opening brace.
+    /// empty. It goes in before the first token after the opening brace. An
+    /// empty `insert` inserts nothing.
     pub fn with(rules: Arc<Rules>, insert: Option<Box<[u8]>>, map: M) -> Self {
         Self {
             rules,
-            insert,
+            insert: insert.filter(|i| !i.is_empty()),
             map,
             state: State::Start,
             stack: Stack::new(),

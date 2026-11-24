@@ -1,4 +1,4 @@
-//! P04.1: pass-through, structure, chunk carry.
+//! Plan task P04.1 (spec P04.1): pass-through, structure, chunk carry.
 
 use super::{INVALID, VALID, every_split, rules, run};
 use std::sync::Arc;

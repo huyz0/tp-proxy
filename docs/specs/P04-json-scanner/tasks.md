@@ -15,5 +15,6 @@ P04.5 and P04.6 follow as P04.2 and P04.3.
 | P04.1 | Scanner: lexer with chunk-boundary carry tested at every split point, top-level key events, `forbid_keys`, insertion after the opening brace (including `{}` and leading whitespace), rewrite of copy and branch sources with `source_api_key` removal (plan P04.1 to P04.4) | done |
 | P04.2 | cargo-fuzz targets and `xtask fuzz`: no panic on any input; for valid input, output parses and equals input plus the insertion (plan P04.5) | done |
 | P04.3 | Benches: instructions per KiB for pass-through and for insertion, the write-scan budget, the P04 gate row (plan P04.6) | done |
+| P04.4 | Review: redacting `Debug` on `Scanner` and `Output`, empty insertion, fuzzing the rewrite rules and duplicate keys in order, bench bodies all validated, doc claims narrowed to what the code checks | done |
 
 The spec, contracts and test plan land with P04.1.

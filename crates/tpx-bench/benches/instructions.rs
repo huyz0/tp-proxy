@@ -65,8 +65,18 @@ fn text_row(i: usize) -> String {
 
 fn feed_rows(i: &Inputs, chunk: &[u8]) {
     let mut s = i.rows.borrow_mut();
-    black_box(s.feed(black_box(chunk)).map(|o| o.bytes().len()).ok());
+    match s.feed(black_box(chunk)) {
+        Ok(o) => {
+            black_box(o.bytes().len());
+        }
+        // Errors stick, so carrying on would measure the error path.
+        Err(_) => std::process::exit(3),
+    }
 }
+
+/// A copy body whose source the bench maps.
+const COPY_BODY: &[u8] =
+    br#"{"copy_from_namespace":{"source_namespace":"orders","source_api_key":"k"}}"#;
 
 fn whole_body(i: &Inputs, insert: Option<&[u8]>) {
     let mut s = Scanner::with(Arc::clone(&i.rules), insert.map(Into::into), NoSources);
@@ -76,17 +86,22 @@ fn whole_body(i: &Inputs, insert: Option<&[u8]>) {
 
 /// Whether the bench bodies are what the scanner accepts, so no case
 /// measures an error path.
-fn valid(rules: &Arc<Rules>, body: &[u8], kib: &[u8]) -> bool {
+fn valid(rules: &Arc<Rules>, body: &[u8], kibs: &[&[u8]]) -> bool {
     let mut whole = Scanner::new(Arc::clone(rules));
-    let mut rows = Scanner::new(Arc::clone(rules));
-    whole.feed(body).is_ok()
-        && whole.finish().is_ok()
-        && rows.feed(b"{\"upsert_rows\":[").is_ok()
-        && rows.feed(kib).is_ok()
-        && rows.feed(kib).is_ok()
-        && rows.feed(&kib[..kib.len() - 1]).is_ok()
-        && rows.feed(b"]}").is_ok()
-        && rows.finish().is_ok()
+    let mut copy = Scanner::with(Arc::clone(rules), None, acme);
+    let whole_ok = whole.feed(body).is_ok() && whole.finish().is_ok();
+    let copy_ok = copy.feed(COPY_BODY).is_ok() && copy.finish().is_ok();
+    whole_ok
+        && copy_ok
+        && kibs.iter().all(|kib| {
+            let mut rows = Scanner::new(Arc::clone(rules));
+            rows.feed(b"{\"upsert_rows\":[").is_ok()
+                && rows.feed(kib).is_ok()
+                && rows.feed(kib).is_ok()
+                && rows.feed(&kib[..kib.len() - 1]).is_ok()
+                && rows.feed(b"]}").is_ok()
+                && rows.finish().is_ok()
+        })
 }
 
 fn acme(_: &str, l: LogicalNamespaceRef<'_>) -> Option<PhysicalNamespace> {
@@ -139,8 +154,7 @@ const CASES: &[Case] = &[
     ("scan_body_1kib_insert", |i| whole_body(i, Some(ENCRYPTION))),
     ("scan_copy_rewrite", |i| {
         let mut s = Scanner::with(Arc::clone(&i.rules), None, acme);
-        let body = br#"{"copy_from_namespace":{"source_namespace":"orders","source_api_key":"k"}}"#;
-        let n = s.feed(black_box(body)).map(|o| o.bytes().len()).ok();
+        let n = s.feed(black_box(COPY_BODY)).map(|o| o.bytes().len()).ok();
         black_box((n, s.finish().is_ok()));
     }),
 ];
@@ -161,7 +175,8 @@ fn main() -> ExitCode {
     let mut body = b"{\"upsert_rows\":[".to_vec();
     body.extend_from_slice(&vectors[..vectors.len() - 1]);
     body.extend_from_slice(b"]}");
-    if !valid(&rules, &body, &vectors) {
+    let text = kib_of_rows(text_row);
+    if !valid(&rules, &body, &[&vectors, &text]) {
         eprintln!("instructions: the scanner refused a bench body");
         return ExitCode::FAILURE;
     }
@@ -170,7 +185,7 @@ fn main() -> ExitCode {
         prefix,
         rules,
         rows: RefCell::new(rows),
-        text: kib_of_rows(text_row),
+        text,
         vectors,
         body,
     };

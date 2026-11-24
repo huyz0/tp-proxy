@@ -26,7 +26,9 @@ validation inside values is done upstream in any case.
 The scanner checks the top level of the object strictly: it must be an object,
 keys are strings (compared after unescaping), colons and commas are where the
 grammar puts them, each top-level number and literal follows the JSON grammar,
-and nothing but whitespace follows the closing brace. Inside a top-level array
+and nothing but whitespace follows the closing brace. Top-level string values,
+like strings anywhere inside values, are only delimited: their escapes and
+UTF-8 are left to turbopuffer. Inside a top-level array
 or object it tracks only strings, escapes and brackets (matched by kind, to a
 depth of 512), skipping other bytes with an eight-byte bit test. A value the
 scanner rewrites is parsed strictly, with `serde_json`, because it is held
@@ -47,6 +49,10 @@ malformed is `invalid_body`.
   against `serde_json`.
 - If turbopuffer ever accepted non-JSON extensions (comments, single quotes),
   that argument would need revisiting. Its API documents strict JSON.
+- The argument also assumes turbopuffer matches keys exactly, as serde's
+  derive does. A parser that matched case-insensitively (Go's
+  `encoding/json`) or honoured aliases would read `Encryption` as
+  `encryption`. P08's tier 2 and 3 tests check this.
 - The cost per KiB of pass-through is what `scan_rows_per_kib` measures
   (P04.6), and P08 builds on it.
 
