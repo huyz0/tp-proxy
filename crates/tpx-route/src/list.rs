@@ -161,11 +161,15 @@ mod tests {
                 "{q}"
             );
         }
-        // Not the key `prefix`: kept as an ordinary parameter.
-        assert_eq!(
-            scope_list_query(Some("pr%6Afix=foo"), &tenant()),
-            "prefix=t_acme__&pr%6Afix=foo"
-        );
+        // Not the key `prefix`: kept as ordinary parameters. `%32` is `2`,
+        // which a digit decoded off by 0x30 would read as `r`.
+        for q in ["pr%6Afix=foo", "p%32efix=foo"] {
+            assert_eq!(
+                scope_list_query(Some(q), &tenant()),
+                format!("prefix=t_acme__&{q}"),
+                "{q}"
+            );
+        }
     }
 
     #[test]

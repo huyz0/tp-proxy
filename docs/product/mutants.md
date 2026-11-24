@@ -38,7 +38,7 @@ Equivalent: a hex digit that cannot appear in the one key matched.
 
 - `crates/tpx-route/src/list.rs: delete match arm d @b'a'..= b'f' in hex` every byte of `prefix` is 0x6_ or 0x7_ with a decimal low digit, so a letter digit decodes to a byte that fails the match either way. The digit arm has its test.
 - `crates/tpx-route/src/list.rs: delete match arm d @b'A'..= b'F' in hex` the same.
-- `crates/tpx-route/src/list.rs: replace - with + in hex` on the letter arms, the same. On the digit arm `d + b'0'` keeps the digit's low nibble and adds a high nibble of 6, which the join absorbs for every byte of `prefix` (0x6_ and 0x7_), so `an_encoded_prefix_key_is_recognised_as_the_prefix` still passes; it is there for the behaviour, not the mutant.
+- `crates/tpx-route/src/list.rs: replace - with + in hex` on the letter arms only, as above. The digit arm's mutant is killed by `an_encoded_prefix_key_is_recognised_as_the_prefix` (`p%32efix` would decode to `prefix`); the key drops the line, so this bullet names the letter arms.
 - `crates/tpx-route/src/list.rs: replace - with / in hex` the letter arms, as above.
 - `crates/tpx-route/src/list.rs: replace + with - in hex` the letter arms, as above.
 

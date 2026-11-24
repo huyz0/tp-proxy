@@ -21,7 +21,10 @@ fuzz_target!(|data: &[u8]| {
     let method = METHODS[usize::from(m) % METHODS.len()];
     let prefix = ListPrefix::parse("t_f__").unwrap();
     let query = path.split_once('?').map(|(_, q)| q);
-    let _ = scope_list_query(query, &prefix);
+    // Tenant isolation on list: one `prefix`, the tenant's, first.
+    let scoped = scope_list_query(query, &prefix);
+    assert!(scoped.starts_with("prefix=t_f__"), "{scoped}");
+    assert!(!scoped[1..].contains("&prefix="), "{scoped}");
     let Some(c) = classify(method, path) else {
         return;
     };
@@ -36,8 +39,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let out = rewrite_path(c.route, path, &physical).expect("an accepted path rewrites");
     assert_eq!(out.split_once('?').map(|(_, q)| q), query, "query changed");
-    if let Some(again) = classify(method, &out) {
-        assert_eq!(again.route, c.route);
-        assert_eq!(again.namespace.map(|n| n.as_str()), Some(physical.as_str()));
-    }
+    let again = classify(method, &out).expect("a rewritten path classifies again");
+    assert_eq!(again.route, c.route);
+    assert_eq!(again.namespace.map(|n| n.as_str()), Some(physical.as_str()));
 });
