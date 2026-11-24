@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned exactly so clippy's lint set is the same locally and in CI. A floating
+# "stable" drifts and breaks the gate without a code change. Bump deliberately.
+channel = "1.97.0"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
+profile = "minimal"

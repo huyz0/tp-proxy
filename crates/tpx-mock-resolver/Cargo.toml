@@ -1,0 +1,15 @@
+[package]
+name = "tpx-mock-resolver"
+description = "Prefix-driven mock resolver over a Unix socket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tpx-core.workspace = true
+
+[lints]
+workspace = true

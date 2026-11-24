@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/tpx-core",
+    "crates/tpx-route",
+    "crates/tpx-json",
+    "crates/tpx-cache",
+    "crates/tpx-filter",
+    "crates/tpx-resolver",
+    "crates/tpx-extproc",
+    "crates/tpx-bridge",
+    "crates/tpx-replay",
+    "crates/tpx-mock-tpuf",
+    "crates/tpx-mock-resolver",
+    "crates/tpx-testkit",
+    "crates/tpx-bench",
+    "xtask",
+]
+
+# The Envoy dynamic-module glue and the cdylib link the Envoy SDK, which needs
+# libclang and pins an Envoy ABI (ADR 0001, envoy-osproxy ADR-004). Keeping them
+# out of the workspace keeps `cargo xtask ci` pure Rust. `spikes/` holds
+# throwaway experiments (P01) that are never part of the gated workspace.
+exclude = ["crates/tpx-module-sdk", "crates/tpx-module", "spikes"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+repository = "https://github.com/huyz0/tp-proxy"
+publish = false
+
+[workspace.dependencies]
+tpx-core = { path = "crates/tpx-core" }
+tpx-route = { path = "crates/tpx-route" }
+tpx-json = { path = "crates/tpx-json" }
+tpx-cache = { path = "crates/tpx-cache" }
+tpx-filter = { path = "crates/tpx-filter" }
+tpx-resolver = { path = "crates/tpx-resolver" }
+tpx-testkit = { path = "crates/tpx-testkit" }
+tpx-bench = { path = "crates/tpx-bench" }
+
+# A panic in the dynamic module crashes an Envoy worker, so library code is
+# panic-free and every crate opts in with `[lints] workspace = true`.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+module_name_repetitions = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
