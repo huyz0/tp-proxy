@@ -28,7 +28,18 @@ pub fn start(config: &FilterConfig) -> Result<(Service<GrpcResolver>, impl Fn() 
 pub async fn serve<R, G, Io, F>(service: Service<R>, incoming: G, shutdown: F) -> io::Result<()>;
 pub fn bind_socket(path: &Path) -> io::Result<UnixListener>;
 pub const MAX_MESSAGE: usize = 16 << 20;         // both directions
+pub fn mode_for(route: Option<Route>, decision_header: bool) -> Option<ProcessingMode>; // the headers answer's mode_override
+pub fn allowed_modes() -> Vec<ProcessingMode>;   // every mode mode_for can give: the filter's allowed_override_modes
 ```
+
+| Route | `mode_override` (request headers always `SEND`, response trailers `SKIP`) |
+| --- | --- |
+| scanned (`Write`, `AsyncCopy`) | request body `STREAMED`, request trailers `SEND`; response headers `SEND` only with the decision header |
+| mapped (`List`, `GetMetadata`) | response headers `SEND`, response body `BUFFERED` |
+| any other, decision header on | response headers `SEND` |
+| any other, decision header off | none: the configured mode (request headers only) |
+
+Every field is set: `DEFAULT` in an override reads as `SEND` for headers.
 
 | Brain call | ext_proc answer |
 | --- | --- |

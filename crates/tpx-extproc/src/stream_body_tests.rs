@@ -11,7 +11,8 @@ use super::tests::{
 use crate::pb::body_mutation::Mutation;
 use crate::pb::processing_request::Request;
 use crate::pb::processing_response::Response;
-use crate::pb::{HttpTrailers, ProcessingRequest};
+use crate::pb::{BodySendMode, HeaderSendMode, HttpTrailers, ProcessingRequest};
+use tpx_core::Route;
 
 #[tokio::test]
 async fn a_write_streams_with_the_member_in_the_first_chunk_alone() {
@@ -26,7 +27,11 @@ async fn a_write_streams_with_the_member_in_the_first_chunk_alone() {
             false,
         ))
         .await;
-    let (c, _) = headers_answer(&out);
+    let (c, r) = headers_answer(&out);
+    let mode = r.mode_override.unwrap();
+    assert_eq!(mode.request_body_mode, i32::from(BodySendMode::Streamed));
+    assert_eq!(mode.request_trailer_mode, i32::from(HeaderSendMode::Send));
+    assert_eq!(mode.response_header_mode, i32::from(HeaderSendMode::Skip));
     assert!(
         c.header_mutation
             .as_ref()
@@ -152,6 +157,7 @@ async fn a_cached_source_maps_without_a_hold() {
         r#"{"copy_from_namespace":{"source_namespace":"t_nokms-acme__orders"}}"#
     );
     assert_eq!(rig.resolver.calls(), 2, "the query and the write's headers");
+    assert_eq!(s.s.filter.routed_on(), Some(Route::Write));
 }
 
 #[tokio::test]
@@ -170,7 +176,10 @@ async fn a_source_in_another_tenant_is_refused_after_the_hold() {
 async fn a_list_buffers_its_response_and_maps_it_back() {
     let rig = rig();
     let mut s = S::new(&rig);
-    s.call(headers("GET", "/v1/namespaces", "acme", true)).await;
+    let out = s.call(headers("GET", "/v1/namespaces", "acme", true)).await;
+    let mode = headers_answer(&out).1.mode_override.unwrap();
+    assert_eq!(mode.response_body_mode, i32::from(BodySendMode::Buffered));
+    assert_eq!(mode.response_header_mode, i32::from(HeaderSendMode::Send));
     let out = s.send(response_headers("200", &[("content-length", "99")], false));
     let Some(Response::ResponseHeaders(h)) = &out[0].response else {
         panic!("{out:?}")

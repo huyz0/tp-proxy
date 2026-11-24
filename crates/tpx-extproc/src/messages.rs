@@ -1,13 +1,14 @@
 //! Converting between ext_proc messages and the brain's terms: header maps
 //! in, header mutations, immediate responses and processing modes out.
 
+use tpx_core::Route;
 use tpx_filter::RequestHeaders;
 use tpx_route::LocalReply;
 
 use crate::actions::Op;
 use crate::pb::{
-    HeaderAppendAction, HeaderMap, HeaderMutation, HeaderValue, HeaderValueOption,
-    ImmediateResponse,
+    BodySendMode, HeaderAppendAction, HeaderMap, HeaderMutation, HeaderSendMode, HeaderValue,
+    HeaderValueOption, ImmediateResponse, ProcessingMode,
 };
 
 /// A header's value: Envoy sends `raw_value`; `value` is the older field.
@@ -106,6 +107,64 @@ pub(crate) fn local_reply(reply: &LocalReply) -> ImmediateResponse {
     immediate(reply.status, reply.content_type, reply.body.as_bytes(), &[])
 }
 
+/// The processing mode a routed request needs, or `None` when the
+/// configured one (request headers alone) is enough.
+///
+/// A scanned route streams its request body and sends trailers, which end
+/// the body. A mapped route (list, metadata) sends its response headers and
+/// its whole response body. With the decision header on, every routed
+/// request sends its response headers. Nothing else is asked for, so a
+/// query costs one round trip.
+#[must_use]
+pub fn mode_for(route: Option<Route>, decision_header: bool) -> Option<ProcessingMode> {
+    let route = route?;
+    let (scan, map) = (route.scans_body(), route.maps_response());
+    if !scan && !map && !decision_header {
+        return None;
+    }
+    Some(mode(scan, map, map || decision_header))
+}
+
+fn mode(scan: bool, map: bool, response_headers: bool) -> ProcessingMode {
+    let send = |on: bool| {
+        if on {
+            HeaderSendMode::Send
+        } else {
+            HeaderSendMode::Skip
+        }
+    };
+    ProcessingMode {
+        request_header_mode: HeaderSendMode::Send.into(),
+        response_header_mode: send(response_headers).into(),
+        request_body_mode: if scan {
+            BodySendMode::Streamed
+        } else {
+            BodySendMode::None
+        }
+        .into(),
+        response_body_mode: if map {
+            BodySendMode::Buffered
+        } else {
+            BodySendMode::None
+        }
+        .into(),
+        request_trailer_mode: send(scan).into(),
+        response_trailer_mode: HeaderSendMode::Skip.into(),
+    }
+}
+
+/// Every mode [`mode_for`] can ask for, for the filter's
+/// `allowed_override_modes`: Envoy refuses any other override.
+#[must_use]
+pub fn allowed_modes() -> Vec<ProcessingMode> {
+    vec![
+        mode(false, false, true),
+        mode(true, false, false),
+        mode(true, false, true),
+        mode(false, true, true),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,5 +251,45 @@ mod tests {
             .map(|o| o.header.unwrap().key)
             .collect();
         assert_eq!(keys, ["content-type", "x-tpx-decision"]);
+    }
+
+    #[test]
+    fn a_query_needs_no_override_unless_the_decision_header_is_on() {
+        assert_eq!(mode_for(Some(Route::Query), false), None);
+        assert_eq!(mode_for(None, true), None);
+        let m = mode_for(Some(Route::Query), true).unwrap();
+        assert_eq!(m.response_header_mode, i32::from(HeaderSendMode::Send));
+        assert_eq!(m.request_body_mode, i32::from(BodySendMode::None));
+        assert_eq!(m.response_body_mode, i32::from(BodySendMode::None));
+    }
+
+    #[test]
+    fn a_write_streams_its_body_and_a_list_buffers_its_response() {
+        let w = mode_for(Some(Route::Write), false).unwrap();
+        assert_eq!(w.request_body_mode, i32::from(BodySendMode::Streamed));
+        assert_eq!(w.request_trailer_mode, i32::from(HeaderSendMode::Send));
+        assert_eq!(w.response_header_mode, i32::from(HeaderSendMode::Skip));
+        let l = mode_for(Some(Route::List), false).unwrap();
+        assert_eq!(l.response_body_mode, i32::from(BodySendMode::Buffered));
+        assert_eq!(l.response_header_mode, i32::from(HeaderSendMode::Send));
+        assert_eq!(l.request_body_mode, i32::from(BodySendMode::None));
+        // Never DEFAULT, which Envoy reads as SEND for headers.
+        for m in allowed_modes() {
+            assert_ne!(m.response_header_mode, i32::from(HeaderSendMode::Default));
+            assert_ne!(m.request_trailer_mode, i32::from(HeaderSendMode::Default));
+            assert_ne!(m.response_trailer_mode, i32::from(HeaderSendMode::Default));
+        }
+    }
+
+    #[test]
+    fn every_mode_asked_for_is_allowed() {
+        let allowed = allowed_modes();
+        for route in Route::ALL {
+            for decision in [false, true] {
+                if let Some(m) = mode_for(Some(route), decision) {
+                    assert!(allowed.contains(&m), "{route:?} {decision}");
+                }
+            }
+        }
     }
 }

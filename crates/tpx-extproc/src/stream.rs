@@ -14,7 +14,9 @@ use tpx_core::Resolver;
 use tpx_filter::{BodyStatus, EnvoyActions as _, Filter, HeadersStatus};
 
 use crate::actions::{CREDENTIAL_HEADER, ExtProcActions, Op, Part};
-use crate::messages::{immediate, local_reply, mutation, request_headers, response_headers};
+use crate::messages::{
+    immediate, local_reply, mode_for, mutation, request_headers, response_headers,
+};
 use crate::pb::{
     BodyMutation, BodyResponse, CommonResponse, HeadersResponse, ProcessingRequest,
     ProcessingResponse, TrailersResponse, body_mutation::Mutation, processing_request::Request,
@@ -34,6 +36,7 @@ enum Held {
 pub struct Stream<R> {
     filter: Filter<R>,
     a: ExtProcActions,
+    decision_header: bool,
     /// Request messages not answered yet, oldest first.
     held: VecDeque<Held>,
     finished: bool,
@@ -56,12 +59,14 @@ fn body_response(mutation: Option<Mutation>) -> ProcessingResponse {
 }
 
 impl<R: Resolver + 'static> Stream<R> {
-    /// A stream for `filter`, answering through `a`.
+    /// A stream for `filter`, answering through `a`. `decision_header` is
+    /// the filter config's: it asks for every routed response's headers.
     #[must_use]
-    pub fn new(filter: Filter<R>, a: ExtProcActions) -> Self {
+    pub fn new(filter: Filter<R>, a: ExtProcActions, decision_header: bool) -> Self {
         Self {
             filter,
             a,
+            decision_header,
             held: VecDeque::new(),
             finished: false,
         }
@@ -242,6 +247,7 @@ impl<R: Resolver + 'static> Stream<R> {
             response: Some(Response::RequestHeaders(HeadersResponse {
                 response: Some(common),
             })),
+            mode_override: mode_for(self.filter.routed_on(), self.decision_header),
             ..ProcessingResponse::default()
         }
     }

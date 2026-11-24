@@ -108,7 +108,7 @@ impl<R: Resolver + Send + Sync + 'static> ExternalProcessor for Service<R> {
     ) -> Result<Response<Self::ProcessStream>, Status> {
         let wake = Arc::new(Notify::new());
         let actions = ExtProcActions::new(Arc::clone(&wake), Arc::clone(&self.metrics));
-        let stream = Stream::new(self.brain.filter(), actions);
+        let stream = Stream::new(self.brain.filter(), actions, self.decision_header);
         let (tx, rx) = mpsc::channel(QUEUE);
         tokio::spawn(run(stream, wake, request.into_inner(), tx));
         Ok(Response::new(Box::pin(ReceiverStream::new(rx))))

@@ -14,7 +14,8 @@ use super::*;
 use crate::TokioSpawner;
 use crate::metrics::Metrics;
 use crate::pb::{
-    HeaderMap, HeaderMutation, HeaderValue, HttpBody, HttpHeaders, HttpTrailers, ImmediateResponse,
+    BodySendMode, HeaderMap, HeaderMutation, HeaderSendMode, HeaderValue, HttpBody, HttpHeaders,
+    HttpTrailers, ImmediateResponse,
 };
 
 pub(crate) const KEY: &str = "tpuf-upstream-key";
@@ -23,6 +24,7 @@ pub(crate) struct Rig {
     pub(crate) brain: Arc<Brain<FakeResolver>>,
     pub(crate) resolver: Arc<FakeResolver>,
     pub(crate) metrics: Arc<Metrics>,
+    pub(crate) decision: bool,
 }
 
 pub(crate) fn rig_with(decision: bool) -> Rig {
@@ -44,6 +46,7 @@ pub(crate) fn rig_with(decision: bool) -> Rig {
         brain,
         resolver,
         metrics: Arc::new(Metrics::default()),
+        decision,
     }
 }
 
@@ -62,7 +65,7 @@ impl S {
         let wake = Arc::new(Notify::new());
         let a = ExtProcActions::new(Arc::clone(&wake), Arc::clone(&rig.metrics));
         Self {
-            s: Stream::new(rig.brain.filter(), a),
+            s: Stream::new(rig.brain.filter(), a, rig.decision),
             wake,
         }
     }
@@ -261,7 +264,7 @@ async fn a_miss_is_answered_on_wake_and_a_hit_at_once() {
     let removed = &c.header_mutation.as_ref().unwrap().remove_headers;
     assert!(removed.iter().any(|h| h == "authorization"), "{removed:?}");
     assert!(c.clear_route_cache);
-    assert_eq!(r.mode_override, None);
+    assert_eq!(r.mode_override, None, "a query needs one round trip");
     // The second is decided at once.
     let mut s = S::new(&rig);
     let out = s.send(headers("POST", path, "acme", false));
@@ -325,16 +328,20 @@ async fn a_clients_own_credential_header_never_survives() {
 }
 
 #[tokio::test]
-async fn the_decision_header_is_set_on_the_response_headers() {
+async fn the_decision_header_asks_for_response_headers_and_sets_it() {
     let rig = rig_with(true);
     let mut s = S::new(&rig);
-    s.call(headers(
-        "POST",
-        "/v2/namespaces/o/query",
-        "region-b-acme",
-        false,
-    ))
-    .await;
+    let out = s
+        .call(headers(
+            "POST",
+            "/v2/namespaces/o/query",
+            "region-b-acme",
+            false,
+        ))
+        .await;
+    let mode = headers_answer(&out).1.mode_override.unwrap();
+    assert_eq!(mode.response_header_mode, i32::from(HeaderSendMode::Send));
+    assert_eq!(mode.request_body_mode, i32::from(BodySendMode::None));
     let out = s.send(response_headers("200", &[], false));
     let Some(Response::ResponseHeaders(h)) = &out[0].response else {
         panic!("{out:?}")

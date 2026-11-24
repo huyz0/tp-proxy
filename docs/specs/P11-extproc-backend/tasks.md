@@ -5,7 +5,7 @@ One task, one commit, every commit green.
 | ID | Task | Status |
 | --- | --- | --- |
 | P11.1 | Service skeleton and action adapter with unit tests | done |
-| P11.2 | Streamed body mode and mode override per route | |
+| P11.2 | Streamed body mode and mode override per route | done |
 | P11.3 | Cluster selection with route cache clearing | |
 | P11.4 | Run the P07 and P08 e2e suites against the ext_proc stack (parameterized by backend) | |
 | P11.5 | Three-leg latency for ext_proc, recorded for the backend comparison | |
