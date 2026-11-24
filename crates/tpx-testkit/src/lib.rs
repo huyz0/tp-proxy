@@ -11,9 +11,9 @@
 //! - [`resolver`]: the mock resolver's prefix behaviours (P05), shared by the
 //!   `tpx-mock-resolver` binary.
 //! - [`FakeResolver`]: an in-memory `Resolver` answering from that table.
+//! - [`InMemoryProducer`]: an in-memory capture `Producer` (P09).
 //!
-//! `FakeActions` lives beside its trait in `tpx-filter` (P07);
-//! `InMemoryProducer` lands with its trait (P09). Docker tests are `#[ignore]`d and run through `cargo xtask e2e`,
+//! `FakeActions` lives beside its trait in `tpx-filter` (P07). Docker tests are `#[ignore]`d and run through `cargo xtask e2e`,
 //! which fails when Docker is absent.
 
 pub mod client;
@@ -22,6 +22,7 @@ pub mod envoy;
 mod extproc_yaml;
 mod fake_resolver;
 mod module_yaml;
+mod producer;
 pub mod resolver;
 pub mod scan;
 pub mod services;
@@ -29,5 +30,6 @@ pub mod services;
 pub use client::{Reply, Request, TpufClient, Transport};
 pub use containers::{Network, Running, network_name, start};
 pub use fake_resolver::FakeResolver;
+pub use producer::InMemoryProducer;
 pub use scan::assert_absent;
 pub use services::Service;

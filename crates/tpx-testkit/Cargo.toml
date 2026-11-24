@@ -14,7 +14,7 @@ serde_json = "1"
 tpx-core.workspace = true
 # Containers start through the `docker` CLI rather than a Docker API crate:
 # no TLS stack, no tar codec, and the same commands a person would type.
-tokio = { workspace = true, features = ["process", "time"] }
+tokio = { workspace = true, features = ["process", "time", "sync"] }
 tempfile.workspace = true
 
 [dev-dependencies]

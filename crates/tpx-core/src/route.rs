@@ -75,6 +75,12 @@ impl Route {
         }
     }
 
+    /// The route whose [`as_str`](Self::as_str) is `s`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+
     /// True for every route but `List`, which names no namespace.
     #[must_use]
     pub const fn has_namespace(self) -> bool {

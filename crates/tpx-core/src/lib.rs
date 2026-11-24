@@ -3,6 +3,7 @@
 //! Every other crate speaks this vocabulary. Identifiers are validated once,
 //! where they enter, and are valid by construction afterwards.
 
+pub mod capture;
 mod clock;
 mod error;
 mod grant;
