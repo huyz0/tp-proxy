@@ -33,11 +33,18 @@ impl Rules {
 
     /// The rules for turbopuffer's write routes: the proxy owns
     /// `encryption`, and copy and branch sources are mapped to the tenant.
+    /// An async copy can also arrive as a write (`Prefer: respond-async`),
+    /// so its spellings are covered too: `source_namespace` is mapped and
+    /// `dest_encryption` and a top-level `source_api_key` are refused.
     #[must_use]
     pub fn turbopuffer_write() -> Self {
         Self::new(
-            &["encryption"],
-            &["copy_from_namespace", "branch_from_namespace"],
+            &["encryption", "dest_encryption", "source_api_key"],
+            &[
+                "copy_from_namespace",
+                "branch_from_namespace",
+                "source_namespace",
+            ],
         )
     }
 

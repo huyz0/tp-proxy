@@ -58,6 +58,19 @@ the commit that adds its test; until then it is marked pending.
 
 ## Decisions made while building
 
+- **A source needs the destination's permission only.** A copy or branch
+  is gated by the destination grant's `allow_copy_and_branch`; the source
+  grant must be the same tenant's, and its own permissions are not
+  consulted. Within one tenant, a namespace it may copy is one it owns
+  (ADR 0009 keys sources by the request's own headers). A grant that
+  should forbid reading a namespace by copy needs a per-source permission,
+  which the resolver contract does not carry yet.
+- **The write route also covers the async copy spellings.** An async copy
+  can arrive as `POST /v2/namespaces/{ns}` with `Prefer: respond-async`,
+  which classifies as `Write`, so the write rules also map a top-level
+  `source_namespace` and refuse `dest_encryption` and a top-level
+  `source_api_key`.
+
 - **AC9 is measured net of the mock.** The mock's own cost for a body that
   carries `encryption` is about 0.2 ms on a 1 MiB write, which a plain
   "with key minus without" comparison charges to the module. The `write`

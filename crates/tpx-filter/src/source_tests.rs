@@ -229,3 +229,58 @@ async fn a_source_without_permission_or_with_the_resolver_down_is_refused() {
     f.on_scheduled(&mut a);
     assert_eq!(replied(&a), Some(503));
 }
+
+/// An async copy can arrive on the write route: its spellings are mapped
+/// or refused there too.
+#[tokio::test]
+async fn the_write_route_maps_and_refuses_the_async_copy_spellings() {
+    let rig = rig();
+    let (mut f, mut a) = routed(&rig, "nokms-acme", "/v2/namespaces/dst").await;
+    play(&rig, &mut f, &mut a, &[br#"{"source_namespace":"a"}"#]).await;
+    assert_eq!(
+        String::from_utf8_lossy(&a.forwarded),
+        r#"{"source_namespace":"t_nokms-acme__a"}"#
+    );
+    for (body, status) in [
+        (&br#"{"dest_encryption":{"mode":"default"}}"#[..], 400),
+        (br#"{"source_namespace":"a","source_api_key":"k"}"#, 403),
+        (br#"{"source_namespace":"foreign-a"}"#, 403),
+    ] {
+        let (mut f, mut a) = routed(&rig, "nokms-acme", "/v2/namespaces/dst").await;
+        play(&rig, &mut f, &mut a, &[body]).await;
+        assert_eq!(
+            replied(&a),
+            Some(status),
+            "{}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}
+
+/// A foreign grant already in the cache is refused on the worker, without
+/// a resolve.
+#[tokio::test]
+async fn a_cached_foreign_source_is_403_without_a_resolve() {
+    let rig = rig();
+    // The first copy resolves `foreign-x` and caches its grant.
+    let (mut f, mut a) = routed(&rig, "acme", "/v2/namespaces/dst").await;
+    play(
+        &rig,
+        &mut f,
+        &mut a,
+        &[br#"{"copy_from_namespace":"foreign-x"}"#],
+    )
+    .await;
+    assert_eq!(replied(&a), Some(403));
+    let (mut f, mut a) = routed(&rig, "acme", "/v2/namespaces/dst").await;
+    let waits = play(
+        &rig,
+        &mut f,
+        &mut a,
+        &[br#"{"copy_from_namespace":"foreign-x"}"#],
+    )
+    .await;
+    assert_eq!(waits, 0, "the cached grant answers on the worker");
+    assert_eq!(replied(&a), Some(403));
+    assert!(a.local_reply.unwrap().body.contains("source_not_permitted"));
+}
