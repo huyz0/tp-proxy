@@ -65,11 +65,12 @@ fn hot_loop(hot: reqwest::Client, base: String, window: Duration) -> Vec<Duratio
 /// tenant queries back to back. ADR 0024 says why the 2 ms is judged against
 /// a quiet run of the same loop: on a shared four-CPU host the round trip
 /// through the Docker port proxy alone has a tail past 5 ms with nothing else
-/// running, while a resolve that held the worker would add its 30 ms.
+/// running, while a resolve that held the worker would add its 30 ms. Up to
+/// three rounds, each with new tenants: a held worker fails every round,
+/// while a burst of host noise rarely spans three.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "docker: cargo xtask e2e perf"]
 async fn p07_ac6_a_slow_resolve_never_blocks_the_worker() {
-    const WINDOW: Duration = Duration::from_millis(100);
     let s = up("ac6", false).await;
     let hot = reqwest::Client::new();
     for _ in 0..20 {
@@ -87,25 +88,44 @@ async fn p07_ac6_a_slow_resolve_never_blocks_the_worker() {
     for w in warm {
         w.await.unwrap();
     }
-    let (h, base) = (hot.clone(), s.proxy.clone());
+    let mut failed = Vec::new();
+    for round in 0..3 {
+        match ac6_round(&s.proxy, &hot, &cold, round).await {
+            Ok(()) => return,
+            Err(e) => failed.push(e),
+        }
+    }
+    panic!("every round failed:\n{}", failed.join("\n"));
+}
+
+/// One quiet loop, then one storm of 100 new tenants with the same loop.
+async fn ac6_round(
+    proxy: &str,
+    hot: &reqwest::Client,
+    cold: &reqwest::Client,
+    round: usize,
+) -> Result<(), String> {
+    const WINDOW: Duration = Duration::from_millis(100);
+    let (h, base) = (hot.clone(), proxy.to_owned());
     let quiet = tokio::task::spawn_blocking(move || hot_loop(h, base, WINDOW))
         .await
         .unwrap();
-    let (proxy, c) = (s.proxy.clone(), cold.clone());
+    let (base, c) = (proxy.to_owned(), cold.clone());
     let storm = tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(1));
         let mut tasks = Vec::with_capacity(100);
         for i in 0..100 {
             tick.tick().await;
-            let (c, base) = (c.clone(), proxy.clone());
+            let (c, base) = (c.clone(), base.clone());
+            let tenant = format!("slow-30-region-b-r{round}n{i}");
             tasks.push(tokio::spawn(async move {
-                query(&c, &base, "o", Some(&format!("slow-30-region-b-n{i}"))).await
+                query(&c, &base, "o", Some(&tenant)).await
             }));
         }
         tasks
     });
-    let base = s.proxy.clone();
-    let hits = tokio::task::spawn_blocking(move || hot_loop(hot, base, WINDOW))
+    let (h, base) = (hot.clone(), proxy.to_owned());
+    let hits = tokio::task::spawn_blocking(move || hot_loop(h, base, WINDOW))
         .await
         .unwrap();
     let mut slowest_cold = Duration::ZERO;
@@ -115,34 +135,29 @@ async fn p07_ac6_a_slow_resolve_never_blocks_the_worker() {
         assert_eq!(status, 404, "a cold tenant was not routed");
         slowest_cold = slowest_cold.max(took);
     }
-    judge_ac6(&quiet, &hits, slowest_cold);
+    judge_ac6(&quiet, &hits, slowest_cold)
 }
 
-fn judge_ac6(quiet: &[Duration], hits: &[Duration], slowest_cold: Duration) {
+fn judge_ac6(quiet: &[Duration], hits: &[Duration], slowest_cold: Duration) -> Result<(), String> {
     let worst = *hits.last().unwrap();
     let (q50, q90) = (percentile(quiet, 50), percentile(quiet, 90));
     let (h50, h90) = (percentile(hits, 50), percentile(hits, 90));
-    eprintln!(
+    let line = format!(
         "ac6: quiet {} hits p50 {q50} µs p90 {q90} µs; storm {} hits p50 {h50} µs \
          p90 {h90} µs worst {worst:?}; slowest cold {slowest_cold:?}",
         quiet.len(),
         hits.len()
     );
-    assert!(
-        hits.len() >= 20,
-        "only {} hits ran during the storm",
-        hits.len()
-    );
+    eprintln!("{line}");
     assert!(
         slowest_cold >= Duration::from_millis(30),
         "the resolver did not wait"
     );
-    assert!(h50 < q50 + 2000, "p50 {h50} µs against {q50} µs quiet");
-    assert!(h90 < q90 + 2000, "p90 {h90} µs against {q90} µs quiet");
-    assert!(
-        worst < Duration::from_millis(15),
-        "a hit took {worst:?}: half a held resolve"
-    );
+    let ok = hits.len() >= 20
+        && h50 < q50 + 2000
+        && h90 < q90 + 2000
+        && worst < Duration::from_millis(15);
+    if ok { Ok(()) } else { Err(line) }
 }
 
 #[tokio::test]
@@ -158,7 +173,8 @@ async fn p07_ac9_a_10_mib_response_streams_through_unbuffered() {
         .unwrap()
         .ok()
         .unwrap();
-    // Warm the tenant so the measured request is a hit.
+    // Resolve the tenant first, so the measured request does not wait on
+    // the resolver (`big` itself is still a miss: the namespace is keyed).
     query(&s.http, &s.proxy, "small", Some("region-b-big")).await;
     let baseline = s.envoy_allocated().await;
     let mut resp = s

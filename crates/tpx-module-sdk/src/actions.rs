@@ -111,7 +111,11 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
     fn append_response_body(&mut self, body: &[u8]) {
         // Envoy appends the current chunk to what it buffered when the
         // filter continues, so the mapped body goes in as the current chunk.
-        self.envoy.append_received_response_body(body);
+        // In the trailer callback there is no current chunk, and the body
+        // goes in the buffer Envoy sends with the trailers.
+        if !self.envoy.append_received_response_body(body) {
+            self.envoy.append_buffered_response_body(body);
+        }
     }
 
     fn metric(&mut self, metric: Metric) {

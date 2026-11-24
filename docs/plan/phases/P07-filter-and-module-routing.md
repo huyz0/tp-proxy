@@ -50,7 +50,7 @@ route that does not need body changes. First integration point.
 - **P07-AC3** Given tenants `acme` and `globex`, when `globex` targets `orders`, then it reaches `t_globex__orders`, never `t_acme__orders`; list for `globex` never shows `acme` namespaces.
 - **P07-AC4** Given an unknown route, when sent, then 404 `route_not_supported` and nothing reaches upstream.
 - **P07-AC5** Given `x-tenant: refuse-x`, then 403 `tenant_refused`; given `boom-x` with no cached grant, then 503 `resolver_unavailable`.
-- **P07-AC6** Given a resolver that takes 30 ms, when 100 requests for new tenants run on a one-worker Envoy, then cached-tenant requests interleaved with them complete in under 2 ms each (the worker is never blocked).
+- **P07-AC6** Given a resolver that takes 30 ms, when 100 requests for new tenants run on a one-worker Envoy, then cached-tenant requests interleaved with them add under 2 ms at p50 and p90 over a quiet run of the same loop, and none takes 15 ms, half of one held resolve (the worker is never blocked; ADR 0024).
 - **P07-AC7** Given region `b` in the grant, when routed, then the request reaches cluster `b`.
 - **P07-AC8** Given a cache hit, when benchmarked, then instructions and allocations are within the recorded budget.
 - **P07-AC9** Given a query response of 10 MiB, when it passes the module, then it is not buffered (Envoy memory stays under 4 MiB above baseline).

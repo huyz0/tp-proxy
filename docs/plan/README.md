@@ -34,7 +34,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P04](phases/P04-json-scanner.md) | Streaming top-level JSON scanner and splicer | P03 | done |
 | [P05](phases/P05-resolver-contract.md) | Resolver contract, mock resolver, client | P03 | done |
 | [P06](phases/P06-cache.md) | Fingerprint and grant cache | P05 | done |
-| [P07](phases/P07-filter-and-module-routing.md) | Filter brain and dynamic module: read routes end to end | P01, P02, P06 | not started |
+| [P07](phases/P07-filter-and-module-routing.md) | Filter brain and dynamic module: read routes end to end | P01, P02, P06 | done |
 | [P08](phases/P08-writes-and-cmek.md) | Writes: CMEK and context injection, copy and branch authorization | P04, P07 | not started |
 | [P09](phases/P09-capture-bridge.md) | Capture bridge: mirror, outcome join, spool, Kafka | P08 | not started |
 | [P10](phases/P10-replay.md) | Replayer | P09 | not started |

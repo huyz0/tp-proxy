@@ -226,6 +226,8 @@ async fn a_resolve_that_never_answers_is_503() {
     let mut f = rig.brain.filter();
     f.on_request_headers(&mut a);
     rig.spawner.drop_all();
+    // The dropped task still wakes the stream, as Envoy would run it.
+    assert_eq!(a.resumes(), 1);
     f.on_scheduled(&mut a);
     assert_eq!(replied(&a), Some(503));
 }

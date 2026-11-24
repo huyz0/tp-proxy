@@ -25,7 +25,7 @@ pub trait Resume: Send { fn resume(self: Box<Self>); }        // the SDK schedul
 pub type Task = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 pub trait Spawn: Send + Sync { fn spawn(&self, task: Task); } // the module's runtime
 
-pub enum CacheResult { Hit, Stale, Miss, Negative }            // as_str: hit, stale, miss, negative
+pub enum CacheResult { Hit, Stale, Miss, Negative }            // as_str: hit, stale, miss, negative; P07 reports a cached refusal as Replied(tenant_refused), so Negative is reserved
 pub enum Outcome { Routed(CacheResult), Replied(ErrorCode) }   // as_str: the result or the code
 pub enum Metric {
     Request { route: Option<Route>, outcome: Outcome },        // one per request
@@ -70,7 +70,7 @@ Unknown fields are refused.
 | `credential_headers` | `[]` | client credential headers removed before forwarding; `authorization` always is |
 | `credential_files` | `{}` | `secret_ref` to the file Envoy mounts with that turbopuffer key |
 | `context_field` | `encryption_context` | for P08 |
-| `decision_header` | `false` | add `x-tpx-decision` to routed responses |
+| `decision_header` | `false` | add `x-tpx-decision: route=<route>; cache=<hit\|stale\|miss>; region=<region>` to every response of a request the module routed, the ADR 0023 502 replacement and Envoy's own replies to it included; never to the module's local replies; no tenant, no namespace |
 | `runtime_threads` | `1` | threads in the module's Tokio runtime |
 
 ```rust
@@ -159,3 +159,11 @@ Metrics (ADR 0019): `tpx_requests_total{route,outcome}`,
 gauges `tpx_cache_hits`, `_stale_hits`, `_misses`, `_negative_hits`,
 `_joins`, `_evictions`, `_refresh_errors`, set from `CacheStats` at most
 once a second when a stream completes.
+
+## Measurement seam
+
+`tpx_filter::null::NullActions` implements `EnvoyActions` with no-ops
+beside the request headers, recording only `replied: Option<u16>` and
+`edits: usize`. The instruction bench (`filter_query_hit`,
+`filter_fixture`) and `tpx-filter/tests/alloc.rs` drive a real `Filter`
+through it (ADR 0025).

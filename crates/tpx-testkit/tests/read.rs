@@ -20,6 +20,12 @@ fn header<'a>(rec: &'a Value, name: &str) -> Option<&'a str> {
         .and_then(|h| h[1].as_str())
 }
 
+fn decision(r: &stack::Got) -> Option<&str> {
+    r.headers
+        .get("x-tpx-decision")
+        .and_then(|v| v.to_str().ok())
+}
+
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e read"]
 async fn p07_ac1_a_query_reaches_the_physical_namespace_and_returns_its_rows() {
@@ -50,6 +56,7 @@ async fn p07_ac1_a_query_reaches_the_physical_namespace_and_returns_its_rows() {
         .await;
     assert_eq!(r.status, 200, "{:?}", r.body);
     assert_eq!(r.body["rows"], json!([{"id": 1, "t": "acme"}]));
+    assert_eq!(decision(&r), Some("route=query; cache=miss; region=local"));
     // The second is a hit, decided on the worker.
     let r = s
         .call(
@@ -60,6 +67,7 @@ async fn p07_ac1_a_query_reaches_the_physical_namespace_and_returns_its_rows() {
         )
         .await;
     assert_eq!(r.status, 200);
+    assert_eq!(decision(&r), Some("route=query; cache=hit; region=local"));
     assert_eq!(s.resolver_calls().await, 1);
 }
 
@@ -265,4 +273,66 @@ async fn every_header_only_route_reaches_its_physical_namespace() {
         .map(|(m, p, _)| format!("{m} {}", p.replace("/orders", &format!("/{phys}"))))
         .collect();
     assert_eq!(got, want);
+}
+
+/// The module's counters reach Envoy's Prometheus endpoint with bounded
+/// labels, and the decision header names the region, never the tenant.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e read"]
+async fn module_metrics_reach_prometheus_with_bounded_labels() {
+    let s = up("metrics", false).await;
+    let q = json!({"rank_by": ["id", "asc"]});
+    let path = "/v2/namespaces/orders/query";
+    for _ in 0..2 {
+        s.call("POST", path, Some("region-b-acme"), Some(&q)).await;
+    }
+    let r = s.call("POST", path, Some("region-b-acme"), Some(&q)).await;
+    let said = decision(&r).unwrap();
+    assert_eq!(said, "route=query; cache=hit; region=b");
+    assert!(!said.contains("acme") && !said.contains("orders"), "{said}");
+    assert_eq!(
+        s.call("POST", path, Some("refuse-x"), Some(&q))
+            .await
+            .status,
+        403
+    );
+    s.call("GET", "/v1/nope", Some("acme"), None).await;
+    // Cache gauges export at most once a second, when a stream completes.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    s.call("POST", path, Some("region-b-acme"), Some(&q)).await;
+    // Histograms reach the admin endpoint at Envoy's stats flush (5 s by
+    // default), so wait for the resolver latency to land.
+    let mut text = s.prometheus().await;
+    for _ in 0..80 {
+        if !text.contains("tpx_resolver_latency_us_count{} 0") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        text = s.prometheus().await;
+    }
+    // The value of the first sample whose line holds every `*`-separated part.
+    let value = |needle: &str| {
+        text.lines()
+            .filter(|l| !l.starts_with('#') && needle.split('*').all(|p| l.contains(p)))
+            .find_map(|l| l.rsplit(' ').next()?.parse::<f64>().ok())
+    };
+    for needle in [
+        "tpx_requests_total*route=\"query\"*outcome=\"hit\"",
+        "tpx_requests_total*route=\"query\"*outcome=\"miss\"",
+        "tpx_local_replies_total*code=\"tenant_refused\"",
+        "tpx_local_replies_total*code=\"route_not_supported\"",
+        "tpx_resolver_latency_us_count",
+        "tpx_cache_hits",
+    ] {
+        // Envoy lists defined metrics even unset, so the value must move.
+        let got = value(needle);
+        assert!(
+            got.is_some_and(|n| n >= 1.0),
+            "{needle} = {got:?} in:\n{text}"
+        );
+    }
+    assert!(
+        !text.contains("acme") && !text.contains("refuse-x"),
+        "{text}"
+    );
 }

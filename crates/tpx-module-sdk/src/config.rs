@@ -18,6 +18,8 @@ type ReqHeaders = abi::envoy_dynamic_module_type_on_http_filter_request_headers_
 type ReqBody = abi::envoy_dynamic_module_type_on_http_filter_request_body_status;
 type RespHeaders = abi::envoy_dynamic_module_type_on_http_filter_response_headers_status;
 type RespBody = abi::envoy_dynamic_module_type_on_http_filter_response_body_status;
+type ReqTrailers = abi::envoy_dynamic_module_type_on_http_filter_request_trailers_status;
+type RespTrailers = abi::envoy_dynamic_module_type_on_http_filter_response_trailers_status;
 
 /// Runs the brain's tasks on the filter config's runtime, never on an
 /// Envoy worker.
@@ -34,9 +36,19 @@ struct Shared {
     brain: Arc<Brain<GrpcResolver>>,
     metrics: Metrics,
     clock: Arc<dyn Clock>,
-    // Last: dropped after everything that spawns onto it. Dropping it waits
-    // for its threads, on Envoy's main thread when the config goes away.
-    _runtime: tokio::runtime::Runtime,
+    // Taken in `Drop`, after everything that spawns onto it. The last
+    // `Arc<Shared>` can go on a worker thread (a stream outliving a config
+    // reload), so the runtime shuts down in the background rather than
+    // waiting for its threads there.
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown_background();
+        }
+    }
 }
 
 struct TpxConfig {
@@ -98,7 +110,7 @@ fn build<EC: EnvoyHttpFilterConfig>(envoy: &mut EC, raw: &[u8]) -> Result<TpxCon
             brain,
             metrics,
             clock,
-            _runtime: runtime,
+            runtime: Some(runtime),
         }),
     })
 }
@@ -161,6 +173,13 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
         body_status(self.filter.on_request_body())
     }
 
+    fn on_request_trailers(&mut self, _envoy: &mut EHF) -> ReqTrailers {
+        match self.filter.on_request_trailers() {
+            HeadersStatus::Continue => ReqTrailers::Continue,
+            HeadersStatus::Stop => ReqTrailers::StopIteration,
+        }
+    }
+
     fn on_scheduled(&mut self, envoy: &mut EHF, event_id: u64) {
         if event_id != EVENT_RESOLVED {
             return;
@@ -192,6 +211,17 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
             BodyStatus::Continue => RespBody::Continue,
             BodyStatus::Buffer => RespBody::StopIterationAndBuffer,
             BodyStatus::Watermark => RespBody::StopIterationAndWatermark,
+        }
+    }
+
+    fn on_response_trailers(&mut self, envoy: &mut EHF) -> RespTrailers {
+        let mut a = Actions {
+            envoy,
+            metrics: &self.shared.metrics,
+        };
+        match self.filter.on_response_trailers(&mut a) {
+            HeadersStatus::Continue => RespTrailers::Continue,
+            HeadersStatus::Stop => RespTrailers::StopIteration,
         }
     }
 

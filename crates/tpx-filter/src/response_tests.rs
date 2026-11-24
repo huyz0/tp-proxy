@@ -122,3 +122,64 @@ async fn errors_empty_bodies_and_other_routes_pass_through_unbuffered() {
     );
     assert_eq!(f.on_response_body(&mut r, true), BodyStatus::Continue);
 }
+
+#[tokio::test]
+async fn the_decision_header_names_route_cache_and_region_only_when_on() {
+    use crate::filter::tests::{rig_with, settings};
+    let mut on = settings();
+    on.decision_header = true;
+    let with = rig_with(tpx_testkit::FakeResolver::new(), on);
+    for want in [
+        "route=query; cache=miss; region=local",
+        "route=query; cache=hit; region=local",
+    ] {
+        let mut a = query("acme");
+        let mut f = send(&with, &mut a).await;
+        a.respond(200, &[], b"{}");
+        assert_eq!(
+            f.on_response_headers(&mut a, false),
+            HeadersStatus::Continue
+        );
+        assert_eq!(a.response_header_str("x-tpx-decision"), Some(want));
+    }
+    // Off by default; and a local reply is not a routed response.
+    let off = rig();
+    let mut a = query("acme");
+    let mut f = send(&off, &mut a).await;
+    a.respond(200, &[], b"{}");
+    f.on_response_headers(&mut a, false);
+    assert_eq!(a.response_header_str("x-tpx-decision"), None);
+    let mut a = FakeActions::request("GET", "/nope", &[("x-tenant", "acme")]);
+    let mut f = send(&with, &mut a).await;
+    a.respond(404, &[], b"{}");
+    f.on_response_headers(&mut a, false);
+    assert_eq!(a.response_header_str("x-tpx-decision"), None);
+}
+
+#[tokio::test]
+async fn trailers_hold_a_resolving_request_and_end_a_buffered_list() {
+    let rig = rig();
+    let mut a = query("acme");
+    let mut f = rig.brain.filter();
+    assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Stop);
+    assert_eq!(f.on_request_trailers(), HeadersStatus::Stop);
+    rig.spawner.run().await;
+    f.on_scheduled(&mut a);
+    assert_eq!(f.on_request_trailers(), HeadersStatus::Continue);
+    // Upstream ends a list body with trailers rather than end_of_stream.
+    let mut a = FakeActions::request("GET", "/v1/namespaces", &[("x-tenant", "acme")]);
+    let mut f = send(&rig, &mut a).await;
+    a.respond(200, &[], &[]);
+    assert_eq!(f.on_response_headers(&mut a, false), HeadersStatus::Stop);
+    a.response_body =
+        serde_json::to_vec(&json!({"namespaces": [{"id": "t_acme__a"}, {"id": "t_x__b"}]}))
+            .unwrap();
+    assert_eq!(f.on_response_body(&mut a, false), BodyStatus::Buffer);
+    assert_eq!(f.on_response_trailers(&mut a), HeadersStatus::Continue);
+    assert_eq!(
+        json_of(&a.response_body)["namespaces"],
+        json!([{"id": "a"}])
+    );
+    // Nothing buffered: trailers pass.
+    assert_eq!(f.on_response_trailers(&mut a), HeadersStatus::Continue);
+}

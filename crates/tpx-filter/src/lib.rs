@@ -3,7 +3,8 @@
 //! Sans-I/O: the brain reads headers through [`EnvoyActions`], hands
 //! resolves to a [`Spawn`]er and is woken through a [`Resume`] handle. The
 //! module glue (`tpx-module-sdk`) implements those over the Envoy SDK and a
-//! Tokio runtime; [`fake`] implements them in memory. See
+//! Tokio runtime; [`fake`] implements them in memory, and [`null`] as no-ops
+//! for measurement. See
 //! `docs/specs/P07-filter-and-module-routing/`.
 
 mod actions;
@@ -11,7 +12,9 @@ mod config;
 pub mod fake;
 mod filter;
 mod headers;
+pub mod null;
 mod response;
+mod wake;
 
 pub use actions::{
     BodyStatus, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Resume, Spawn, Task,
@@ -19,7 +22,7 @@ pub use actions::{
 };
 pub use config::{ConfigError, FilterConfig, Settings};
 pub use filter::{
-    Brain, CLUSTER_HEADER, CREDENTIAL_STATE, Filter, LOGICAL_HEADER, OWN_PREFIX, PHYSICAL_HEADER,
-    TENANT_HEADER,
+    Brain, CLUSTER_HEADER, CREDENTIAL_STATE, DECISION_HEADER, Filter, LOGICAL_HEADER, OWN_PREFIX,
+    PHYSICAL_HEADER, TENANT_HEADER,
 };
 pub use headers::RequestHeaders;

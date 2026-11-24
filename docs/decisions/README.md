@@ -30,3 +30,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0022](0022-write-scan-instruction-budgets.md) | Write-scan instruction budgets are set from P04's first measurement |
 | [0023](0023-an-unmappable-list-or-metadata-response-is-502.md) | A list or metadata response the proxy cannot map is replaced by 502 `upstream_response_invalid` |
 | [0024](0024-ac6-judges-hit-latency-against-a-quiet-control.md) | P07-AC6 judges hit latency during a resolve storm against a quiet run of the same loop |
+| [0025](0025-query-hit-instruction-and-allocation-budgets.md) | The filter's query-hit budgets are set from P07's first measurement |

@@ -1,0 +1,123 @@
+//! The gate table: one row per phase. A phase adds its own row in its pull
+//! request.
+
+use super::Check;
+use crate::budgets::{
+    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS,
+    WRITE_INSERT_INSTRUCTIONS_1KIB, WRITE_SCAN_INSTRUCTIONS_PER_KIB,
+    WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
+};
+
+/// The gate table.
+pub const GATES: &[(&str, &[Check])] = &[
+    (
+        "P00",
+        &[
+            Check::Ci,
+            Check::Coverage(&["xtask"]),
+            Check::Traced,
+            Check::Adrs(15),
+            Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
+        ],
+    ),
+    // P01 is a spike: its probes need Docker and run with `--ignored`
+    // (spikes/p01-envoy), so the gate checks the decisions that record them.
+    (
+        "P01",
+        &[
+            Check::Ci,
+            Check::Adrs(19),
+            Check::Measured(&["0016", "0017", "0018", "0019"]),
+        ],
+    ),
+    // P02: the mocks and the harness. Coverage holds the binary floor (85%)
+    // for the mock and the testkit, and the `mocks` Docker tier must pass.
+    (
+        "P02",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-mock-tpuf", "tpx-testkit"]),
+            Check::E2e(&["mocks"]),
+            Check::Traced,
+        ],
+    ),
+    (
+        "P03",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-core", "tpx-route"]),
+            Check::Traced,
+            Check::Benches(&[
+                "classify_query",
+                "classify_poll_operation",
+                "classify_list",
+                "classify_unknown",
+                "rewrite_query",
+                "rewrite_list",
+            ]),
+        ],
+    ),
+    // The fuzz run comes last: it takes 10 minutes per target.
+    (
+        "P04",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-json"]),
+            Check::Traced,
+            Check::Benches(&[
+                "scan_vectors_per_kib",
+                "scan_text_per_kib",
+                "scan_body_1kib",
+                "scan_body_1kib_insert",
+                "scan_copy_rewrite",
+            ]),
+            Check::BenchBudgets(&[
+                ("scan_vectors_per_kib", WRITE_SCAN_INSTRUCTIONS_PER_KIB),
+                ("scan_text_per_kib", WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB),
+                ("scan_body_1kib_insert", WRITE_INSERT_INSTRUCTIONS_1KIB),
+            ]),
+            Check::Fuzz(FUZZ_GATE_SECONDS),
+        ],
+    ),
+    // The integration tests live in the mock's crate, which depends on the
+    // client; they drive the real client against the real mock.
+    (
+        "P05",
+        &[
+            Check::Ci,
+            Check::FrozenProto("proto/tpx/resolver/v1/resolver.proto"),
+            Check::Traced,
+            Check::Coverage(&["tpx-resolver"]),
+            Check::Integration(&["tpx-mock-resolver"]),
+        ],
+    ),
+    // The allocation test for a hit (tpx-cache/tests/alloc.rs) runs inside
+    // `ci`, which runs every test in the workspace.
+    (
+        "P06",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-cache"]),
+            Check::Traced,
+            Check::Benches(&["cache_hit", "cache_miss"]),
+        ],
+    ),
+    // The perf tier writes the three-leg record, so it runs before the
+    // check that reads it. The allocation budget is held by
+    // tpx-filter/tests/alloc.rs, which `ci` runs.
+    (
+        "P07",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-filter"]),
+            Check::Traced,
+            Check::Benches(&["filter_query_hit", "filter_fixture"]),
+            Check::BenchBudgets(&[("filter_query_hit", QUERY_HIT_INSTRUCTIONS)]),
+            Check::E2e(&["read", "perf"]),
+            Check::ThreeLeg {
+                p50_us: CACHE_HIT_ADDED_P50_US,
+                p99_us: CACHE_HIT_ADDED_P99_US,
+            },
+        ],
+    ),
+];

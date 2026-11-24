@@ -117,11 +117,22 @@ fn cluster(
       typed_config:
         '@type': type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         sni: {sni}
+        common_tls_context:
+          validation_context:
+            trusted_ca: {{ filename: {TRUSTED_CA} }}
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher: {{ exact: {sni} }}
 "
         );
     }
     Ok(c)
 }
+
+/// The CA bundle every TLS cluster verifies turbopuffer against: each
+/// tenant's key goes out in `authorization`, so an unverified peer would
+/// collect them all. The module image's system bundle.
+pub(crate) const TRUSTED_CA: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 /// The router-only listener of the three-leg method.
 fn plain_listener(port: u16) -> String {
@@ -353,6 +364,9 @@ mod tests {
         let y = deploy_bootstrap().unwrap();
         assert_eq!(y.matches("UpstreamTlsContext").count(), 2);
         assert_eq!(y.matches("http2_protocol_options").count(), 2);
+        // Every TLS cluster verifies the peer: the tenants' keys go to it.
+        assert_eq!(y.matches(TRUSTED_CA).count(), 2);
+        assert_eq!(y.matches("san_type: DNS").count(), 2);
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../deploy/envoy/module.yaml"

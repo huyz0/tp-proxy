@@ -49,9 +49,9 @@ the commit that adds its test; until then it is marked pending.
 - **P07-AC3** Given tenants `acme` and `globex`, when `globex` targets `orders`, then it reaches `t_globex__orders`, never `t_acme__orders`; list for `globex` never shows `acme` namespaces.
 - **P07-AC4** Given an unknown route, when sent, then 404 `route_not_supported` and nothing reaches upstream.
 - **P07-AC5** Given `x-tenant: refuse-x`, then 403 `tenant_refused`; given `boom-x` with no cached grant, then 503 `resolver_unavailable`.
-- **P07-AC6** Given a resolver that takes 30 ms, when 100 requests for new tenants run on a one-worker Envoy, then cached-tenant requests interleaved with them complete in under 2 ms each (the worker is never blocked). ADR 0024 says how the 2 ms is measured: as added time against a quiet run of the same loop.
+- **P07-AC6** Given a resolver that takes 30 ms, when 100 requests for new tenants run on a one-worker Envoy, then cached-tenant requests interleaved with them add under 2 ms at p50 and p90 over a quiet run of the same loop, and none takes 15 ms, half of one held resolve (the worker is never blocked; ADR 0024).
 - **P07-AC7** Given region `b` in the grant, when routed, then the request reaches cluster `b`.
-- P07-AC8 (pending) Given a cache hit, when benchmarked, then instructions and allocations are within the recorded budget.
+- **P07-AC8** Given a cache hit, when benchmarked, then instructions and allocations are within the recorded budget (ADR 0025).
 - **P07-AC9** Given a query response of 10 MiB, when it passes the module, then it is not buffered (Envoy memory stays under 4 MiB above baseline).
 
 ## Decisions made while building
@@ -87,3 +87,18 @@ the commit that adds its test; until then it is marked pending.
 - **The mock resolver gains `region-<r>-`.** A tenant prefixed
   `region-b-` gets region `b`, so a test can reach the second cluster
   (the mock) while plain tenants go to `local` (minifugu).
+- **Hit-path measurements use `NullActions`.** `tpx_filter::null` drives a
+  real `Filter` through actions that only hand out the request headers, so
+  the bench and the allocation test count the filter's own work, not the
+  fake's bookkeeping (ADR 0025).
+- **Trailers are held like bodies.** Envoy releases stopped headers when
+  trailers arrive and the filter returns `Continue`, so request trailers
+  during a resolve return `StopIteration`; otherwise an h2 client could send
+  a request upstream unrewritten and unstripped. Response trailers that end
+  a buffered list or metadata body trigger its mapping. Both are tier-1
+  tests; the Docker client speaks HTTP/1.1 without trailers.
+- **A dropped resolve still wakes its stream.** If the task is dropped
+  before answering (runtime shutdown, a panic), the stream is resumed, reads
+  no answer and replies 503 instead of waiting for Envoy's idle timeout.
+- **Deployed TLS clusters verify turbopuffer's certificate** against the
+  image's CA bundle and the SNI name: each tenant's key goes to that peer.

@@ -6,6 +6,10 @@
 //! so process start-up cancels out. `instructions --list` prints the cases.
 //! Any other invocation (such as `cargo bench`) runs each case once.
 
+// In a subdirectory so Cargo does not build it as a bench of its own.
+#[path = "support/filter_hit.rs"]
+mod filter_hit;
+
 use std::cell::RefCell;
 use std::hint::black_box;
 use std::process::ExitCode;
@@ -22,6 +26,8 @@ use tpx_json::{NoSources, Rules, Scanner};
 use tpx_route::{classify, rewrite_list_path, rewrite_path};
 
 struct Inputs {
+    /// A filter brain over [`Inputs::cache`].
+    brain: Arc<tpx_filter::Brain<tpx_testkit::FakeResolver>>,
     physical: PhysicalNamespace,
     prefix: ListPrefix,
     cache: Cache,
@@ -195,6 +201,11 @@ const CASES: &[Case] = &[
         assert!(matches!(miss, Lookup::Miss));
         black_box(miss);
     }),
+    // P07's whole hit on the worker: copy the headers, classify, look up,
+    // rewrite, set the credential, record. Less `filter_fixture`, the
+    // filter's own cost.
+    ("filter_query_hit", |i| filter_hit::query_hit(&i.brain)),
+    ("filter_fixture", |i| filter_hit::fixture(&i.brain)),
     ("rewrite_list", |i| {
         black_box(rewrite_list_path(
             black_box("/v1/namespaces?page_size=10&prefix=foo&cursor=c"),
@@ -263,6 +274,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let inputs = Inputs {
+        brain: filter_hit::brain(cache.clone()),
         physical,
         prefix,
         cache,

@@ -27,6 +27,9 @@ pub const LOGICAL_HEADER: &str = "x-tpx-logical-ns";
 pub const PHYSICAL_HEADER: &str = "x-tpx-physical-ns";
 /// The region, which the route table matches to pick a cluster (ADR 0017).
 pub const CLUSTER_HEADER: &str = "x-tpx-cluster";
+/// Added to a routed response when `decision_header` is on:
+/// `route=<route>; cache=<result>; region=<region>`. No tenant, no namespace.
+pub const DECISION_HEADER: &str = "x-tpx-decision";
 /// The filter state key holding the upstream credential. An upstream
 /// `header_mutation` filter on each turbopuffer cluster turns it into
 /// `authorization: Bearer <key>`; it is never a header or dynamic metadata
@@ -36,7 +39,7 @@ pub const CREDENTIAL_STATE: &str = "tpx.credential";
 /// copy is removed before the proxy sets its values.
 pub const OWN_PREFIX: &[u8] = b"x-tpx-";
 
-type Answer = Result<Arc<CachedGrant>, ResolveError>;
+pub(crate) type Answer = Result<Arc<CachedGrant>, ResolveError>;
 
 /// Everything the filters of one filter config share.
 pub struct Brain<R> {
@@ -90,7 +93,6 @@ impl<R: Resolver + 'static> Brain<R> {
 pub(crate) struct Routed {
     pub(crate) route: Route,
     pub(crate) grant: Arc<CachedGrant>,
-    #[expect(dead_code, reason = "the decision header reads it (P07.8)")]
     pub(crate) cache: CacheResult,
     pub(crate) buffering: bool,
 }
@@ -169,6 +171,10 @@ impl<R: Resolver + 'static> Filter<R> {
         matches!(self.state, State::Resolving { .. })
     }
 
+    pub(crate) fn decision_header(&self) -> bool {
+        self.brain.settings.decision_header
+    }
+
     pub(crate) fn routed(&mut self) -> Option<&mut Routed> {
         match &mut self.state {
             State::Routed(r) => Some(r),
@@ -225,15 +231,13 @@ impl<R: Resolver + 'static> Filter<R> {
             Lookup::Miss => {
                 let req = resolve_request(&headers, &c);
                 let (tx, rx) = oneshot::channel();
-                let resume = a.resumer();
+                let reply = crate::wake::Reply {
+                    tx: Some(tx),
+                    resume: Some(a.resumer()),
+                };
                 let (cache, resolver) = (brain.cache.clone(), Arc::clone(&brain.resolver));
                 brain.spawner.spawn(Box::pin(async move {
-                    let answer = cache.resolve(&*resolver, req).await;
-                    // A stream gone meanwhile dropped its receiver; the
-                    // answer is cached for the next request anyway.
-                    if tx.send(answer).is_ok() {
-                        resume.resume();
-                    }
+                    reply.send(cache.resolve(&*resolver, req).await);
                 }));
                 self.state = State::Resolving {
                     answer: rx,
@@ -285,6 +289,17 @@ impl<R: Resolver + 'static> Filter<R> {
             BodyStatus::Watermark
         } else {
             BodyStatus::Continue
+        }
+    }
+
+    /// The request trailer phase. Trailers that arrive while resolving are
+    /// held too: Envoy would otherwise release the stopped headers with
+    /// them, unrewritten and unstripped.
+    pub fn on_request_trailers(&mut self) -> HeadersStatus {
+        if self.is_resolving() {
+            HeadersStatus::Stop
+        } else {
+            HeadersStatus::Continue
         }
     }
 

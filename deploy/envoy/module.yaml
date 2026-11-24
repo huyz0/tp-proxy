@@ -79,6 +79,12 @@ static_resources:
       typed_config:
         '@type': type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         sni: gcp-us-central1.turbopuffer.com
+        common_tls_context:
+          validation_context:
+            trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher: { exact: gcp-us-central1.turbopuffer.com }
   - name: tpuf_aws-us-east-1
     type: STRICT_DNS
     connect_timeout: 1s
@@ -110,3 +116,9 @@ static_resources:
       typed_config:
         '@type': type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         sni: aws-us-east-1.turbopuffer.com
+        common_tls_context:
+          validation_context:
+            trusted_ca: { filename: /etc/ssl/certs/ca-certificates.crt }
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher: { exact: aws-us-east-1.turbopuffer.com }

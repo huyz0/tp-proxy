@@ -14,6 +14,7 @@ read`, `perf`): the module image, minifugu, the mock and the mock resolver.
 | P07-AC5 | `tests/read.rs` `p07_ac5_refused_is_403_and_an_unavailable_resolver_is_503`; tier 1, `filter::tests::a_refusal_is_403_and_cached_and_an_outage_is_503` |
 | P07-AC6 | `tests/perf.rs` `p07_ac6_a_slow_resolve_never_blocks_the_worker` (ADR 0024); tier 1, `filter::tests::a_miss_pauses_resolves_off_the_worker_then_rewrites_and_continues` |
 | P07-AC7 | `tests/read.rs` `p07_ac7_region_b_reaches_cluster_b_and_local_does_not` |
+| P07-AC8 | `tpx-filter/tests/alloc.rs` `p07_ac8_a_hit_allocates_within_its_budget` (allocations); instructions: the `filter_query_hit` bench case, judged by the P07 gate (ADR 0025) |
 | P07-AC9 | `tests/perf.rs` `p07_ac9_a_10_mib_response_streams_through_unbuffered` |
 
 The Docker tests live in `crates/tpx-testkit/tests/` and share
@@ -21,5 +22,7 @@ The Docker tests live in `crates/tpx-testkit/tests/` and share
 minifugu (region `local`) and the mock (region `b`) on one network.
 `tests/read.rs` also sends every header-only route
 (`every_header_only_route_reaches_its_physical_namespace`), and
-`tests/perf.rs` records the three-leg latency of a cache hit to
+`tests/read.rs` `module_metrics_reach_prometheus_with_bounded_labels` reads
+the module's counters from Envoy's Prometheus endpoint and checks the
+decision header, and `tests/perf.rs` records the three-leg latency of a cache hit to
 `target/perf/three-leg.json`.

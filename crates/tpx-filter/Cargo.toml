@@ -20,6 +20,8 @@ tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 tpx-testkit.workspace = true
+# Counts allocations for the P07-AC8 test (tests/alloc.rs), with no unsafe.
+stats_alloc = "0.1"
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 
 [lints]

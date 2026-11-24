@@ -1809,8 +1809,10 @@ version = "0.0.0"
 dependencies = [
  "tpx-cache",
  "tpx-core",
+ "tpx-filter",
  "tpx-json",
  "tpx-route",
+ "tpx-testkit",
 ]
 
 [[package]]
@@ -1855,6 +1857,7 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "stats_alloc",
  "thiserror",
  "tokio",
  "tpx-cache",
