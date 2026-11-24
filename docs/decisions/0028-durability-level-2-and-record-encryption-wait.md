@@ -1,6 +1,6 @@
 # 0028. Durability level 2 and record encryption wait for a real need
 
-Status: Accepted (pending the owner's answer; see Revisit)
+Status: Accepted (confirmed by the owner, 2026-11-24)
 Date: 2026-11-24
 Plan task: P09.7 in [P09](../plan/phases/P09-capture-bridge.md). Narrows its scope: P09 ships durability level 1 only, and no record encryption.
 
@@ -32,6 +32,7 @@ the gRPC access log's dropped-entry stats.
 
 Neither ships in P09. The question went to the owner, who was away; the
 coordinator relayed to go ahead with level 1 only and record why here.
+The owner later confirmed this choice.
 
 - **Level 2 costs what the project exists to avoid.** To pause a write
   until the bridge has spooled it, the filter must hold the request until a
@@ -95,6 +96,5 @@ Nothing in P09 assumes they will never come:
 
 ## Revisit
 
-When the owner answers the open question in the P09 thread differently,
-or a deployment needs either guarantee. Level 2 first needs a measurement
+When a deployment needs either guarantee. Level 2 first needs a measurement
 of what the extra round trip and fsync cost a write on production hardware.
