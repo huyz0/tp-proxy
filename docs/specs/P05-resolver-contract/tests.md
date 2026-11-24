@@ -8,11 +8,11 @@ integration` from `cargo xtask gate P05`.
 
 | Criterion | Test |
 | --- | --- |
-| P05-AC1 | pending (P05.2) |
-| P05-AC2 | pending (P05.2) |
+| P05-AC1 | `tpx-resolver` `codec::tests::p05_ac1_empty_key_headers_is_invalid_grant` |
+| P05-AC2 | `tpx-resolver` `codec::tests::p05_ac2_status_codes_map_to_refused_or_unavailable` |
 | P05-AC3 | pending (P05.6) |
 | P05-AC4 | pending (P05.6) |
-| P05-AC5 | pending (P05.2) |
+| P05-AC5 | `tpx-resolver` `codec::tests::p05_ac5_api_key_is_not_in_formatted_grant` |
 | P05-AC6 | pending (P05.5) |
 
 ## Rejections named in P05.2

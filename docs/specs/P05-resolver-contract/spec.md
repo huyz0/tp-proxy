@@ -36,14 +36,23 @@ Out:
 `xtask trace` runs on every commit, so each criterion is declared (bold id) in
 the commit that adds its test; until then it is marked pending.
 
-- P05-AC1 (pending, P05.2) Given a response with an empty `key_headers`, when decoded, then it is rejected as `invalid_grant`.
-- P05-AC2 (pending, P05.2) Given `PERMISSION_DENIED`, when mapped, then refused; given `DEADLINE_EXCEEDED` or `UNAVAILABLE`, then unavailable.
+- **P05-AC1** Given a response with an empty `key_headers`, when decoded, then it is rejected as `invalid_grant`.
+- **P05-AC2** Given `PERMISSION_DENIED`, when mapped, then refused; given `DEADLINE_EXCEEDED` or `UNAVAILABLE`, then unavailable.
 - P05-AC3 (pending, P05.6) Given a resolver that sleeps 200 ms and a 50 ms deadline, when called, then unavailable within 60 ms.
 - P05-AC4 (pending, P05.6) Given the resolver socket absent at startup, when the client starts, then it starts, calls fail as unavailable, and succeed once the socket appears.
-- P05-AC5 (pending, P05.2) Given an `api_key` credential, when the grant is formatted for a log, then the key does not appear.
+- **P05-AC5** Given an `api_key` credential, when the grant is formatted for a log, then the key does not appear.
 - P05-AC6 (pending, P05.5) Given `x-tenant: nokms-acme`, when the mock resolves, then the grant has no `kms`; given `noctx-acme`, then a key and an empty context.
 
 ## Decisions made while building
 
 - **Route numbers.** `WRITE = 1` and `QUERY = 2` as the plan gives them, then
   the rest of the route table in order (ADR 0020).
+- **A grant must serve its route.** Decode refuses a namespace route's grant
+  without a physical namespace, and a `List` grant without a list prefix, on
+  top of `Grant::validate`. A missing `grant` message decodes as all zero
+  values and so fails the same way, with no extra defect variant.
+- **An empty `secret_ref` or `api_key` is no credential** (`MissingCredential`).
+  An unknown `KmsProvider` number is treated like `UNSPECIFIED`.
+- **`UNAVAILABLE` maps to `Unavailable::NotConnected`**, the same as a
+  transport failure, since tonic reports both with that code. Every other
+  non-refusal code keeps its number in `Unavailable::Status`.

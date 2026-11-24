@@ -5,7 +5,7 @@ One task, one commit, every commit green.
 | ID | Task | Status |
 | --- | --- | --- |
 | P05.1 | Proto, build script, ADR 0020 | done |
-| P05.2 | Decode and validation into core types, with tests for every rejection | not started |
+| P05.2 | Decode and validation into core types, with tests for every rejection | done |
 | P05.3 | UDS client, deadline, status mapping, background reconnect | not started |
 | P05.4 | Mock resolver binary and call counter | not started |
 | P05.5 | `FakeResolver` | not started |

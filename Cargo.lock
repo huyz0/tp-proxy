@@ -1085,6 +1085,7 @@ dependencies = [
  "prost",
  "protox",
  "tempfile",
+ "thiserror",
  "tokio",
  "tokio-stream",
  "tonic",
