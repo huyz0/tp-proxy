@@ -4,6 +4,7 @@
 mod arch;
 mod budgets;
 mod ci;
+mod coverage;
 mod crypto;
 mod gates;
 mod metadata;
@@ -25,6 +26,7 @@ usage: cargo xtask <command>
   gate <phase>        the phase's completion gate, e.g. `gate P00`
   check-crate <name>  fmt, clippy and tests for one crate
   fmt | clippy | test | doc
+  coverage [crate]    per-crate line coverage against the floors
   budgets             source file size budget, and every threshold
   arch                crate dependencies point downward only
   crypto-free         shipped crates link no TLS, crypto or KMS crate
@@ -55,8 +57,10 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             print!("{USAGE}");
             Ok(())
         }
-        ["gate", phase] => gates::run(root, phase, &run_ci),
+        ["gate", phase] => gates::run(root, phase, &run_ci, &|r, c| coverage::check(r, Some(c))),
         ["check-crate", krate] => ci::check_crate(root, krate),
+        ["coverage"] => coverage::check(root, None),
+        ["coverage", krate] => coverage::check(root, Some(krate)),
         ["fmt"] => ci::fmt(root, None),
         ["clippy"] => ci::clippy(root, None),
         ["test"] => ci::test(root, None),

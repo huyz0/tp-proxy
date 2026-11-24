@@ -15,6 +15,8 @@ pub enum Check {
     /// The phase has a spec under `docs/specs/` with at least one acceptance
     /// id, and every id is traced to a test.
     Traced,
+    /// `cargo xtask coverage <crate>` for each crate.
+    Coverage(&'static [&'static str]),
     /// At least this many ADRs, numbered from 0001 with no gap, each complete.
     Adrs(usize),
     /// These skills exist and every skill has valid frontmatter.
@@ -26,6 +28,7 @@ pub const GATES: &[(&str, &[Check])] = &[(
     "P00",
     &[
         Check::Ci,
+        Check::Coverage(&["xtask"]),
         Check::Traced,
         Check::Adrs(15),
         Check::Skills(&["tdd", "spec", "adr", "next-task", "review"]),
@@ -33,7 +36,12 @@ pub const GATES: &[(&str, &[Check])] = &[(
 )];
 
 /// Run the gate for `phase`.
-pub fn run(root: &Path, phase: &str, ci: &dyn Fn(&Path) -> Outcome) -> Outcome {
+pub fn run(
+    root: &Path,
+    phase: &str,
+    ci: &dyn Fn(&Path) -> Outcome,
+    cov: &dyn Fn(&Path, &str) -> Outcome,
+) -> Outcome {
     let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
         return Err(format!(
             "gate {phase} is not defined: {phase} adds its row to GATES in xtask/src/gates.rs"
@@ -42,6 +50,11 @@ pub fn run(root: &Path, phase: &str, ci: &dyn Fn(&Path) -> Outcome) -> Outcome {
     for check in *checks {
         match check {
             Check::Ci => ci(root)?,
+            Check::Coverage(crates) => {
+                for c in *crates {
+                    cov(root, c)?;
+                }
+            }
             Check::Traced => traced(root, phase)?,
             Check::Adrs(n) => adrs(root, *n)?,
             Check::Skills(required) => skills(root, required)?,
@@ -198,7 +211,7 @@ mod tests {
 
     #[test]
     fn an_undefined_phase_fails_and_names_where_to_define_it() {
-        let err = run(Path::new("."), "P42", &|_| Ok(())).unwrap_err();
+        let err = run(Path::new("."), "P42", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
         assert!(err.contains("xtask/src/gates.rs"), "{err}");
     }
 
@@ -207,11 +220,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         assert!(
-            run(d, "P00", &|_| Err("ci red".into()))
+            run(d, "P00", &|_| Err("ci red".into()), &|_, _| Ok(()))
                 .unwrap_err()
                 .contains("ci red")
         );
-        let err = run(d, "P00", &|_| Ok(())).unwrap_err();
+        let err = run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
         assert!(
             err.contains("no spec under docs/specs/ lists a P00-ACN id"),
             "{err}"
@@ -219,7 +232,7 @@ mod tests {
         write(d, "docs/specs/P00-x/spec.md", "P00-AC1\n");
         write(d, "xtask/src/lib.rs", "/// P00-AC1\n");
         assert!(
-            run(d, "P00", &|_| Ok(()))
+            run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
                 .unwrap_err()
                 .contains("expected at least 15")
         );
@@ -227,7 +240,7 @@ mod tests {
             write(d, &format!("docs/decisions/{i:04}-t.md"), ADR);
         }
         assert!(
-            run(d, "P00", &|_| Ok(()))
+            run(d, "P00", &|_| Ok(()), &|_, _| Ok(()))
                 .unwrap_err()
                 .contains("tdd/SKILL.md is missing")
         );
@@ -238,7 +251,7 @@ mod tests {
                 &format!("---\nname: {s}\ndescription: Use it.\n---\n# x\n"),
             );
         }
-        run(d, "P00", &|_| Ok(())).unwrap();
+        run(d, "P00", &|_| Ok(()), &|_, _| Ok(())).unwrap();
     }
 
     #[test]

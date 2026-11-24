@@ -53,6 +53,12 @@ pub fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
 }
 
+/// Whether `bin` is on `PATH`.
+pub fn on_path(bin: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(bin).is_file()))
+}
+
 /// Every `.rs` file under `dir`, skipping build output, sorted for stable
 /// messages.
 pub fn rust_sources(dir: &Path) -> Vec<PathBuf> {
@@ -157,6 +163,8 @@ mod tests {
 
     #[test]
     fn helpers_find_things_and_name_missing_files() {
+        assert!(on_path("git"));
+        assert!(!on_path("definitely-not-a-binary"));
         assert!(workspace_root().join("Cargo.toml").is_file());
         assert!(
             read(Path::new("/no/such/file"))
