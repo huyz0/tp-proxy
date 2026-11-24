@@ -4,6 +4,10 @@
 
 use std::path::Path;
 
+use crate::budgets::{
+    FUZZ_GATE_SECONDS, WRITE_INSERT_INSTRUCTIONS_1KIB, WRITE_SCAN_INSTRUCTIONS_PER_KIB,
+    WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
+};
 use crate::proc::{Outcome, read, rel, walk};
 use crate::trace;
 
@@ -23,6 +27,10 @@ pub enum Check {
     Skills(&'static [&'static str]),
     /// `cargo xtask bench` has recorded a count for each of these cases.
     Benches(&'static [&'static str]),
+    /// `cargo xtask bench`'s record holds each case at or under its budget.
+    BenchBudgets(&'static [(&'static str, Option<u64>)]),
+    /// `cargo xtask fuzz` runs every target this many seconds with no finding.
+    Fuzz(u64),
     /// These ADRs (by number) are `Status: Accepted` and each records a
     /// `Measured result`, for phases that decide by experiment (P01).
     Measured(&'static [&'static str]),
@@ -85,6 +93,28 @@ pub const GATES: &[(&str, &[Check])] = &[
             ]),
         ],
     ),
+    // The fuzz run comes last: it takes 10 minutes per target.
+    (
+        "P04",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-json"]),
+            Check::Traced,
+            Check::Benches(&[
+                "scan_vectors_per_kib",
+                "scan_text_per_kib",
+                "scan_body_1kib",
+                "scan_body_1kib_insert",
+                "scan_copy_rewrite",
+            ]),
+            Check::BenchBudgets(&[
+                ("scan_vectors_per_kib", WRITE_SCAN_INSTRUCTIONS_PER_KIB),
+                ("scan_text_per_kib", WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB),
+                ("scan_body_1kib_insert", WRITE_INSERT_INSTRUCTIONS_1KIB),
+            ]),
+            Check::Fuzz(FUZZ_GATE_SECONDS),
+        ],
+    ),
     // The integration tests live in the mock's crate, which depends on the
     // client; they drive the real client against the real mock.
     (
@@ -135,6 +165,14 @@ pub fn run(
             Check::Adrs(n) => adrs(root, *n)?,
             Check::Skills(required) => skills(root, required)?,
             Check::Benches(cases) => crate::bench::recorded(root, cases)?,
+            Check::BenchBudgets(budgets) => crate::bench::within(root, budgets)?,
+            Check::Fuzz(seconds) => crate::fuzz::run(
+                root,
+                &crate::fuzz::Request {
+                    target: None,
+                    seconds: *seconds,
+                },
+            )?,
             Check::Measured(numbers) => measured(root, numbers)?,
             Check::E2e(tiers) => {
                 for t in *tiers {

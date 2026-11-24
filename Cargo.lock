@@ -1809,6 +1809,7 @@ version = "0.0.0"
 dependencies = [
  "tpx-cache",
  "tpx-core",
+ "tpx-json",
  "tpx-route",
 ]
 
@@ -1862,6 +1863,10 @@ dependencies = [
 name = "tpx-json"
 version = "0.0.0"
 dependencies = [
+ "memchr",
+ "proptest",
+ "serde_json",
+ "thiserror",
  "tpx-core",
 ]
 

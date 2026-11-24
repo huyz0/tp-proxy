@@ -97,6 +97,36 @@ fn p03_gate_needs_coverage_trace_and_recorded_benches() {
 }
 
 #[test]
+fn p04_gate_checks_budgets_before_the_long_fuzz_run() {
+    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P04") else {
+        panic!("P04 has a gate row")
+    };
+    assert!(matches!(checks.last(), Some(Check::Fuzz(600))));
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    write(d, "docs/specs/P04-x/spec.md", "- **P04-AC1** Given x.\n");
+    write(
+        d,
+        "crates/tpx-json/src/lib.rs",
+        "/// P04-AC1\n#[test]\nfn x() {}\n",
+    );
+    let Check::Benches(cases) = checks[3] else {
+        panic!("P04's fourth check is the bench record")
+    };
+    let over = cases.iter().map(|c| ((*c).to_owned(), 1_000_000)).collect();
+    write(
+        d,
+        crate::bench::RECORD,
+        &crate::bench::record(&over, "v", "r"),
+    );
+    let err = run(d, "P04", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(
+        err.contains("scan_vectors_per_kib: 1000000 instructions"),
+        "{err}"
+    );
+}
+
+#[test]
 fn p01_gate_needs_19_adrs_with_0016_to_0019_accepted_and_measured() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();

@@ -10,6 +10,7 @@ mod commit_msg;
 mod coverage;
 mod crypto;
 mod e2e;
+mod fuzz;
 mod gates;
 mod images;
 mod metadata;
@@ -48,7 +49,9 @@ usage: cargo xtask <command>
                       build a Docker image (see xtask/src/images.rs)
   e2e [tier] [--no-build]
                       the Docker tiers (mocks, capture); fails without Docker
-  perf | fuzz | mutants
+  fuzz [target] [--seconds N]
+                      the cargo-fuzz targets in fuzz/, 60 s each by default
+  perf | mutants
                       not built yet; each names the phase that builds it
   skills | adrs       skill frontmatter and ADR structure
 ";
@@ -56,7 +59,6 @@ usage: cargo xtask <command>
 /// Commands that exist so nobody wonders, each with the phase that builds it.
 const STUBS: &[(&str, &str)] = &[
     ("perf", "P07 (three-leg latency harness)"),
-    ("fuzz", "P04 (tpx-json, then a tpx-route target)"),
     ("mutants", "P12"),
 ];
 
@@ -129,6 +131,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
         }
         ["images", name] => images::build(root, name),
+        ["fuzz", rest @ ..] => fuzz::run(root, &fuzz::parse(rest)?),
         ["e2e", rest @ ..] => e2e_run(root, rest),
         ["commit-msg", file] => {
             commit_msg::check(&proc::read(Path::new(file))?)?;

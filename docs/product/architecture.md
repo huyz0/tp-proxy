@@ -56,7 +56,7 @@ flowchart LR
    region cluster. Set `x-tpx-tenant`, `x-tpx-logical-ns` and `x-tpx-physical-ns`
    for the access log and the mirror (never secrets).
 4. **Request body** (write routes only). Feed chunks through the incremental
-   scanner (P04): inject the encryption object right after the opening brace if
+   scanner (P04): inject the encryption object before the first token after the opening brace if
    the grant has a key; refuse a client `encryption` key; rewrite
    `copy_from_namespace` / `branch_from_namespace` sources; strip
    `source_api_key`. Chunks pass through as they are scanned. A violation found

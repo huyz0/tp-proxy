@@ -48,6 +48,27 @@ jobs:
           tool: cargo-llvm-cov
       - run: cargo xtask coverage
 
+  fuzz:
+    name: xtask fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # A short run per pull request; the phase gates run 10 minutes per target.
+      - run: cargo xtask fuzz --seconds 60
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
   deny:
     name: cargo deny
     runs-on: ubuntu-latest

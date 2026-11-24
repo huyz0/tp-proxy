@@ -4,10 +4,15 @@
     "cache_miss": 8614,
     "classify_list": 163,
     "classify_poll_operation": 723,
-    "classify_query": 508,
+    "classify_query": 496,
     "classify_unknown": 414,
     "rewrite_list": 2108,
-    "rewrite_query": 399
+    "rewrite_query": 399,
+    "scan_body_1kib": 5707,
+    "scan_body_1kib_insert": 7466,
+    "scan_copy_rewrite": 8999,
+    "scan_text_per_kib": 12001,
+    "scan_vectors_per_kib": 4188
   },
   "iterations": 1000,
   "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
