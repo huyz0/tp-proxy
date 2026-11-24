@@ -1,0 +1,23 @@
+# Decisions
+
+One record per decision that is expensive to reverse. Numbers are never reused; a
+superseded record stays, with `Status: Superseded by [NNNN](...)`. `cargo xtask adrs`
+checks numbering and sections. Write one with the `adr` skill.
+
+| ADR | Decision |
+| --- | --- |
+| [0001](0001-rust-dynamic-module-is-the-primary-backend.md) | A Rust dynamic module is the primary backend; ext_proc is a second transport |
+| [0002](0002-the-filter-transforms-and-envoy-forwards.md) | The filter transforms the request and Envoy forwards it |
+| [0003](0003-a-cache-miss-pauses-and-resumes-asynchronously.md) | A cache hit stays on the worker; a miss pauses the stream and resumes asynchronously |
+| [0004](0004-tenant-resolution-is-a-grpc-sidecar-behind-a-trait.md) | Tenant resolution is a gRPC service over a Unix socket, behind a trait |
+| [0005](0005-the-resolver-returns-key-headers-for-fingerprint-caching.md) | The resolver returns the headers its answer depended on, and the proxy caches by their fingerprint |
+| [0006](0006-the-cache-is-singleflight-swr-bounded-and-invalidatable.md) | The cache uses singleflight, stale-while-revalidate, bounded TTLs, eviction and optional push invalidation |
+| [0007](0007-one-tenant-per-request.md) | Each request belongs to one tenant and each namespace to one tenant |
+| [0008](0008-byok-is-injection-only.md) | BYOK is injection only: the proxy injects the key and context and does no crypto |
+| [0009](0009-copy-and-branch-sources-map-through-the-same-tenant.md) | Copy, branch and async-copy sources map through the same tenant's grant |
+| [0010](0010-write-bodies-are-streamed-through-a-scanner.md) | Write bodies are streamed through an incremental scanner; queries are headers-only |
+| [0011](0011-capture-uses-mirroring-and-an-outcome-join.md) | Capture uses Envoy request mirroring and the access log, joined in a bridge |
+| [0012](0012-the-upstream-credential-never-reaches-the-mirror-or-kafka.md) | The upstream credential never reaches the mirror leg or Kafka |
+| [0013](0013-replay-goes-back-through-the-proxy.md) | Replay sends records back through the proxy with the target's identity |
+| [0014](0014-test-against-minifugu-and-our-own-mock.md) | Test against minifugu and our own mock; real turbopuffer only later |
+| [0015](0015-thresholds-are-constants.md) | Coverage, performance and secret-leak thresholds are constants; changing one needs an ADR |

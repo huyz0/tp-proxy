@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# The tree must be green before a commit lands. Same command as CI.
+set -eu
+echo "pre-commit: cargo xtask ci"
+exec cargo xtask ci

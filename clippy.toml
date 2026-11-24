@@ -1,0 +1,22 @@
+# Tests may unwrap: a panic in a test is a test failure, which is the point.
+# Library code stays panic-free through the workspace deny lints.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 7
+cognitive-complexity-threshold = 15
+
+doc-valid-idents = ["turbopuffer", "Envoy", "ext_proc", "OpenAPI", "CMEK", "BYOK", "KMS", "gRPC", ".."]
+
+# Determinism: behaviour never reads the real clock directly. Code takes an
+# injected `Clock` (tpx-core). The single sanctioned site,
+# crates/tpx-core/src/clock.rs, needs both an `#[allow]` here and the
+# `// sans-io: allow(<reason>)` marker for the text check. `xtask sans-io` repeats this for library crates as a
+# text check so it also covers code clippy does not compile (excluded crates).
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "inject a Clock instead (docs/standards/rust.md)" },
+    { path = "std::time::SystemTime::now", reason = "inject a Clock instead (docs/standards/rust.md)" },
+    { path = "tokio::time::Instant::now", reason = "inject a Clock instead (docs/standards/rust.md)" },
+]
