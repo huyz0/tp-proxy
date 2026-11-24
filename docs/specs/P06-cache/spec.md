@@ -53,35 +53,44 @@ the commit that adds its test; until then it is marked pending.
   request (namespace and one key header) fits one SHA-256 block; each value is tagged and the list is terminated, so an
   absent header, one empty value, two values and their concatenation all
   differ.
-- **Refusals carry no `key_headers`, so they are keyed by the union.** The
-  proto gives a refusal no header list (ADR 0020 is frozen), so the negative
-  cache and singleflight key on the namespace plus the values of every name
-  in every set seen so far. A resolver that keyed a refusal on a header
-  outside every set it ever named would already break positive caching, so
-  this adds no new trust. Before the first successful resolve the union is
-  empty: refusals are not cached then, since a key of the namespace alone
-  would let one bad request refuse every tenant.
-- **Followers trust only a transport failure.** Followers re-read the cache
-  after the leader finishes. If the leader's resolve failed as
-  `DeadlineExceeded` or `NotConnected`, which say nothing about the request,
-  followers return that error rather than each waiting out a deadline in
-  turn. Any other outcome is re-read or re-resolved.
-- **Fingerprints get the stale window too (plan amended).** The plan gives
-  only grants a stale window. But a lookup needs the fingerprint to reach
-  the grant, so with equal TTLs (the mock answers 60 s and 60 s) both die
-  together and nothing is ever served stale. A fingerprint is fresh for
-  `min(fingerprint_ttl, cap)` and stale for one more cap; a lookup is fresh
-  only when both are. The cost: a credential that expires inside the window
-  keeps mapping until the background refresh is refused, which with a live
-  resolver is the next request, and during an outage at most one cap. That
-  is the trade ADR 0006 already makes for grants.
+- **Refusals carry no `key_headers`, so they are keyed by the union, and
+  cached only when the request carries every union name.** The proto gives a
+  refusal no header list (ADR 0020 is frozen), so the negative cache keys on
+  the namespace plus the values of every name in every set seen so far. That
+  is safe only if the refused request is described by those names. With two
+  schemes (one tenant keyed on `x-api-key`, another on `authorization` whose
+  set the cache has not seen yet), a bad `authorization` request with no
+  `x-api-key` would otherwise be stored under "`x-api-key` absent" and refuse
+  every good `authorization` client of the namespace. So a refusal is cached
+  only when some set is known and every union name has a value in the
+  request; otherwise the next request asks again.
+- **Followers trust only a transport failure, and only on a keyed flight.**
+  Followers re-read the cache after the leader finishes. If the leader's
+  resolve failed as `DeadlineExceeded` or `NotConnected`, which say nothing
+  about the request, followers return that error rather than each waiting
+  out a deadline in turn, but only when the flight key held request headers.
+  On a cold cache the key is the namespace alone, shared by every tenant,
+  so one tenant's slow lookup must not fail another's.
+- **A fingerprint past its TTL serves only during an outage (plan
+  amended).** A fingerprint stands for a client credential, and
+  `fingerprint_ttl` is bounded by that credential's expiry (proto comment,
+  ADR 0006). So with the resolver answering, a fingerprint past
+  `min(fingerprint_ttl, cap)` is a miss, and stale-while-revalidate applies
+  to grants whose fingerprint is still good. Once a resolve or refresh finds
+  the resolver unreachable, the cache marks it down until the next answer,
+  and while down a fingerprint serves for one more cap: that is ADR 0006's
+  outage trade, an outage is invisible within the stale window. A miss whose
+  resolve finds the resolver down re-reads the cache and serves that stale
+  entry rather than failing. Resolvers get the most from SWR by giving a
+  grant a shorter TTL than the fingerprint.
 - **The refresh ticket belongs to the fingerprint.** A refresh resolves one
   request's headers, so it revalidates that mapping and its grant together.
   A refused refresh removes the request's fingerprint, not the grant: one
   client's expired token must not evict its tenant for every other client.
-  An unreachable or broken resolver counts a refresh error and leaves the
-  stale entry until its end. A ticket that is dropped unspent, or outlived
-  by a newer entry, gives the right back without touching the newer one.
+  An unreachable resolver marks the cache down and counts a refresh error;
+  a broken answer counts one; either leaves the stale entry until its end.
+  A ticket that is dropped unspent, or outlived by a newer entry, gives the
+  right back without touching the newer one.
 - **A zero TTL is not cached.** A grant or fingerprint TTL of zero is used
   once and not stored.
 - **At most `MAX_KEY_SETS` (8) sets are remembered.** Each costs one digest
@@ -93,7 +102,14 @@ the commit that adds its test; until then it is marked pending.
 - **A refusal holds for the request, on every route of its namespace.**
   Keyed by namespace and the union's values, a refusal answers 403 for 5 s
   to the same headers on that namespace, whatever the route, matching the
-  grant model. A refused refresh also records one.
+  grant model. A refused refresh also records one, on the same condition.
+- **An invalidation beats a resolve already in flight.** Every
+  invalidation bumps an epoch; a resolve or refresh captures it before
+  asking and does not store its answer if it moved, so a push cannot be
+  undone by an answer from before it.
+- **Fingerprint map hashes are keyed.** The digest is unkeyed, so its bytes
+  are mixed with the cache's random key before choosing a shard and bucket;
+  otherwise a client could grind header values into one shard.
 - **Invalidation drops grants, not fingerprints.** `invalidate(tenant,
   Some(ns))` drops one grant and `invalidate(tenant, None)` every grant
   the tenant holds, `List` included. Fingerprints that pointed there miss
@@ -105,12 +121,13 @@ the commit that adds its test; until then it is marked pending.
 - **Counters are relaxed atomics, counted by `lookup` only.** Re-reads inside
   a resolve do not count as lookups; a follower counts as a join.
 - **The hit bench is recorded, not yet budgeted.** `cache_hit` (one key
-  set, four request headers) costs 4,662 instructions and `cache_miss`
-  8,300 (it digests twice: the set, then the union for the negative cache),
+  set, four request headers) costs 4,824 instructions and `cache_miss`
+  8,614 (it digests twice: the set, then the union for the negative cache),
   under valgrind, where `sha2` runs its portable code: real hardware with
   SHA extensions spends less. ADR 0015 sets instruction budgets from P07's
   first measurement of the whole hit path (target under 20,000), so P06
   records these in `crates/tpx-bench/baselines/instructions.json` and the
   gate checks they are recorded. Moving from a 19-byte tag and `u32`
-  lengths to a version byte and varints took the hit from 8,026 to 4,662,
+  lengths to a version byte and varints took the hit from 8,026 to 4,662 (keying the map hash after review added
+  about 160),
   since the digest dropped from two blocks to one.

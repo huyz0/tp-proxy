@@ -67,7 +67,7 @@ fn storm<R: Resolver + 'static>(
 /// P06-AC1: a cold storm of 1,000 misses costs one resolve.
 #[tokio::test(start_paused = true)]
 async fn p06_ac1_a_thousand_concurrent_misses_cost_one_resolve() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     let r = Arc::new(FakeResolver::new());
     let tasks = storm(&c, &r, "slow-50-acme", 1_000);
     for t in tasks {
@@ -83,7 +83,7 @@ async fn p06_ac1_a_thousand_concurrent_misses_cost_one_resolve() {
 /// P06-AC2: a dropped leader hands over; nobody hangs.
 #[tokio::test(start_paused = true)]
 async fn p06_ac2_a_dropped_leader_hands_over_and_no_follower_hangs() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     let r = Arc::new(Scripted {
         hang_first: true,
         ..Scripted::default()
@@ -103,12 +103,17 @@ async fn p06_ac2_a_dropped_leader_hands_over_and_no_follower_hangs() {
 
 #[tokio::test(start_paused = true)]
 async fn followers_share_a_transport_failure_rather_than_queueing() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
+    let up = Arc::new(FakeResolver::new());
+    // Learn the x-tenant set, so the flight key holds the tenant.
+    for t in storm(&c, &up, "acme", 1) {
+        assert_eq!(t.await.unwrap().unwrap(), "acme");
+    }
     let down = Arc::new(Scripted {
         down: true,
         ..Scripted::default()
     });
-    for t in storm(&c, &down, "slow-50-acme", 20) {
+    for t in storm(&c, &down, "slow-50-beta", 20) {
         assert_eq!(
             t.await.unwrap().unwrap_err(),
             ResolveError::Unavailable(Unavailable::DeadlineExceeded)
@@ -116,16 +121,30 @@ async fn followers_share_a_transport_failure_rather_than_queueing() {
     }
     assert_eq!(down.calls(), 1);
     // Nothing was cached, so the next miss resolves again.
-    let up = Arc::new(FakeResolver::new());
-    for t in storm(&c, &up, "acme", 1) {
-        assert_eq!(t.await.unwrap().unwrap(), "acme");
+    for t in storm(&c, &up, "beta", 1) {
+        assert_eq!(t.await.unwrap().unwrap(), "beta");
     }
-    assert_eq!(up.calls(), 1);
+    assert_eq!(up.calls(), 2);
 }
 
 #[tokio::test(start_paused = true)]
-async fn followers_do_not_take_a_refusal_that_was_for_other_headers() {
-    let (c, _) = cache(100);
+async fn on_a_cold_cache_followers_do_not_share_a_failure_across_tenants() {
+    let (c, _) = cache(10_000);
+    let down = Arc::new(Scripted {
+        down: true,
+        ..Scripted::default()
+    });
+    // The cold key is the namespace alone; one tenant's timeout must not
+    // become every tenant's, so each follower asks for itself.
+    for t in storm(&c, &down, "slow-50-acme", 3) {
+        t.await.unwrap().unwrap_err();
+    }
+    assert_eq!(down.calls(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn on_a_cold_cache_followers_do_not_take_another_request_s_refusal() {
+    let (c, _) = cache(10_000);
     let r = Arc::new(Scripted {
         refuse: true,
         ..Scripted::default()
@@ -142,7 +161,7 @@ async fn followers_do_not_take_a_refusal_that_was_for_other_headers() {
 
 #[tokio::test(start_paused = true)]
 async fn a_leader_that_finds_the_answer_already_cached_does_not_resolve() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     let r = Arc::new(FakeResolver::new());
     let first = c.resolve(&*r, req("acme", Some("orders"))).await.unwrap();
     let again = c.resolve(&*r, req("acme", Some("orders"))).await.unwrap();
@@ -173,6 +192,7 @@ async fn every_counter_counts_what_it_names() {
     }
     let _ = c.lookup(ns("orders"), &hdrs("slow-5-acme", "1"));
     clock.advance(Duration::from_mins(1));
+    c.set_resolver_down(true); // a stale fingerprint serves only in an outage
     let _ = c.lookup(ns("orders"), &hdrs("slow-5-acme", "1"));
     c.resolve(&*r, req("refuse-x", Some("orders")))
         .await

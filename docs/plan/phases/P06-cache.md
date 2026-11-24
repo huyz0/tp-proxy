@@ -20,11 +20,11 @@ the request path, ported from pgprox's grant cache and extended with what it lac
 - Singleflight per resolve key with a cancellation-safe guard and a recheck after
   claiming (both from pgprox `cache.rs`); followers re-read the cache rather than
   trusting the leader's result.
-- TTLs: fingerprint fresh for `min(fingerprint_ttl, cap)`; grant fresh for
-  `min(grant.ttl, cap)`; each then stale-while-revalidate for up to one more cap,
-  during which a hit triggers one background refresh. (Amended in P06: the
-  fingerprint needs the stale window too, or equal TTLs leave nothing to serve
-  stale; see the P06 spec.) Negative entries (refusals only)
+- TTLs: fingerprint `min(fingerprint_ttl, cap)`; grant fresh for
+  `min(grant.ttl, cap)`, then stale-while-revalidate for up to one more cap, during
+  which a hit triggers one background refresh. (Amended in P06: while the
+  resolver is unreachable a fingerprint past its TTL also serves for up to one
+  more cap, so an outage is invisible; see the P06 spec.) Negative entries (refusals only)
   for 5 s. Unavailability is never cached; a stale grant is served while the
   resolver is down until `stale_until`.
 - Bounded by entry count with eviction (sampled LRU or CLOCK), never refusal.

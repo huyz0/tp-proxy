@@ -1,7 +1,7 @@
 {
   "cases": {
-    "cache_hit": 4662,
-    "cache_miss": 8300,
+    "cache_hit": 4824,
+    "cache_miss": 8614,
     "classify_list": 163,
     "classify_poll_operation": 723,
     "classify_query": 508,

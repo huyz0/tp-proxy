@@ -1,5 +1,5 @@
-//! Stale-while-revalidate (ADR 0006). A grant or fingerprint past its fresh
-//! time and before its stale end is served at once, and the first lookup to
+//! Stale-while-revalidate (ADR 0006). A grant past its fresh time and before
+//! its stale end is served at once (a fingerprint only during an outage), and the first lookup to
 //! see it stale gets a [`Refresh`] ticket: the one background refresh for
 //! that fingerprint. The ticket clears the refreshing mark when dropped,
 //! finished or not, so a refresh that is cancelled or never spawned lets the
@@ -10,7 +10,6 @@ use std::fmt;
 use tpx_core::{LogicalNamespace, ResolveError, ResolveRequest, Resolver};
 
 use crate::cache::{Cache, FpKey};
-use crate::fingerprint::fingerprint;
 use crate::shard::Prehashed;
 use crate::stats::bump;
 
@@ -25,7 +24,7 @@ pub struct Refresh {
 impl fmt::Debug for Refresh {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Refresh")
-            .field("fingerprint", &self.fp.0)
+            .field("fingerprint", &self.fp.fp)
             .finish_non_exhaustive()
     }
 }
@@ -47,9 +46,11 @@ impl Cache {
     /// unreachable or broken resolver leaves the stale grant in place until
     /// `stale_until` and counts a refresh error.
     pub async fn refresh<R: Resolver>(&self, resolver: &R, req: ResolveRequest, ticket: Refresh) {
+        let epoch = self.epoch();
         match resolver.resolve(req.clone()).await {
             Ok(answer) => {
-                self.insert(&req.headers, req.logical_namespace, answer);
+                self.set_resolver_down(false);
+                self.insert_since(epoch, &req.headers, req.logical_namespace, answer);
             }
             // The resolver now refuses this request: stop mapping it. The
             // grant stays for the tenant's other requests, which refresh on
@@ -59,8 +60,8 @@ impl Cache {
                     .logical_namespace
                     .as_ref()
                     .map(LogicalNamespace::borrowed);
-                let union = fingerprint(ns, self.key_sets().union(), &req.headers);
-                self.refuse(union, r);
+                self.set_resolver_down(false);
+                self.refuse(ns, &req.headers, r);
                 let mut shard = self.inner.fingerprints.shard(ticket.fp.prehash());
                 if shard
                     .peek_mut(&ticket.fp)
@@ -69,7 +70,11 @@ impl Cache {
                     shard.remove(&ticket.fp);
                 }
             }
-            Err(ResolveError::Unavailable(_) | ResolveError::InvalidGrant(_)) => {
+            Err(ResolveError::Unavailable(_)) => {
+                self.set_resolver_down(true);
+                bump(&self.inner.counters.refresh_errors, 1);
+            }
+            Err(ResolveError::InvalidGrant(_)) => {
                 bump(&self.inner.counters.refresh_errors, 1);
             }
         }

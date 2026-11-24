@@ -68,7 +68,7 @@ fn tenant_of(l: &Lookup) -> Option<&str> {
 
 #[test]
 fn an_empty_cache_misses_and_a_stored_answer_hits_for_any_unnamed_header() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     assert!(matches!(
         c.lookup(ns("orders"), &hdrs("acme", "r1")),
         Lookup::Miss
@@ -99,7 +99,7 @@ fn an_empty_cache_misses_and_a_stored_answer_hits_for_any_unnamed_header() {
 
 #[test]
 fn list_grants_are_cached_apart_from_namespace_grants() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     put(&c, &req("acme", None), |_| {});
     let Lookup::Fresh(g) = c.lookup(None, &hdrs("acme", "r9")) else {
         panic!("list grant not cached")
@@ -112,53 +112,74 @@ fn is_stale(l: &Lookup) -> bool {
     matches!(l, Lookup::Stale { .. })
 }
 
+const NS: Duration = Duration::from_nanos(1);
+
 #[test]
 fn a_grant_is_fresh_for_its_ttl_then_stale_for_one_cap_then_gone() {
-    let (c, clock) = cache(100);
+    let (c, clock) = cache(10_000);
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| {
         a.grant.ttl = Duration::from_secs(10);
-        a.fingerprint_ttl = Duration::from_mins(10);
+        a.fingerprint_ttl = Duration::from_mins(10); // capped to 5 min
     });
     clock.advance(Duration::from_secs(9));
     assert_eq!(tenant_of(&c.lookup(ns("orders"), &r.headers)), Some("acme"));
     clock.advance(Duration::from_secs(1));
     assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
-    // Stale until 10 s plus the five minute cap.
-    clock.advance(Duration::from_mins(5).saturating_sub(Duration::from_nanos(1)));
+    clock.advance(Duration::from_nanos(290 * 1_000_000_000 - 1));
     assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
-    clock.advance(Duration::from_nanos(1));
+    // The fingerprint's 5 min are up: with the resolver answering it does
+    // not serve stale.
+    clock.advance(NS);
+    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    // In an outage it does, until the grant's stale end: 10 s plus the cap.
+    c.set_resolver_down(true);
+    clock.advance(Duration::from_nanos(10 * 1_000_000_000 - 1));
+    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    clock.advance(NS);
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
 fn ttls_are_capped() {
-    let (c, clock) = cache(100);
+    let (c, clock) = cache(10_000);
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| {
         a.grant.ttl = Duration::from_hours(24);
         a.fingerprint_ttl = Duration::from_hours(24);
     });
-    clock.advance(Duration::from_mins(5));
+    clock.advance(Duration::from_nanos(300 * 1_000_000_000 - 1));
+    assert!(matches!(
+        c.lookup(ns("orders"), &r.headers),
+        Lookup::Fresh(_)
+    ));
+    clock.advance(NS);
+    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    c.set_resolver_down(true);
     assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
     clock.advance(Duration::from_mins(5));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
-fn a_fingerprint_goes_stale_and_dies_on_its_own_ttl() {
-    let (c, clock) = cache(100);
+fn a_fingerprint_past_its_ttl_serves_only_in_an_outage() {
+    let (c, clock) = cache(10_000);
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| a.fingerprint_ttl = Duration::from_secs(2));
     clock.advance(Duration::from_secs(2));
+    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    c.set_resolver_down(true);
     assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    c.set_resolver_down(false);
+    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    c.set_resolver_down(true);
     clock.advance(Duration::from_mins(5));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
 fn zero_ttls_are_not_stored() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| a.grant.ttl = Duration::ZERO);
     assert_eq!(c.grants_len(), 0);
@@ -170,7 +191,7 @@ fn zero_ttls_are_not_stored() {
 
 #[test]
 fn a_new_key_header_set_is_tried_alongside_the_old_one() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     let r = req("acme", Some("orders"));
     put(&c, &r, |_| {});
     let mut beta = answer(&req("beta", Some("orders")));
@@ -192,7 +213,7 @@ fn a_new_key_header_set_is_tried_alongside_the_old_one() {
 
 #[test]
 fn past_the_set_bound_answers_are_returned_but_not_cached_under_the_set() {
-    let (c, _) = cache(100);
+    let (c, _) = cache(10_000);
     let r = req("acme", Some("orders"));
     for i in 0..crate::MAX_KEY_SETS {
         put(&c, &r, |a| {
@@ -203,10 +224,21 @@ fn past_the_set_bound_answers_are_returned_but_not_cached_under_the_set() {
     late.key_headers = tpx_core::KeyHeaders::new(["x-tenant"]).unwrap();
     let g = c.insert(&r.headers, r.logical_namespace.clone(), late);
     assert_eq!(g.tenant().as_str(), "acme");
-    // The grant is stored; only the x-tenant fingerprint is not, so a
-    // request matching none of the eight remembered sets misses.
-    let h = hdrs("acme", "r1");
-    assert!(matches!(c.lookup(ns("orders"), &h), Lookup::Fresh(_)));
+    // The ninth set was not remembered and no fingerprint was stored under
+    // it: a request whose x-0..x-7 values match none of the stored ones
+    // (all were absent) misses, though its x-tenant is the late answer's.
+    let mut h = hdrs("acme", "r1");
+    for i in 0..crate::MAX_KEY_SETS {
+        h.push(Header {
+            name: format!("x-{i}").into(),
+            value: SecretBytes::from(&b"v"[..]),
+        });
+    }
+    assert!(matches!(c.lookup(ns("orders"), &h), Lookup::Miss));
+    assert!(matches!(
+        c.lookup(ns("orders"), &hdrs("acme", "r1")),
+        Lookup::Fresh(_)
+    ));
     assert_eq!(c.key_sets().sets().len(), crate::MAX_KEY_SETS);
 }
 

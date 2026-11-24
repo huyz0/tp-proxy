@@ -1,15 +1,40 @@
 //! The negative cache and push invalidation (ADR 0006).
 
-use tpx_core::{Fingerprint, LogicalNamespace, Refusal, TenantId};
+use std::sync::atomic::Ordering;
 
-use crate::cache::{Cache, FpKey, GrantKey, NEGATIVE_TTL};
+use tpx_core::{Header, LogicalNamespace, LogicalNamespaceRef, Refusal, TenantId};
+
+use crate::cache::{Cache, GrantKey, NEGATIVE_TTL};
+use crate::fingerprint::{HeaderSource, fingerprint};
 use crate::shard::Prehashed;
 
 impl Cache {
-    /// Remember a refusal for [`NEGATIVE_TTL`], under the union key `fp`.
-    pub(crate) fn refuse(&self, fp: Fingerprint, refusal: Refusal) {
+    /// Remember a refusal of `headers` for [`NEGATIVE_TTL`], under the union
+    /// key, if it is safe to: only when some set is known and the request
+    /// carries every name in the union. A request missing one of them may be
+    /// using a scheme whose set the cache has not seen, and its refusal
+    /// would then hold for every other client of that scheme (the spec
+    /// says more).
+    pub(crate) fn refuse(
+        &self,
+        namespace: Option<LogicalNamespaceRef<'_>>,
+        headers: &[Header],
+        refusal: Refusal,
+    ) {
+        let fp = {
+            let sets = self.key_sets();
+            let union = sets.union();
+            let present = |name: &str| {
+                let mut any = false;
+                headers.each_value(name, &mut |_| any = true);
+                any
+            };
+            if union.is_empty() || !union.iter().all(|n| present(n)) {
+                return;
+            }
+            self.fp_key(fingerprint(namespace, union, headers))
+        };
         let now = self.inner.clock.now();
-        let fp = FpKey(fp);
         let evicted = self.inner.negatives.shard(fp.prehash()).insert(
             fp,
             refusal,
@@ -25,6 +50,8 @@ impl Cache {
     /// Returns how many grants were dropped.
     #[must_use]
     pub fn invalidate(&self, tenant: &TenantId, namespace: Option<&LogicalNamespace>) -> usize {
+        // First, so a resolve in flight cannot store an answer from before.
+        self.inner.epoch.fetch_add(1, Ordering::SeqCst);
         if let Some(ns) = namespace {
             let key = GrantKey::new(&self.inner.hasher, tenant.clone(), Some(ns.clone()));
             return usize::from(self.inner.grants.shard(key.hash).remove(&key).is_some());

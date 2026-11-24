@@ -10,7 +10,9 @@
 //! mid-resolve hands over rather than stranding anyone. Followers do not take
 //! the leader's answer, which was for the leader's headers: they re-read the
 //! cache, and claim the key again if it still misses. The one outcome they
-//! share is a transport failure, which says nothing about the request.
+//! share is a transport failure, which says nothing about the request, and
+//! only once the key holds request headers: on a cold cache it is the
+//! namespace alone, shared by every tenant.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -117,7 +119,13 @@ impl Cache {
                 .logical_namespace
                 .as_ref()
                 .map(LogicalNamespace::borrowed);
-            let key = fingerprint(ns, self.key_sets().union(), &req.headers);
+            // With no set known the key is the namespace alone, shared by
+            // every tenant, so followers then share nothing but the re-read.
+            let (key, keyed) = {
+                let sets = self.key_sets();
+                let union = sets.union();
+                (fingerprint(ns, union, &req.headers), !union.is_empty())
+            };
             match claim(&self.inner.flights, key) {
                 Claim::Leader(leader) => {
                     // Recheck: a flight that finished between our miss and
@@ -126,10 +134,11 @@ impl Cache {
                         leader.finish(Flight::Done);
                         return found;
                     }
+                    let epoch = self.epoch();
                     let outcome = resolver.resolve(req.clone()).await;
-                    let (result, flight) = self.settle(req, outcome, key);
+                    let (result, flight) = self.settle(&req, outcome, epoch, keyed);
                     leader.finish(flight);
-                    return result;
+                    return self.or_stale(&req, result);
                 }
                 Claim::Follower(mut rx) => {
                     bump(&self.inner.counters.joins, 1);
@@ -137,7 +146,7 @@ impl Cache {
                     if rx.changed().await.is_ok()
                         && let Flight::Failed(e) = *rx.borrow()
                     {
-                        return Err(e);
+                        return self.or_stale(&req, Err(e));
                     }
                     if let Some(found) = self.reread(&req) {
                         return found;
@@ -160,23 +169,54 @@ impl Cache {
         }
     }
 
-    /// Cache an outcome and say what followers should do.
+    /// Serve-stale-on-outage: an unreachable resolver marks the cache down,
+    /// which lets a stale fingerprint serve, so re-read before failing.
+    fn or_stale(
+        &self,
+        req: &ResolveRequest,
+        result: Result<Arc<CachedGrant>, ResolveError>,
+    ) -> Result<Arc<CachedGrant>, ResolveError> {
+        match result {
+            Err(ResolveError::Unavailable(_)) => match self.reread(req) {
+                Some(Ok(g)) => Ok(g),
+                _ => result,
+            },
+            other => other,
+        }
+    }
+
+    /// Cache an outcome and say what followers should do. `keyed` says the
+    /// flight key held some request headers, not the namespace alone.
     fn settle(
         &self,
-        req: ResolveRequest,
+        req: &ResolveRequest,
         outcome: Result<tpx_core::Resolved, ResolveError>,
-        key: Fingerprint,
+        epoch: u64,
+        keyed: bool,
     ) -> (Result<Arc<CachedGrant>, ResolveError>, Flight) {
+        let ns = req
+            .logical_namespace
+            .as_ref()
+            .map(LogicalNamespace::borrowed);
         match outcome {
             Ok(resolved) => {
-                let g = self.insert(&req.headers, req.logical_namespace, resolved);
+                self.set_resolver_down(false);
+                let g =
+                    self.insert_since(epoch, &req.headers, req.logical_namespace.clone(), resolved);
                 (Ok(g), Flight::Done)
             }
-            Err(e) if shared(e) => (Err(e), Flight::Failed(e)),
-            // `key` is the union key; with no set known it is the namespace
-            // alone and must not hold a refusal for everyone.
-            Err(ResolveError::Refused(r)) if !self.key_sets().union().is_empty() => {
-                self.refuse(key, r);
+            Err(e @ ResolveError::Unavailable(_)) => {
+                self.set_resolver_down(true);
+                let flight = if keyed && shared(e) {
+                    Flight::Failed(e)
+                } else {
+                    Flight::Done
+                };
+                (Err(e), flight)
+            }
+            Err(ResolveError::Refused(r)) => {
+                self.set_resolver_down(false);
+                self.refuse(ns, &req.headers, r);
                 (Err(ResolveError::Refused(r)), Flight::Done)
             }
             Err(e) => (Err(e), Flight::Done),

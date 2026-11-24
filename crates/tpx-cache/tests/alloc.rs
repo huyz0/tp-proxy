@@ -1,5 +1,6 @@
 //! P06-AC8: a hit allocates nothing. Its own test binary with one test, so
-//! the counting allocator sees only this thread's work.
+//! little else runs while it counts. `stats_alloc` counts every thread, so a
+//! stray allocation elsewhere can only fail the test, never pass it.
 
 use std::alloc::System;
 use std::sync::Arc;
@@ -36,12 +37,14 @@ fn p06_ac8_a_hit_allocates_nothing() {
         route: Route::Query,
         request_id: None,
     };
-    let answer = prefix_plan(&req).outcome.unwrap();
+    let mut answer = prefix_plan(&req).outcome.unwrap();
+    // The grant goes stale at 60 s while the fingerprint stays good.
+    answer.fingerprint_ttl = Duration::from_mins(5);
     cache.insert(&req.headers, req.logical_namespace.clone(), answer);
     let ns = Some(LogicalNamespaceRef::parse("orders").unwrap());
     assert!(matches!(cache.lookup(ns, &headers), Lookup::Fresh(_)));
 
-    // Positive control: the counter sees an allocation in this thread.
+    // Positive control: the counter sees an allocation.
     let control = Region::new(GLOBAL);
     drop(std::hint::black_box(Box::new(7_u64)));
     assert!(control.change().allocations >= 1);
