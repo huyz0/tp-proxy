@@ -55,6 +55,11 @@ hyper = { version = "1", default-features = false }
 hyper-util = { version = "0.1", default-features = false }
 http-body-util = "0.1"
 tokio-stream = { version = "0.1", default-features = false }
+# The ext_proc service's generated types and server trait (P11). It turns on
+# tonic's `transport` (hyper and h2, no TLS feature); the binary is a sidecar,
+# never linked into Envoy.
+envoy-types = "0.7"
+futures-core = "0.3"
 tempfile = "3"
 
 # Cache fingerprints (P06). A digest, not wire crypto: crypto-free allows it

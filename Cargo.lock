@@ -270,6 +270,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "envoy-types"
+version = "0.7.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1fdd3fa7e8347872dd5d6e8626441589f0fd87d7fcf3003a4cca2103ecc39c0"
+dependencies = [
+ "futures-core",
+ "prost",
+ "tonic",
+ "tonic-prost",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1846,9 +1858,24 @@ dependencies = [
 name = "tpx-extproc"
 version = "0.0.0"
 dependencies = [
+ "bytes",
+ "envoy-types",
+ "futures-core",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tower",
+ "tpx-cache",
  "tpx-core",
  "tpx-filter",
  "tpx-resolver",
+ "tpx-route",
+ "tpx-testkit",
 ]
 
 [[package]]
