@@ -216,3 +216,19 @@ pub fn rewrite_list_path(path: &str, prefix: &ListPrefix) -> Option<String>;
 Parameter names are compared after percent-decoding, so `pr%65fix=` is a
 prefix; `&` and `;` both separate; the first client `prefix` wins and the rest
 are dropped. The upstream query always has exactly one `prefix`.
+
+```rust
+pub enum MapError { InvalidBody }
+/// 2xx list body: strip the prefix from each id, drop ids outside it.
+/// Accepts {"namespaces":[{"id":..}],..} and a bare array.
+pub fn map_list_response(body: &[u8], prefix: &ListPrefix) -> Result<Vec<u8>, MapError>;
+/// 2xx metadata body: borrowed and unparsed unless it mentions the physical
+/// name or the prefix; then `id`, `namespace` and `*_namespace` string values
+/// map back to logical names.
+pub fn map_metadata_response<'b>(body: &'b [u8], physical: &PhysicalNamespace,
+    logical: &LogicalNamespace, prefix: Option<&ListPrefix>) -> Result<Cow<'b, [u8]>, MapError>;
+```
+
+The filter calls these on 2xx responses only; errors pass through untouched.
+On `MapError` for a list, the filter must not forward the unmapped body,
+since it may hold other tenants' ids.
