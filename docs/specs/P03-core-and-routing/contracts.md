@@ -232,3 +232,10 @@ pub fn map_metadata_response<'b>(body: &'b [u8], physical: &PhysicalNamespace,
 The filter calls these on 2xx responses only; errors pass through untouched.
 On `MapError` for a list, the filter must not forward the unmapped body,
 since it may hold other tenants' ids.
+
+```rust
+pub const CONTENT_TYPE: &str = "application/json";
+pub struct LocalReply { pub status: u16, pub content_type: &'static str, pub body: &'static str }
+/// {"status":"error","error":"<code>: <message>"}, a compile-time constant.
+pub const fn local_reply(code: ErrorCode) -> LocalReply;
+```

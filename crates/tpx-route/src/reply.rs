@@ -1,0 +1,107 @@
+//! Local replies in turbopuffer's error shape,
+//! `{"status":"error","error":"<code>: <message>"}`. Every body is a
+//! `&'static str`, so sending one allocates nothing.
+
+use tpx_core::ErrorCode;
+
+/// The content type of every local reply.
+pub const CONTENT_TYPE: &str = "application/json";
+
+/// A reply the proxy sends instead of forwarding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalReply {
+    /// The HTTP status.
+    pub status: u16,
+    /// Always [`CONTENT_TYPE`].
+    pub content_type: &'static str,
+    /// The JSON body.
+    pub body: &'static str,
+}
+
+macro_rules! body {
+    ($code:literal, $message:literal) => {
+        concat!(
+            r#"{"status":"error","error":""#,
+            $code,
+            ": ",
+            $message,
+            r#""}"#
+        )
+    };
+}
+
+/// The local reply for `code`.
+#[must_use]
+pub const fn local_reply(code: ErrorCode) -> LocalReply {
+    // The literals repeat `ErrorCode::as_str` and `message` so the bodies are
+    // compile-time constants; a test holds the two in step.
+    let body = match code {
+        ErrorCode::RouteNotSupported => body!(
+            "route_not_supported",
+            "this method and path are not supported by the proxy"
+        ),
+        ErrorCode::TenantRefused => body!(
+            "tenant_refused",
+            "the request was not authorized for any tenant"
+        ),
+        ErrorCode::ResolverUnavailable => body!(
+            "resolver_unavailable",
+            "tenant resolution is unavailable, retry later"
+        ),
+        ErrorCode::OperationNotPermitted => body!(
+            "operation_not_permitted",
+            "this operation is not permitted for the tenant"
+        ),
+        ErrorCode::EncryptionIsManaged => body!(
+            "encryption_is_managed",
+            "encryption is set by the proxy and cannot be sent"
+        ),
+        ErrorCode::SourceNotPermitted => body!(
+            "source_not_permitted",
+            "the source namespace is not permitted for the tenant"
+        ),
+        ErrorCode::CompressedBodyNotSupported => body!(
+            "compressed_body_not_supported",
+            "compressed request bodies are not supported on write routes"
+        ),
+        ErrorCode::InvalidBody => body!("invalid_body", "the request body must be a JSON object"),
+        ErrorCode::InvalidGrant => body!(
+            "invalid_grant",
+            "the tenant resolver returned an unusable grant"
+        ),
+    };
+    LocalReply {
+        status: code.status(),
+        content_type: CONTENT_TYPE,
+        body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn every_code_has_a_turbopuffer_shaped_body() {
+        for code in ErrorCode::ALL {
+            let r = local_reply(code);
+            assert_eq!(r.status, code.status());
+            assert_eq!(r.content_type, "application/json");
+            let v: Value = serde_json::from_str(r.body).unwrap();
+            assert_eq!(v["status"], "error");
+            assert_eq!(
+                v["error"].as_str().unwrap(),
+                format!("{}: {}", code.as_str(), code.message())
+            );
+            assert_eq!(v.as_object().unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn unknown_route_is_a_404() {
+        let r = local_reply(ErrorCode::RouteNotSupported);
+        assert_eq!(r.status, 404);
+        assert!(r.body.contains("route_not_supported: "));
+    }
+}
