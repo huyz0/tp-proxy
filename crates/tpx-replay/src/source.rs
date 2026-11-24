@@ -16,7 +16,11 @@ pub struct SourceError(pub String);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
     /// Sent in the background: the periodic commits, which must not stall
-    /// the loop. A lost one is covered by the next.
+    /// the loop. A lost one is covered by the next commit that moves the
+    /// offsets; a job that has gone idle sends none until its final one,
+    /// so after a crash it re-sends at most what it finished since the
+    /// last commit the broker kept (at least once, deduplicated by
+    /// request id).
     Background,
     /// Waited for: the final commit, whose failure fails the run.
     Sync,
