@@ -15,6 +15,6 @@ pub use client::{
 };
 
 pub use codec::{
-    DecodeRequestError, decode_request, decode_response, encode_request, map_status,
-    route_from_proto, route_to_proto,
+    DecodeRequestError, decode_request, decode_response, encode_request, encode_response,
+    map_status, route_from_proto, route_to_proto,
 };

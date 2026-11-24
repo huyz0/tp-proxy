@@ -41,7 +41,7 @@ the commit that adds its test; until then it is marked pending.
 - P05-AC3 (pending, P05.6) Given a resolver that sleeps 200 ms and a 50 ms deadline, when called, then unavailable within 60 ms.
 - P05-AC4 (pending, P05.6) Given the resolver socket absent at startup, when the client starts, then it starts, calls fail as unavailable, and succeed once the socket appears.
 - **P05-AC5** Given an `api_key` credential, when the grant is formatted for a log, then the key does not appear.
-- P05-AC6 (pending, P05.5) Given `x-tenant: nokms-acme`, when the mock resolves, then the grant has no `kms`; given `noctx-acme`, then a key and an empty context.
+- **P05-AC6** Given `x-tenant: nokms-acme`, when the mock resolves, then the grant has no `kms`; given `noctx-acme`, then a key and an empty context.
 
 ## Decisions made while building
 
@@ -73,3 +73,16 @@ the commit that adds its test; until then it is marked pending.
 - **Starting outside a Tokio runtime is `StartError::NoRuntime`**, not a
   panic: tonic's channel spawns its worker, which would otherwise panic inside
   Envoy.
+- **One behaviour table for the mock and the fake.** The prefix behaviours
+  live in `tpx_testkit::resolver::prefix_plan`, and the mock binary answers
+  from it through `encode_response`, so a tier 1 test with `FakeResolver` and
+  a Docker test with the mock see a tenant behave the same. The tenant id is
+  the whole `x-tenant` value, and `slow-<ms>-` composes with the `nokms-` and
+  `noctx-` shapes. A missing `x-tenant` is `UNAUTHENTICATED`; a value that
+  cannot make a valid tenant or physical namespace is `INVALID_ARGUMENT`.
+- **The call counter counts every `Resolve`**, refusals included, and
+  `DELETE /_mock/calls` resets it, so one stack can serve several tests.
+- **Mock tier 1 coverage.** The mock's `serve` takes connection streams, so
+  tier 1 drives both its gRPC and HTTP sides over in-memory duplex streams.
+  The binary tests bind only a Unix socket in a temporary directory and use a
+  TEST-NET address for the side port, so no tier 1 test opens a TCP port.

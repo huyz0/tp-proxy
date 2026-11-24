@@ -13,7 +13,7 @@ integration` from `cargo xtask gate P05`.
 | P05-AC3 | pending (P05.6) |
 | P05-AC4 | pending (P05.6) |
 | P05-AC5 | `tpx-resolver` `codec::tests::p05_ac5_api_key_is_not_in_formatted_grant` |
-| P05-AC6 | pending (P05.5) |
+| P05-AC6 | `tpx-mock-resolver` `tests::p05_ac6_nokms_has_no_kms_and_noctx_has_an_empty_context` |
 
 ## Rejections named in P05.2
 

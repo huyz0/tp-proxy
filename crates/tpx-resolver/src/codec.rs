@@ -200,6 +200,65 @@ fn decode_kms(k: proto::Kms) -> Result<Kms, GrantDefect> {
     Kms::new(provider, k.key_name, k.encryption_context).map_err(|_| GrantDefect::EmptyKmsKeyName)
 }
 
+/// The proto answer for `r`: the inverse of [`decode_response`], for
+/// resolvers written against this crate, such as the mock. An `api_key` is
+/// copied into the message, which is how it travels.
+#[must_use]
+pub fn encode_response(r: &Resolved) -> proto::ResolveResponse {
+    use proto::credential::Source;
+    let g = &r.grant;
+    let source = match &g.upstream {
+        Credential::SecretRef(s) => Source::SecretRef(s.clone()),
+        Credential::ApiKey(k) => Source::ApiKey(k.expose().as_bytes().to_vec()),
+    };
+    proto::ResolveResponse {
+        tenant_id: r.tenant.as_str().to_owned(),
+        key_headers: r
+            .key_headers
+            .names()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        fingerprint_ttl_seconds: whole_secs(r.fingerprint_ttl),
+        grant: Some(proto::Grant {
+            physical_namespace: g
+                .physical_namespace
+                .as_ref()
+                .map(|p| p.as_str().to_owned())
+                .unwrap_or_default(),
+            list_prefix: g
+                .list_prefix
+                .as_ref()
+                .map(|p| p.as_str().to_owned())
+                .unwrap_or_default(),
+            region: g.region.as_str().to_owned(),
+            upstream: Some(proto::Credential {
+                source: Some(source),
+            }),
+            kms: g.kms.as_ref().map(|k| proto::Kms {
+                provider: match k.provider() {
+                    KmsProvider::Aws => proto::KmsProvider::Aws,
+                    KmsProvider::Gcp => proto::KmsProvider::Gcp,
+                }
+                .into(),
+                key_name: k.key_name().to_owned(),
+                encryption_context: k.encryption_context().clone(),
+            }),
+            permissions: Some(proto::Permissions {
+                allow_delete_namespace: g.permissions.allow_delete_namespace,
+                allow_patch_metadata: g.permissions.allow_patch_metadata,
+                allow_copy_and_branch: g.permissions.allow_copy_and_branch,
+                allow_recall: g.permissions.allow_recall,
+            }),
+            ttl_seconds: whole_secs(g.ttl),
+        }),
+    }
+}
+
+fn whole_secs(d: std::time::Duration) -> u32 {
+    u32::try_from(d.as_secs()).unwrap_or(u32::MAX)
+}
+
 /// The error for a non-OK gRPC status: the four refusal codes are refusals,
 /// everything else is unavailability (ADR 0020).
 #[must_use]

@@ -8,8 +8,27 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Tests that bind a real Unix socket and port. Run by `cargo xtask gate P05`.
+integration = []
+
 [dependencies]
 tpx-core.workspace = true
+tpx-resolver.workspace = true
+tpx-testkit.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic = { workspace = true, features = ["codegen", "server", "router"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "test-util"] }
+tempfile.workspace = true
+tonic = { workspace = true, features = ["codegen", "server", "router", "channel"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

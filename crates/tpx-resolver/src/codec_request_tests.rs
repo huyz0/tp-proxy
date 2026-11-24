@@ -114,3 +114,63 @@ fn encoded_header_values_sit_over_a_wiping_owner() {
     assert_eq!(&b[..], b"Bearer tok");
     drop(b);
 }
+
+#[test]
+fn responses_round_trip_through_the_proto() {
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+    let mk = |upstream, kms| Resolved {
+        tenant: tpx_core::TenantId::parse("acme").unwrap(),
+        key_headers: KeyHeaders::new(["x-tenant", ":authority"]).unwrap(),
+        fingerprint_ttl: Duration::from_secs(30),
+        grant: Grant {
+            physical_namespace: Some(PhysicalNamespace::parse("t_acme__o").unwrap()),
+            list_prefix: Some(ListPrefix::parse("t_acme__").unwrap()),
+            region: Region::parse("local").unwrap(),
+            upstream,
+            kms,
+            permissions: Permissions {
+                allow_recall: true,
+                ..Permissions::default()
+            },
+            ttl: Duration::from_secs(u64::from(u32::MAX) + 5),
+        },
+    };
+    let ctx = BTreeMap::from([("k".to_owned(), "v".to_owned())]);
+    let gcp = Kms::new(KmsProvider::Gcp, "projects/p/keys/k".to_owned(), ctx).unwrap();
+    let aws = Kms::new(KmsProvider::Aws, "arn:k".to_owned(), BTreeMap::new()).unwrap();
+    let key = Credential::ApiKey(SecretString::new("tpuf_k".to_owned()));
+    for (upstream, kms) in [
+        (key, Some(gcp)),
+        (Credential::SecretRef("ref".to_owned()), Some(aws)),
+        (Credential::SecretRef("ref".to_owned()), None),
+    ] {
+        let original = mk(upstream, kms);
+        let p = encode_response(&original);
+        assert_eq!(p.grant.as_ref().unwrap().ttl_seconds, u32::MAX, "saturates");
+        let back = decode_response(p, Route::Query).unwrap();
+        assert_eq!(back.tenant, original.tenant);
+        assert_eq!(back.key_headers, original.key_headers);
+        assert_eq!(back.fingerprint_ttl, original.fingerprint_ttl);
+        assert_eq!(
+            back.grant.physical_namespace,
+            original.grant.physical_namespace
+        );
+        assert_eq!(back.grant.list_prefix, original.grant.list_prefix);
+        assert_eq!(back.grant.kms, original.grant.kms);
+        assert_eq!(back.grant.permissions, original.grant.permissions);
+        assert!(same_credential(
+            &back.grant.upstream,
+            &original.grant.upstream
+        ));
+    }
+}
+
+// Keeps `expose()` out of the assertion macros (`xtask secrets`).
+fn same_credential(a: &Credential, b: &Credential) -> bool {
+    match (a, b) {
+        (Credential::SecretRef(x), Credential::SecretRef(y)) => x == y,
+        (Credential::ApiKey(x), Credential::ApiKey(y)) => x.expose() == y.expose(),
+        _ => false,
+    }
+}
