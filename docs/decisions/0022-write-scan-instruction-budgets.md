@@ -1,4 +1,4 @@
-# 0021. Write-scan instruction budgets are set from P04's first measurement
+# 0022. Write-scan instruction budgets are set from P04's first measurement
 
 Status: Accepted
 Date: 2026-11-24

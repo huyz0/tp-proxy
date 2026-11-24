@@ -52,7 +52,7 @@ Each criterion names the test that proves it in [tests.md](tests.md).
 
 ## Decisions made while building
 
-- **Strict at the top level, structural inside values (ADR 0020).** The
+- **Strict at the top level, structural inside values (ADR 0021).** The
   plan's AC7 said "malformed JSON". The scanner checks the top level strictly
   (string keys, colons, commas, number and literal grammar, nothing after the
   brace), delimits top-level string values without validating their escapes

@@ -8,7 +8,7 @@
 //! array or object the scanner only tracks strings and brackets, which is all
 //! it needs to find where the value ends. It skips those bytes eight at a time
 //! and leaves their grammar to turbopuffer, which refuses a malformed body
-//! anyway (ADR 0020).
+//! anyway (ADR 0021).
 
 use std::fmt;
 use std::sync::Arc;

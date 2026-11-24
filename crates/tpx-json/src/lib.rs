@@ -5,7 +5,7 @@
 //! back the bytes to forward for each chunk, usually the chunk itself. On the
 //! way it:
 //!
-//! - checks that the body is one JSON object (ADR 0020 says how strictly);
+//! - checks that the body is one JSON object (ADR 0021 says how strictly);
 //! - reports each top-level key once its value has ended;
 //! - refuses top-level keys the [`Rules`] forbid, such as `encryption`;
 //! - inserts a member, such as the tenant's encryption object, before the

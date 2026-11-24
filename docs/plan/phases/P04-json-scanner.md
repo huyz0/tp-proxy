@@ -48,7 +48,7 @@ P04.4 as one task (spec P04.1), and P04.5 and P04.6 as spec P04.2 and P04.3.
 - **P04-AC4** Given a body whose last top-level key is `encryption`, when scanned with `forbid_keys`, then the scanner reports the violation when it reaches that key, after earlier chunks were already emitted.
 - **P04-AC5** Given `"copy_from_namespace":{"source_namespace":"a","source_api_key":"k"}` and a mapping `a -> t_acme__a`, when scanned, then the output value is `{"source_namespace":"t_acme__a"}`.
 - **P04-AC6** Given a string containing `{`, `}`, `"` escapes or a top-level-looking key inside a nested object, when scanned, then no false key event fires.
-- **P04-AC7** Given a non-object or structurally malformed JSON (ADR 0020: top-level keys, separators, numbers and literals are checked strictly; strings and the inside of values only delimited), when scanned, then `ScanError::InvalidBody`, never a panic (fuzzed).
+- **P04-AC7** Given a non-object or structurally malformed JSON (ADR 0021: top-level keys, separators, numbers and literals are checked strictly; strings and the inside of values only delimited), when scanned, then `ScanError::InvalidBody`, never a panic (fuzzed).
 
 ## Gate
 

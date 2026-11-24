@@ -60,7 +60,7 @@ ADR says otherwise.
 | --- | --- | --- |
 | Query, cache hit: classify, fingerprint, lookup, rewrite | instructions (iai-callgrind) | set in P07, target under 20,000 |
 | Query, cache hit | heap allocations | set in P07, target under 10 |
-| Write scan and splice | instructions per KiB of body | set in P04 (ADR 0021): 4,600 for number-heavy rows, 13,200 for string-heavy rows |
+| Write scan and splice | instructions per KiB of body | set in P04 (ADR 0022): 4,600 for number-heavy rows, 13,200 for string-heavy rows |
 | Cache hit, end to end | added p50 over Envoy only, mock at fixed latency | under 0.3 ms |
 | Cache hit, end to end | added p99 over Envoy only | under 1 ms |
 | Cache miss | added p50 over Envoy only | resolver latency plus under 0.5 ms |

@@ -43,13 +43,13 @@ pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = None;
 /// See [`QUERY_HIT_INSTRUCTIONS`].
 pub const QUERY_HIT_ALLOCATIONS: Option<u64> = None;
 /// Write scan instructions per KiB of number-heavy rows, the steady state of a
-/// large write (`scan_vectors_per_kib`). Set in P04 (ADR 0021).
+/// large write (`scan_vectors_per_kib`). Set in P04 (ADR 0022).
 pub const WRITE_SCAN_INSTRUCTIONS_PER_KIB: Option<u64> = Some(4_600);
 /// Write scan instructions per KiB of string-heavy rows
-/// (`scan_text_per_kib`). Set in P04 (ADR 0021).
+/// (`scan_text_per_kib`). Set in P04 (ADR 0022).
 pub const WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB: Option<u64> = Some(13_200);
 /// Instructions to scan a whole 1 KiB write and insert the encryption member,
-/// scanner set-up included (`scan_body_1kib_insert`). Set in P04 (ADR 0021).
+/// scanner set-up included (`scan_body_1kib_insert`). Set in P04 (ADR 0022).
 pub const WRITE_INSERT_INSTRUCTIONS_1KIB: Option<u64> = Some(8_200);
 
 /// Seconds each fuzz target runs in a phase gate: P04's "a 10-minute fuzz run

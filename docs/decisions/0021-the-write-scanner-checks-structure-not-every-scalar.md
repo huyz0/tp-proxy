@@ -1,4 +1,4 @@
-# 0020. The write scanner checks the top level strictly and only the structure inside values
+# 0021. The write scanner checks the top level strictly and only the structure inside values
 
 Status: Accepted
 Date: 2026-11-24
