@@ -153,7 +153,8 @@ pub struct Summary {
     pub lag: u64,
     /// Why it ended.
     pub stopped: Stopped,
-    /// The source's error, when it ended the run.
+    /// The source's error when it ended the run, or the final commit's
+    /// when it failed.
     pub error: Option<String>,
 }
 

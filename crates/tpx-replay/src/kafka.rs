@@ -54,7 +54,19 @@ fn consumer(settings: &[(String, String)]) -> Result<StreamConsumer, SourceError
     for (k, v) in settings {
         c.set(k, v);
     }
-    c.create().map_err(err)
+    c.create().map_err(|e| err(config_error(&e)))
+}
+
+/// A client creation error, naming a refused setting by its key only:
+/// `rdkafka` prints the value, and librdkafka's description may quote it,
+/// and a `kafka` extra can be a SASL password.
+fn config_error(e: &rdkafka::error::KafkaError) -> String {
+    match e {
+        rdkafka::error::KafkaError::ClientConfig(_, _, key, _) => {
+            format!("kafka setting `{key}` refused")
+        }
+        other => other.to_string(),
+    }
 }
 
 /// The topic's partitions and their (low, high) watermarks.

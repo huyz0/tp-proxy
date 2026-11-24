@@ -1,9 +1,11 @@
 //! A captured body made ready to send again. The proxy owns the
 //! `encryption` (and an async copy's `dest_encryption`) member and refuses
 //! a client that sends one, so both are removed and the proxy injects the
-//! target's. Everything else is copied byte for byte: the scanner reports
+//! target's. Every other member is copied as captured: the scanner reports
 //! each top-level member's value span, and the body is rebuilt from those
-//! spans, never re-serialised, so numbers and vectors replay exactly.
+//! spans, never re-serialised, so numbers and vectors replay exactly. Only
+//! the separators around a removed member are rewritten, and an opted-in
+//! copy's renamed source is written by `serde_json`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

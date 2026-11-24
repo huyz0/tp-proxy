@@ -207,3 +207,19 @@ fn checkpoint_settings_cannot_be_overridden() {
     assert_eq!(last("security.protocol"), Some("SASL_SSL"));
     assert_eq!(last("isolation.level"), Some("read_committed"));
 }
+
+#[tokio::test]
+async fn a_refused_setting_is_named_by_its_key_never_its_value() {
+    let mut extra = KafkaSettings::default();
+    extra
+        .0
+        .insert("sasl.password".into(), "hunter2-not-logged".into());
+    extra
+        .0
+        .insert("session.timeout.ms".into(), "not-a-number-hunter2".into());
+    let Err(e) = consumer(&settings("b:9092", "g", &extra)) else {
+        panic!("a bad value is refused")
+    };
+    assert!(!e.0.contains("hunter2"), "{e:?}");
+    assert!(e.0.starts_with("kafka setting `"), "{e:?}");
+}

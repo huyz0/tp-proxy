@@ -3,8 +3,8 @@
 //! See `docs/specs/P10-replay/contracts.md`.
 //!
 //! Exit status: 0 when the job reached its stop position or was stopped by
-//! a signal, 1 when it stopped on a failure, 2 on a usage, config or setup
-//! error. Nothing here prints a header value or a body.
+//! a signal, 1 when it stopped on a failure (a record, Kafka, or the final
+//! commit), 2 on a usage, config or setup error. Nothing here prints a header value or a body.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};

@@ -27,9 +27,10 @@ mod producer;
 pub mod resolver;
 pub mod scan;
 pub mod services;
+mod wait;
 
 pub use client::{Reply, Request, TpufClient, Transport};
-pub use containers::{Network, Running, network_name, start};
+pub use containers::{Network, Running, create, network_name, start};
 pub use fake_resolver::FakeResolver;
 pub use producer::InMemoryProducer;
 pub use scan::assert_absent;

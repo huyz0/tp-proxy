@@ -95,13 +95,29 @@ impl<J> Lanes<J> {
     /// Drop every job not yet started, returning them; jobs in flight are
     /// left to finish.
     pub fn drain_queued(&mut self) -> Vec<J> {
-        let mut out = Vec::with_capacity(self.queued);
+        self.retain_queued(|_| false)
+    }
+
+    /// Drop the jobs not yet started for which `keep` is false, returning
+    /// them; the rest keep their places, and jobs in flight finish.
+    pub fn retain_queued(&mut self, mut keep: impl FnMut(&J) -> bool) -> Vec<J> {
+        let mut out = Vec::new();
         for l in self.by_name.values_mut() {
-            out.extend(l.queue.drain(..));
+            let mut kept = VecDeque::with_capacity(l.queue.len());
+            for j in l.queue.drain(..) {
+                if keep(&j) {
+                    kept.push_back(j);
+                } else {
+                    out.push(j);
+                }
+            }
+            l.queue = kept;
         }
-        self.by_name.retain(|_, l| l.busy);
-        self.ready.clear();
-        self.queued = 0;
+        self.by_name.retain(|_, l| l.busy || !l.queue.is_empty());
+        let by_name = &self.by_name;
+        self.ready
+            .retain(|n| by_name.get(n).is_some_and(|l| !l.queue.is_empty()));
+        self.queued -= out.len();
         out
     }
 }
@@ -158,6 +174,26 @@ mod tests {
         assert_eq!((l.in_flight(), l.queued()), (1, 0));
         l.done("a");
         assert_eq!(l.start(), None);
+    }
+
+    #[test]
+    fn retaining_keeps_the_chosen_jobs_in_their_places() {
+        let mut l = Lanes::new(1);
+        for (lane, j) in [("a", 1), ("a", 2), ("a", 5), ("b", 6), ("c", 3)] {
+            l.push(lane, j);
+        }
+        assert_eq!(l.start(), Some(("a".into(), 1)));
+        let mut dropped = l.retain_queued(|j| *j < 4);
+        dropped.sort_unstable();
+        assert_eq!(dropped, [5, 6]);
+        assert_eq!(l.queued(), 2);
+        assert_eq!(l.start(), None, "the cap");
+        l.done("a");
+        assert_eq!(l.start(), Some(("c".into(), 3)), "b left the ready list");
+        l.done("c");
+        assert_eq!(l.start(), Some(("a".into(), 2)));
+        l.done("a");
+        assert_eq!((l.start(), l.queued(), l.in_flight()), (None, 0, 0));
     }
 
     #[test]

@@ -64,6 +64,7 @@ fn req() -> Request {
     }
 }
 
+/// P10-AC5: the backoff between retries of a 429, observed in paused time.
 #[tokio::test(start_paused = true)]
 async fn a_429_is_retried_with_doubling_backoff() {
     let t = Script::new(vec![

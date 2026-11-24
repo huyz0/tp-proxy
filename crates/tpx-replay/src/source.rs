@@ -44,6 +44,8 @@ pub struct MemorySource {
     position: BTreeMap<i32, i64>,
     /// Fail the next `next` with this.
     pub fail_next: Option<SourceError>,
+    /// Refuse every commit.
+    pub fail_commits: bool,
 }
 
 impl MemorySource {
@@ -78,6 +80,9 @@ impl Source for MemorySource {
     }
 
     fn commit(&mut self, next: &BTreeMap<i32, i64>) -> Result<(), SourceError> {
+        if self.fail_commits {
+            return Err(SourceError("commit refused".into()));
+        }
         self.committed.extend(next);
         self.commits.push(next.clone());
         Ok(())

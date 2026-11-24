@@ -12,8 +12,11 @@ tpx-replay offsets --config /etc/tpx/replay.json    # print the topic's end offs
 ```
 
 Exit status: 0 when the job reached its stop position (or was stopped by
-SIGINT or SIGTERM) and committed; 1 when it stopped on a failed record; 2
-on a usage or config error, or when Kafka or the proxy cannot be set up.
+SIGINT or SIGTERM) and committed; 1 when it stopped on a failed record, on
+a Kafka error while running, or when its final commit failed; 2 on a usage
+or config error, when Kafka cannot be set up, or when the proxy address or
+a header value cannot be used. An unreachable proxy is not found at setup:
+its records fail `retries_exhausted`, so the job exits 1.
 
 `offsets` prints `{"offsets":{"0":120,"1":87}}`: per partition, the offset
 the next record will get. Saved to a file, it is a valid `start.offsets_file`.
@@ -48,10 +51,10 @@ the next record will get. Saved to a file, it is a valid `start.offsets_file`.
 | --- | --- |
 | `job` | required; `[A-Za-z0-9._-]{1,128}`. The consumer group is `tpx-replay.<job>`: its committed offsets are the checkpoint |
 | `brokers`, `topic` | `localhost:9092`, `tpx.mutations` |
-| `kafka` | extra `librdkafka` consumer settings (TLS, SASL). `group.id`, `enable.auto.commit`, `enable.auto.offset.store` and `isolation.level` are set after it and cannot be overridden. `Debug` names keys, never values |
+| `kafka` | extra `librdkafka` consumer settings (TLS, SASL). `bootstrap.servers`, `group.id`, `enable.auto.commit`, `enable.auto.offset.store`, `isolation.level` (`read_committed`) and `auto.offset.reset` (`earliest`) are set after it and cannot be overridden. `Debug` and a refused setting's error name keys, never values |
 | `proxy` | required; `http://host:port` of a tp-proxy listener |
 | `source` | required, one of: `{"tenant": T, "namespaces": {logical: target logical}}` or `{"physical": {physical: target logical}}`. Target names must be distinct |
-| `target.headers` | identity headers sent with every request, values in the config |
+| `target.headers` | identity headers sent with every request, values in the config. `authorization`, `proxy-authorization` and `cookie` are refused here: they go in `secret_headers` |
 | `target.secret_headers` | header name to a file holding its value (trailing newline trimmed), read once at start; values are `SecretString` |
 | `start` | where a job with no committed offsets begins: `"earliest"`, `{"timestamp": RFC 3339}`, `{"offsets": {partition: offset}}`, `{"offsets_file": path}` (the `offsets` output). Partitions missing from `offsets` begin at the earliest |
 | `stop` | `"now"`: stop at the end offsets read when the job starts; `"follow"`: run until signalled |
@@ -96,7 +99,9 @@ One JSON object per line, per selected record, in completion order:
 ```
 
 `reason` on a skip: `duplicate`, `depends_on_source`. On a failure:
-`undecodable` (no request id or namespaces then), `claim_check_unreadable`,
+`undecodable` (no request id or namespaces then), `not_replayable` (a
+record whose status or dead-letter header says it was never applied),
+`claim_check_unreadable`,
 `claim_check_mismatch`, `invalid_body`, `unmapped_source`, `rejected` (a
 non-retried status, with `status` and the upstream's `error` message, at
 most 256 bytes), `retries_exhausted`. Records outside the selector are not
@@ -119,8 +124,8 @@ The binary is a thin shell over seams that tier 1 tests drive with fakes.
 // tpx_replay::config
 pub struct Job { /* the fields above, parsed */ }
 impl Job {
-    pub fn parse(text: &str) -> Result<Self, ConfigError>;
-    pub fn load(path: &Path) -> Result<Self, ConfigError>; // also reads secret_headers and offsets_file
+    pub fn parse_with(text: &str, files: &dyn Files) -> Result<Self, ConfigError>; // files: secret_headers, offsets_file
+    pub fn load(path: &Path) -> Result<Self, ConfigError>; // parse_with the real disk
 }
 
 // tpx_replay::body
@@ -146,6 +151,7 @@ pub trait Transport: Send + Sync {
 // HttpTransport (hyper, HTTP/1.1) adds the target headers.
 
 // tpx_replay::run
+pub trait Sink { fn outcome(&mut self, o: &Outcome); } // report::JsonLines writes the report lines
 pub async fn run<S: Source, T: Transport>(job: &Job, source: &mut S, transport: &T,
-    claims: &dyn Claims, report: &mut dyn Write, stop: impl Future<Output = ()>) -> Summary;
+    claims: &dyn Claims, sink: &mut dyn Sink, stop: impl Future<Output = ()>) -> Summary;
 ```

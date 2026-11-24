@@ -264,7 +264,7 @@ async fn a_rejected_record_stops_the_job_with_status_1() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_unreachable_proxy_or_report_path_is_a_setup_error() {
+async fn an_unwritable_report_path_is_a_setup_error() {
     let cluster = MockCluster::new(1).unwrap();
     cluster.create_topic(TOPIC, 1, 1).unwrap();
     let dir = tempfile::tempdir().unwrap();

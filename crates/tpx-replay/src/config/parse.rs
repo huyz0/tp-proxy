@@ -87,6 +87,10 @@ pub(super) fn selector(s: SourceFile) -> Result<Selector, ConfigError> {
     }
 }
 
+/// Headers that carry a credential, refused in `target.headers` so a token
+/// is never in the config itself.
+const CREDENTIALS: &[&str] = &["authorization", "proxy-authorization", "cookie"];
+
 fn header_name(field: &str, name: &str) -> Result<String, ConfigError> {
     let ok = !name.is_empty()
         && name
@@ -117,6 +121,12 @@ pub(super) fn target(t: TargetFile, files: &dyn Files) -> Result<Target, ConfigE
     let mut headers = Vec::new();
     for (n, v) in t.headers {
         let n = header_name("target.headers", &n)?;
+        if CREDENTIALS.contains(&n.as_str()) {
+            return Err(invalid(
+                "target.headers",
+                format!("{n} carries a credential: put it in target.secret_headers"),
+            ));
+        }
         header_value("target.headers", &n, &v)?;
         headers.push((n, v));
     }

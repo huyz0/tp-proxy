@@ -1,9 +1,14 @@
 //! The runner: reads records, keeps one write in flight per target
 //! namespace, applies them, and commits each partition up to its first
-//! unfinished record. A stop (the stop position, a failure under
-//! `on_failure: stop`, a signal) starts nothing new, lets what is in flight
-//! finish, commits and returns, so a restart applies nothing twice.
+//! unfinished record. A stop reads nothing more, lets what is in flight
+//! finish, commits and returns. On a signal it also runs the queued records
+//! below the highest offset already started in their partition, so the
+//! commit passes every record another lane applied and a restart applies
+//! nothing twice. A failure under `on_failure: stop` stays open, so a
+//! restart sends it again, and with it any later record of the same
+//! partition that another lane had applied (at-least-once).
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
@@ -79,6 +84,8 @@ struct State<'s> {
     window: Window,
     summary: Summary,
     stopping: Option<Stopped>,
+    /// Per partition, the highest offset started.
+    started: BTreeMap<i32, i64>,
     sink: &'s mut dyn Sink,
     on_failure: OnFailure,
 }
@@ -99,6 +106,7 @@ impl<'s> State<'s> {
             window: Window::new(job.dedupe_window),
             summary: Summary::new(),
             stopping: None,
+            started: BTreeMap::new(),
             sink,
             on_failure: job.on_failure,
         }
@@ -143,10 +151,38 @@ impl<'s> State<'s> {
         }
     }
 
-    fn commit<S: Source>(&self, source: &mut S, last: &mut std::collections::BTreeMap<i32, i64>) {
+    /// Commit the checkpoint if it moved. A failed commit is tried again
+    /// at the next one.
+    fn commit<S: Source>(
+        &self,
+        source: &mut S,
+        last: &mut BTreeMap<i32, i64>,
+    ) -> Result<(), crate::source::SourceError> {
         let now = self.tracker.committable();
-        if now != *last && source.commit(&now).is_ok() {
+        if now != *last {
+            source.commit(&now)?;
             *last = now;
+        }
+        Ok(())
+    }
+
+    /// Whether queued records may start: while running, and after a
+    /// signal for those [`State::settle`] kept.
+    fn may_start(&self) -> bool {
+        matches!(self.stopping, None | Some(Stopped::Signal))
+    }
+
+    /// After a stop, drop the queued records a restart will read again.
+    fn settle(&self, lanes: &mut Lanes<Pending>) {
+        match self.stopping {
+            None => {}
+            Some(Stopped::Signal) => {
+                let started = &self.started;
+                lanes.retain_queued(|p| started.get(&p.partition).is_some_and(|s| p.offset < *s));
+            }
+            Some(_) => {
+                lanes.drain_queued();
+            }
         }
     }
 }
@@ -165,27 +201,29 @@ pub async fn run<S: Source, T: Transport>(
     let mut lanes: Lanes<Pending> = Lanes::new(job.max_in_flight);
     let mut flying = FuturesUnordered::new();
     let mut ended = false;
-    let mut committed = std::collections::BTreeMap::new();
+    let mut committed = BTreeMap::new();
     let mut commit_tick = tokio::time::interval(COMMIT_EVERY);
     let mut rate = rate_limit(job);
     let mut token = rate.is_none();
     let mut stop = pin!(stop);
     loop {
-        while st.stopping.is_none() && token {
+        while st.may_start() && token {
             let Some((lane, p)) = lanes.start() else {
                 break;
             };
             token = rate.is_none();
+            let s = st.started.entry(p.partition).or_insert(p.offset);
+            *s = (*s).max(p.offset);
             flying.push(async move {
                 let v = apply(job, transport, claims, &p.record, &p.target).await;
                 (lane, p, v)
             });
         }
-        if flying.is_empty() && (st.stopping.is_some() || (ended && lanes.queued() == 0)) {
+        if flying.is_empty() && lanes.queued() == 0 && (st.stopping.is_some() || ended) {
             break;
         }
         let reading = !ended && st.stopping.is_none() && lanes.queued() < READ_AHEAD;
-        let want_token = !token && lanes.queued() > 0 && st.stopping.is_none();
+        let want_token = !token && lanes.queued() > 0 && st.may_start();
         tokio::select! {
             Some((lane, p, v)) = flying.next(), if !flying.is_empty() => {
                 lanes.done(&lane);
@@ -200,16 +238,19 @@ pub async fn run<S: Source, T: Transport>(
                 }
             },
             () = async { if let Some(r) = rate.as_mut() { r.tick().await; } }, if want_token => token = true,
-            _ = commit_tick.tick() => st.commit(source, &mut committed),
+            _ = commit_tick.tick() => drop(st.commit(source, &mut committed)),
             () = &mut stop, if st.stopping.is_none() => { st.stopping = Some(Stopped::Signal); }
         }
-        if st.stopping.is_some() {
-            lanes.drain_queued();
-        }
+        st.settle(&mut lanes);
     }
-    st.commit(source, &mut committed);
+    let last = st.commit(source, &mut committed);
     let mut summary = st.summary;
     summary.stopped = st.stopping.unwrap_or(Stopped::End);
+    if let Err(e) = last {
+        // Without its checkpoint the next run repeats this one's work.
+        summary.stopped = Stopped::Failure;
+        summary.error.get_or_insert(format!("commit: {e}"));
+    }
     summary.lag = source.lag(&st.tracker.committable());
     summary
 }
@@ -221,3 +262,7 @@ mod tests;
 #[cfg(test)]
 #[path = "run_failure_tests.rs"]
 mod failure_tests;
+
+#[cfg(test)]
+#[path = "run_stop_tests.rs"]
+mod stop_tests;

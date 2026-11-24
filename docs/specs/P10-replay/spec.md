@@ -55,7 +55,7 @@ Out:
 
 ## Acceptance criteria
 
-- P10-AC1 (pending, declared with its test) Given 500 captured writes to `acme/orders`, when replayed to `globex/orders_copy`, then querying both through the proxy returns the same rows.
+- **P10-AC1** Given 500 captured writes to `acme/orders`, when replayed to `globex/orders_copy`, then querying both through the proxy returns the same rows.
 - **P10-AC2** Given source key K1 and target grant key K2 with context C2, when replayed, then the target namespace's metadata shows K2 and C2, never K1.
 - **P10-AC3** Given a replay stopped after 200 records, when restarted, then it resumes at record 201 and applies nothing twice.
 - **P10-AC4** Given a claim-check record whose object fails its SHA-256, when replayed, then the record is reported failed and the job stops unless configured to skip.
@@ -90,9 +90,16 @@ Out:
   partition commits the offset of its first unfinished record. A record
   that fails under `on_failure: stop` stays unfinished: the job stops, and
   a restart begins at it.
-- **At-least-once across a crash, nothing twice across a stop.** A stop
-  (end of `stop: now`, a failure, SIGTERM) finishes or abandons what is in
-  flight, commits, then exits, so a restart applies nothing twice (AC3). A
+- **Nothing twice across a clean stop, at-least-once otherwise.** A stop
+  reads nothing more, lets what is in flight finish, commits, then exits.
+  Records of several namespaces share a partition, so on a signal the
+  runner also applies the queued records below the highest offset any lane
+  has started, and the commit passes everything that was applied: after
+  the end of `stop: now` or a signal, a restart applies nothing twice
+  (AC3). After a failure under `on_failure: stop`, the failed record stays
+  unfinished, so a restart re-sends it and any later record of the same
+  partition another lane had already applied. A failed final commit exits
+  1, since the next run would repeat the work. A
   crash between a write and its commit re-sends that write on restart;
   upserts, patches and deletes by id converge, and records repeated by the
   bridge are dropped by `request-id` within a window of recent ids.
@@ -102,8 +109,10 @@ Out:
 - **Bodies are reshaped by member, not re-serialised.** The scanner reports
   each top-level member's value span; the replayer copies the body without
   the `encryption` and `dest_encryption` members (every occurrence, by
-  unescaped name), and leaves every other byte as captured, so numbers and
-  vectors replay exactly.
+  unescaped name), and copies every other member's text as captured, so
+  numbers and vectors replay exactly. Only the separators around a removed
+  member are rewritten, and an opted-in copy's renamed source value is
+  written by `serde_json`.
 - **Copied records map their source explicitly.** A captured copy names its
   source by physical namespace (the proxy mapped it). With `copies.enabled`,
   the job's `copies.sources` maps each physical source to a logical name

@@ -310,6 +310,14 @@ fn bad_fields_are_refused_by_name() {
             "set by the replayer",
         ),
         (
+            with(
+                minimal(),
+                &["target"],
+                json!({"headers": {"Authorization": "Bearer t"}}),
+            ),
+            "put it in target.secret_headers",
+        ),
+        (
             with(minimal(), &["target"], json!({"headers": {"a b": "a"}})),
             "not a header name",
         ),

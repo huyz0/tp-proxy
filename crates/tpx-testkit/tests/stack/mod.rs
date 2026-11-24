@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod capture;
+pub mod replay;
 pub mod writes;
 
 use capture::{NOCAPTURE_PORT, capture_services};

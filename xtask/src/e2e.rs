@@ -76,6 +76,20 @@ pub const TIERS: &[Tier] = &[
         test: "capture",
         libtest: &[],
     },
+    Tier {
+        name: "replay",
+        images: &[
+            "module",
+            "mock-resolver",
+            "minifugu",
+            "mock-tpuf",
+            "bridge",
+            "replay",
+        ],
+        package: "tpx-testkit",
+        test: "replay",
+        libtest: &[],
+    },
 ];
 
 /// Environment variables for one command.

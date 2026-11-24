@@ -163,6 +163,19 @@ pub const GATES: &[(&str, &[Check])] = &[
             },
         ],
     ),
+    // P10: the replayer's crate holds its floor, every criterion is
+    // traced, and the replay tier passes: captured writes replayed through
+    // Envoy under another identity, a resume, a tampered claim check, and
+    // the backfill recipe.
+    (
+        "P10",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-replay"]),
+            Check::Traced,
+            Check::E2e(&["replay"]),
+        ],
+    ),
     // P11: the shared tiers on both backends, the ext_proc tier (crash,
     // region b, memory), and the three-leg record on each, perf first so
     // the comparison reads fresh records.

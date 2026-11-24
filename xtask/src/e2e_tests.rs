@@ -114,7 +114,7 @@ fn failures_and_unknown_tiers_are_reported() {
     let err = run(&["nope"], &env).unwrap_err();
     assert!(
         err.contains("unknown tier `nope`")
-            && err.contains("mocks, read, perf, write, isolation, extproc, capture"),
+            && err.contains("mocks, read, perf, write, isolation, extproc, capture, replay"),
         "{err}"
     );
     let env = Env {

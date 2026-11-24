@@ -22,7 +22,10 @@ key and context.
 - Backfill recipe documented and tested: record the topic offset, copy the source
   namespace with `copy_from_namespace` through the proxy under the target identity,
   then replay from the recorded offset. Upserts and deletes by id are idempotent,
-  so overlap is harmless.
+  so overlap is harmless. Amended in P10: the copy works within one tenant
+  only, because the proxy refuses a copy source that belongs to another
+  tenant (P08); building a namespace for another tenant is a replay from
+  the start of the topic. See the spec and `docs/product/replay.md`.
 - Reporting: per-record outcome; conditional writes and filter-based patches or
   deletes that evaluate differently on the target are reported, not hidden.
   A run summary (records applied, skipped, failed, lag).
