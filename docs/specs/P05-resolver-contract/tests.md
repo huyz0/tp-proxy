@@ -1,7 +1,9 @@
 # P05 test plan
 
 Tier 1 runs in `cargo xtask ci` and drives the client over an in-memory
-duplex stream with Tokio's paused clock: no socket, no port, no real sleep.
+duplex stream with Tokio's paused clock: no listener, no port, no real sleep.
+One tier 1 test dials a socket path that does not exist, to cover the real
+connector's failure and its backoff.
 The integration tests bind a real Unix socket in a temporary directory, read
 the wall clock to judge the deadline, and run only with `--features
 integration` from `cargo xtask gate P05`.

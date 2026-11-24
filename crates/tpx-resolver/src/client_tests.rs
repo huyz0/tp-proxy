@@ -207,6 +207,7 @@ fn start_outside_a_runtime_is_an_error_not_a_panic() {
     let err = GrpcResolver::start(ResolverConfig::new("/nonexistent"), clock).unwrap_err();
     assert_eq!(err, StartError::NoRuntime);
     assert!(err.to_string().contains("Tokio runtime"));
+    assert!(StartError::InvalidConfig.to_string().contains("non-zero"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -215,15 +216,90 @@ async fn a_missing_socket_starts_and_fails_calls_as_unavailable() {
     let clock = Arc::new(FakeClock::new());
     let cfg = ResolverConfig::new(dir.path().join("absent.sock"));
     assert_eq!(cfg.deadline, Duration::from_millis(50));
-    let c = GrpcResolver::start(cfg, clock.clone()).unwrap();
-    for _ in 0..2 {
-        // The first call tries the socket; the second is refused by the
-        // backoff without trying. Both are plain unavailability.
+    let backoff = Arc::new(Backoff::new(
+        clock.clone(),
+        cfg.backoff_initial,
+        cfg.backoff_max,
+    ));
+    let c = GrpcResolver::start_with_backoff(cfg, Arc::clone(&backoff)).unwrap();
+    let down = ResolveError::Unavailable(Unavailable::NotConnected);
+    for _ in 0..3 {
         let err = c
             .resolve(request(Route::Query, Some("o")))
             .await
             .unwrap_err();
-        assert_eq!(err, ResolveError::Unavailable(Unavailable::NotConnected));
+        assert_eq!(err, down);
+    }
+    // Only the first call dialled; the backoff refused the others without
+    // a connect, so the failure count did not grow.
+    assert_eq!(backoff.failures(), 1);
+    clock.advance(DEFAULT_BACKOFF_INITIAL);
+    let err = c
+        .resolve(request(Route::Query, Some("o")))
+        .await
+        .unwrap_err();
+    assert_eq!(err, down);
+    assert_eq!(
+        backoff.failures(),
+        2,
+        "dialled again once the backoff ran out"
+    );
+}
+
+#[tokio::test]
+async fn zero_deadlines_and_backoffs_are_refused() {
+    let clock: Arc<dyn Clock> = Arc::new(FakeClock::new());
+    let bad = [
+        ResolverConfig {
+            deadline: Duration::ZERO,
+            ..ResolverConfig::new("/r.sock")
+        },
+        ResolverConfig {
+            backoff_initial: Duration::ZERO,
+            ..ResolverConfig::new("/r.sock")
+        },
+        ResolverConfig {
+            backoff_max: Duration::from_millis(1),
+            ..ResolverConfig::new("/r.sock")
+        },
+    ];
+    for cfg in bad {
+        let err = GrpcResolver::start(cfg, Arc::clone(&clock)).unwrap_err();
+        assert_eq!(err, StartError::InvalidConfig);
+    }
+}
+
+#[test]
+fn a_call_polled_outside_any_runtime_runs_on_the_clients_own() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (c, _) = rt.block_on(async { client(Act::Answer) });
+    // Polled by an executor that is not Tokio, as Envoy's worker would: the
+    // call completes on the client's runtime instead of panicking.
+    let ok = bare_block_on(c.resolve(request(Route::Query, Some("o"))));
+    assert!(ok.is_ok(), "{ok:?}");
+}
+
+/// A minimal executor with no Tokio context.
+fn bare_block_on<F: std::future::Future>(f: F) -> F::Output {
+    use std::task::{Context, Poll, Wake, Waker};
+    struct Unpark(std::thread::Thread);
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut f = std::pin::pin!(f);
+    loop {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::park();
     }
 }
 
@@ -273,6 +349,11 @@ fn backoff_survives_huge_failure_counts() {
     }
     clock.advance(Duration::from_secs(5));
     assert!(b.admit().is_ok());
+}
+
+#[test]
+fn timeout_text_matches_tonic() {
+    assert_eq!(tonic::TimeoutExpired(()).to_string(), TIMEOUT_EXPIRED);
 }
 
 #[test]

@@ -8,11 +8,6 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-# Tests over a real Unix socket against the mock resolver binary's service.
-# Off in `cargo xtask ci`; run by `cargo xtask gate P05`.
-integration = []
-
 [dependencies]
 tpx-core.workspace = true
 bytes.workspace = true
@@ -32,7 +27,7 @@ protox.workspace = true
 
 [dev-dependencies]
 tonic = { workspace = true, features = ["codegen", "channel", "server", "router"] }
-tokio = { workspace = true, features = ["net", "time", "rt", "macros", "test-util"] }
+tokio = { workspace = true, features = ["net", "time", "rt", "rt-multi-thread", "macros", "test-util"] }
 tokio-stream = { workspace = true, features = ["net"] }
 tempfile.workspace = true
 

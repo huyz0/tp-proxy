@@ -17,7 +17,7 @@ use crate::proto;
 
 /// A header value buffer that is zeroized when the last `Bytes` over it is
 /// dropped, which is when the gRPC encoder has written it out (ADR 0020).
-struct Wiped(Vec<u8>);
+pub(crate) struct Wiped(Vec<u8>);
 
 impl AsRef<[u8]> for Wiped {
     fn as_ref(&self) -> &[u8] {
@@ -28,10 +28,19 @@ impl AsRef<[u8]> for Wiped {
 impl Drop for Wiped {
     fn drop(&mut self) {
         self.0.zeroize();
+        #[cfg(test)]
+        WIPED.with(|n| n.set(n.get() + 1));
     }
 }
 
-fn wiped(value: &SecretBytes) -> Bytes {
+#[cfg(test)]
+thread_local! {
+    /// How many `Wiped` owners this thread has dropped, so a test can see the
+    /// wipe run when the last `Bytes` goes.
+    pub(crate) static WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn wiped(value: &SecretBytes) -> Bytes {
     Bytes::from_owner(Wiped(value.expose().to_vec()))
 }
 
@@ -73,7 +82,8 @@ pub enum DecodeRequestError {
 }
 
 /// The [`ResolveRequest`] a proto request carries. Header names are
-/// lowercased; values move into secrets without a copy.
+/// lowercased. Each value moves into a secret, copied only if the decoder's
+/// buffer is shared; that buffer itself is not wiped (ADR 0020).
 ///
 /// # Errors
 ///
@@ -95,7 +105,7 @@ pub fn decode_request(req: proto::ResolveRequest) -> Result<ResolveRequest, Deco
             .into_iter()
             .map(|h| Header {
                 name: h.name.to_ascii_lowercase().into_boxed_str(),
-                value: SecretBytes::from(&h.value[..]),
+                value: SecretBytes::new(Vec::from(h.value)),
             })
             .collect(),
         logical_namespace,
@@ -121,10 +131,14 @@ pub fn decode_response(
     resp: proto::ResolveResponse,
     route: Route,
 ) -> Result<Resolved, ResolveError> {
+    let mut g = resp.grant.unwrap_or_default();
+    // The credential is taken first, so an `api_key` is a zeroizing secret
+    // before any other check can return and drop the message.
+    let upstream = decode_credential(g.upstream.take());
     let tenant = TenantId::try_from(resp.tenant_id).map_err(|e| defect(GrantDefect::Id(e)))?;
     let key_headers =
         KeyHeaders::new(&resp.key_headers).map_err(|e| defect(GrantDefect::KeyHeaders(e)))?;
-    let grant = decode_grant(resp.grant.unwrap_or_default(), route).map_err(defect)?;
+    let grant = decode_grant(g, upstream, route).map_err(defect)?;
     Ok(Resolved {
         tenant,
         key_headers,
@@ -137,7 +151,11 @@ fn secs(s: u32) -> std::time::Duration {
     std::time::Duration::from_secs(u64::from(s))
 }
 
-fn decode_grant(g: proto::Grant, route: Route) -> Result<Grant, GrantDefect> {
+fn decode_grant(
+    g: proto::Grant,
+    upstream: Result<Credential, GrantDefect>,
+    route: Route,
+) -> Result<Grant, GrantDefect> {
     let physical_namespace = non_empty(g.physical_namespace)
         .map(PhysicalNamespace::try_from)
         .transpose()
@@ -153,7 +171,7 @@ fn decode_grant(g: proto::Grant, route: Route) -> Result<Grant, GrantDefect> {
         return Err(GrantDefect::MissingListPrefix);
     }
     let region = Region::try_from(g.region).map_err(GrantDefect::Id)?;
-    let upstream = decode_credential(g.upstream)?;
+    let upstream = upstream?;
     let kms = g.kms.map(decode_kms).transpose()?;
     let p = g.permissions.unwrap_or_default();
     let grant = Grant {

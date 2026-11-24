@@ -108,11 +108,27 @@ fn requests_that_do_not_fit_their_route_are_refused() {
 }
 
 #[test]
-fn encoded_header_values_sit_over_a_wiping_owner() {
+fn the_wiping_owner_runs_when_the_last_bytes_is_dropped() {
+    let before = WIPED.with(std::cell::Cell::get);
     let secret = SecretBytes::from(&b"Bearer tok"[..]);
     let b = wiped(&secret);
+    let clone = b.clone();
     assert_eq!(&b[..], b"Bearer tok");
     drop(b);
+    assert_eq!(
+        WIPED.with(std::cell::Cell::get),
+        before,
+        "a clone still holds it"
+    );
+    drop(clone);
+    assert_eq!(WIPED.with(std::cell::Cell::get), before + 1);
+    let req = encode_request(core_request(Route::Query, Some("orders")));
+    drop(req);
+    assert_eq!(
+        WIPED.with(std::cell::Cell::get),
+        before + 3,
+        "one per header"
+    );
 }
 
 #[test]

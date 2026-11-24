@@ -314,6 +314,20 @@ fn p05_ac5_api_key_is_not_in_formatted_grant() {
     assert!(!dbg.contains("tpuf_live_s3cr3t"), "{dbg}");
     assert!(!dbg.contains("arn:aws:kms"), "{dbg}");
     assert!(dbg.contains("t_acme__orders"), "{dbg}");
+
+    let mut bad = full();
+    cred(&mut bad, Some(Source::ApiKey(b"tpuf_\xff_s3cr3t".to_vec())));
+    let err = format!("{:?}", decode_response(bad, Route::Query));
+    assert!(!err.contains("s3cr3t"), "{err}");
+    // A key in a response refused for another reason never prints either.
+    let mut other = full();
+    other.tenant_id.clear();
+    cred(
+        &mut other,
+        Some(Source::ApiKey(b"tpuf_live_s3cr3t".to_vec())),
+    );
+    let err = format!("{:?}", decode_response(other, Route::Query));
+    assert!(!err.contains("s3cr3t") && err.contains("Tenant"), "{err}");
 }
 
 /// P05-AC2: the four refusal codes refuse; everything else, including

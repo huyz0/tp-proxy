@@ -14,6 +14,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bytes(".tpx.resolver.v1.Header.value")
         // Sorted, so it moves into `Kms` without a copy.
         .btree_map(".tpx.resolver.v1.Kms.encryption_context")
+        // These carry bearer tokens, API keys and CMEK key names. Their
+        // `Debug` is written by hand in lib.rs and redacts them, so a
+        // `{:?}` on any proto message cannot print a secret.
+        .skip_debug([
+            ".tpx.resolver.v1.Header",
+            ".tpx.resolver.v1.Credential",
+            ".tpx.resolver.v1.Credential.source",
+            ".tpx.resolver.v1.Kms",
+        ])
         .compile_fds(fds)?;
     Ok(())
 }

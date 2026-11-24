@@ -55,6 +55,12 @@ is compiled, and how the request copy of header values is wiped.
   buffer and the HTTP/2 frames still hold the bytes until they are reused or
   freed; wiping those would need a custom transport, which is not worth it for
   a Unix socket between two processes the operator already trusts.
+- The same holds for the receive side: the client wraps an `api_key` in a
+  zeroizing secret first thing, but tonic's decode buffer is not wiped.
+- prost derives a `Debug` that prints every field, so `Header`, `Credential`
+  and `Kms` skip it and carry a hand-written one that redacts header values,
+  API keys and key names. `xtask secrets` cannot see a `{:?}` on a message,
+  so this is the guard.
 - `WatchInvalidations` is in the proto from v1 so P06 can use it without a
   contract change; the mock answers it `UNIMPLEMENTED`, which the proxy must
   tolerate.

@@ -29,7 +29,7 @@ resolver every e2e test uses.
 | --- | --- |
 | P05.1 | Proto, build script, ADR 0020 |
 | P05.2 | Decode and validation into core types, with tests for every rejection |
-| P05.3 | UDS client, deadline, status mapping, background reconnect |
+| P05.3 | UDS client, deadline, status mapping, reconnect with backoff |
 | P05.4 | Mock resolver binary and call counter |
 | P05.5 | `FakeResolver` |
 | P05.6 | Integration tests over a real socket (feature `integration`) |

@@ -93,3 +93,16 @@ the commit that adds its test; until then it is marked pending.
 - **The gate row** runs `ci`, checks the proto's frozen header comes before
   `syntax`, traces the criteria, holds `tpx-resolver` at its coverage floor,
   and runs `cargo test -p tpx-mock-resolver --features integration`.
+- **Proto messages that carry secrets print redacted.** `build.rs` skips the
+  derived `Debug` of `Header`, `Credential` (and its `source`) and `Kms`, and
+  `redact.rs` writes one that hides header values, API keys and key names, so
+  `{:?}` on any request, response or `tonic::Request` is safe to log.
+- **The credential is decoded first.** An `api_key` becomes a zeroizing
+  `SecretString` before any other check can reject the response and drop it.
+- **Calls run on the client's runtime.** `GrpcResolver` keeps the handle
+  `start` ran on and spawns each call there, so a resolve polled from Envoy's
+  worker or another executor cannot reach a Tokio timer outside a runtime.
+- **Config is validated** (`StartError::InvalidConfig` for a zero deadline or
+  backoff, or a cap below the start), and the channel sends HTTP/2 keepalive
+  pings (10 s, 2 s timeout), so a resolver that died without closing its
+  socket is dropped and re-dialled.

@@ -8,6 +8,7 @@ pub mod proto {
 
 mod client;
 mod codec;
+mod redact;
 
 pub use client::{
     DEFAULT_BACKOFF_INITIAL, DEFAULT_BACKOFF_MAX, DEFAULT_DEADLINE, GrpcResolver, ResolverConfig,
