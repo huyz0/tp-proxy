@@ -65,7 +65,7 @@ the commit that adds its test; until then it is marked pending.
 - P09-AC5 (pending) Given a bridge killed after spooling and before Kafka acknowledged, when restarted, then the records are published once (idempotent producer) and none are lost.
 - P09-AC6 (pending) Given a 20 MiB write, when captured, then the record has a claim-check URL whose object matches the SHA-256.
 - P09-AC7 (pending) Given capture enabled, when the three-leg harness measures writes, then p50 is within 0.2 ms of capture disabled.
-- P09-AC8 (pending) Given a mirror whose outcome never arrives, when the join timeout passes, then the record goes to the dead-letter topic with reason `no_outcome`.
+- **P09-AC8** Given a mirror whose outcome never arrives, when the join timeout passes, then the record goes to the dead-letter topic with reason `no_outcome`.
 
 ## Decisions made while building
 

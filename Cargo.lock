@@ -1831,6 +1831,8 @@ dependencies = [
 name = "tpx-bridge"
 version = "0.0.0"
 dependencies = [
+ "bytes",
+ "proptest",
  "tpx-core",
 ]
 
