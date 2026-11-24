@@ -1,6 +1,6 @@
 //! The `write` Docker tier (P08): writes through stock Envoy and the `tpx`
 //! module carry the tenant's key and context, never the client's, stream
-//! without buffering, and cannot copy from another tenant. Run by `cargo
+//! without buffering, and refuse a compressed body. Run by `cargo
 //! xtask e2e write`, which builds the images first and fails when Docker is
 //! absent.
 
@@ -17,22 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use stack::{Stack, up};
-
-/// The key the mock resolver's full grant names for `tenant`.
-fn key(tenant: &str) -> String {
-    format!("arn:aws:kms:local:000000000000:key/{tenant}")
-}
-
-/// The requests the mock received for physical namespace `ns`.
-async fn received(s: &Stack, ns: &str) -> Vec<Value> {
-    let path = format!("/v2/namespaces/{ns}");
-    s.recorded()
-        .await
-        .into_iter()
-        .filter(|r| r["path"].as_str().is_some_and(|p| p.starts_with(&path)))
-        .collect()
-}
+use stack::up;
+use stack::writes::{encryption_refused, key, member, received};
 
 /// The highest `allocated` Envoy's `/memory` reports until `stop`.
 async fn peak_allocated(admin: String, stop: Arc<AtomicBool>) -> (u64, usize) {
@@ -53,7 +39,6 @@ async fn peak_allocated(admin: String, stop: Arc<AtomicBool>) -> (u64, usize) {
     }
     (peak, samples)
 }
-
 /// P08-AC6: a 256 MiB write streams through; Envoy holds a window of it,
 /// never the whole body.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -118,7 +103,6 @@ async fn p08_ac6_a_256_mib_write_streams_through_in_bounded_memory() {
     );
     assert!(grew < 32 << 20, "Envoy grew {grew} bytes");
 }
-
 /// A body that arrives while the headers wait on a resolve is held, then
 /// scanned and sent with the key once the grant arrives.
 #[tokio::test]
@@ -146,4 +130,145 @@ async fn a_body_sent_during_a_slow_resolve_is_injected_on_resume() {
             key(tenant)
         )
     );
+}
+/// P08-AC1: key and context go in; the rows arrive unchanged.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e write"]
+async fn p08_ac1_the_mock_receives_the_key_and_context_and_the_rows_unchanged() {
+    let s = up("w-ac1", false).await;
+    let tenant = "region-b-acme";
+    let rows = json!([{"id": 1, "v": [0.25, 0.5]}, {"id": 2, "title": "two"}]);
+    let r = s
+        .call(
+            "POST",
+            "/v2/namespaces/orders",
+            Some(tenant),
+            Some(&json!({"upsert_rows": rows})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let rec = received(&s, "t_region-b-acme__orders").await;
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert_eq!(rec[0]["body"]["encryption"], member(tenant));
+    assert_eq!(rec[0]["body"]["upsert_rows"], rows);
+    assert!(
+        rec[0]["body_text"]
+            .as_str()
+            .unwrap()
+            .starts_with(r#"{"encryption":"#)
+    );
+    let meta = s
+        .direct_mock()
+        .await
+        .metadata("t_region-b-acme__orders")
+        .await
+        .unwrap();
+    assert_eq!(meta.ok().unwrap()["encryption"], member(tenant));
+}
+/// P08-AC2: a key without context: no context field, and minifugu keeps
+/// the key.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e write"]
+async fn p08_ac2_a_key_without_context_reaches_minifugu_and_the_mock_without_the_field() {
+    let s = up("w-ac2", false).await;
+    let rows = json!({"upsert_rows": [{"id": 1}]});
+    let r = s
+        .call(
+            "POST",
+            "/v2/namespaces/orders",
+            Some("noctx-acme"),
+            Some(&rows),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let meta = s
+        .direct_minifugu()
+        .await
+        .metadata("t_noctx-acme__orders")
+        .await
+        .unwrap();
+    let meta = meta.ok().unwrap();
+    assert_eq!(
+        meta["encryption"]["cmek"]["key_name"],
+        json!(key("noctx-acme")),
+        "{meta}"
+    );
+    let tenant = "region-b-noctx-acme";
+    let r = s
+        .call("POST", "/v2/namespaces/orders", Some(tenant), Some(&rows))
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let rec = received(&s, &format!("t_{tenant}__orders")).await;
+    assert_eq!(
+        rec[0]["body"]["encryption"],
+        json!({"mode": "customer-managed", "key_name": key(tenant)})
+    );
+}
+/// P08-AC3: without `kms` the forwarded body is the client's, byte for byte.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e write"]
+async fn p08_ac3_without_kms_the_upstream_body_is_byte_identical() {
+    let s = up("w-ac3", false).await;
+    let tenant = "region-b-nokms-acme";
+    // Odd spacing and key order that any re-serialization would change.
+    let body =
+        "{ \"upsert_rows\" : [ {\"v\":1.50, \"id\":7} ] ,\"distance_metric\":\"cosine_distance\" }";
+    let r = s
+        .send_raw(
+            &s.proxy,
+            "/v2/namespaces/orders",
+            Some(tenant),
+            &[],
+            body.as_bytes().to_vec(),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{:?}", r.body);
+    let rec = received(&s, &format!("t_{tenant}__orders")).await;
+    assert_eq!(rec[0]["body_text"], json!(body));
+}
+/// P08-AC4: a client `encryption` is refused for every grant case.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e write"]
+async fn p08_ac4_a_client_encryption_is_400_for_every_grant_case() {
+    let s = up("w-ac4", false).await;
+    for tenant in [
+        "region-b-acme",
+        "region-b-noctx-acme",
+        "region-b-nokms-acme",
+    ] {
+        encryption_refused(
+            &s,
+            &s.proxy,
+            Some(tenant),
+            "orders",
+            &format!("t_{tenant}__orders"),
+        )
+        .await
+        .unwrap();
+    }
+    // A capitalised key is another key to the scanner; minifugu refuses it
+    // as an unknown field (the P04 open question, for real turbopuffer).
+    let body = json!({"Encryption": {"mode": "default"}, "upsert_rows": [{"id": 1}]});
+    let r = s
+        .call("POST", "/v2/namespaces/caps", Some("acme"), Some(&body))
+        .await;
+    assert_eq!(r.status, 400, "{:?}", r.body);
+}
+/// P08-AC7: a compressed write never reaches upstream.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e write"]
+async fn p08_ac7_a_gzip_write_is_415() {
+    let s = up("w-ac7", false).await;
+    let r = s
+        .send_raw(
+            &s.proxy,
+            "/v2/namespaces/z",
+            Some("region-b-acme"),
+            &[("content-encoding", "gzip")],
+            b"\x1f\x8b".to_vec(),
+        )
+        .await;
+    assert_eq!(r.status, 415, "{:?}", r.body);
+    assert_eq!(stack::code(&r.body), "compressed_body_not_supported");
+    assert!(s.recorded().await.is_empty());
 }

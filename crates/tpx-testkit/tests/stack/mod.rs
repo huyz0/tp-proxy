@@ -7,6 +7,8 @@
 // body, which clippy.toml already lets unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod writes;
+
 use reqwest::Method;
 use serde_json::Value;
 use tpx_testkit::envoy::{ModuleBootstrap, RegionCluster, module_bootstrap};

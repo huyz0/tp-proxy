@@ -46,14 +46,14 @@ Out:
 `xtask trace` runs on every commit, so a criterion is declared (bold id) in
 the commit that adds its test; until then it is marked pending.
 
-- P08-AC1 (pending) Given a grant with key K and context C, when the client writes rows, then the mock receives a body whose `encryption` is `{"mode":"customer-managed","key_name":K,"<context_field>":C}` and the rows unchanged.
-- P08-AC2 (pending) Given a grant with key K and no context, when written, then `encryption` has no context field; minifugu metadata shows `cmek.key_name = K`.
-- P08-AC3 (pending) Given a grant with no `kms`, when written, then the upstream body is byte-identical to the client's.
-- P08-AC4 (pending) Given a client body containing `encryption`, for every grant case, then 400 `encryption_is_managed` and the namespace is unchanged.
+- **P08-AC1** Given a grant with key K and context C, when the client writes rows, then the mock receives a body whose `encryption` is `{"mode":"customer-managed","key_name":K,"<context_field>":C}` and the rows unchanged.
+- **P08-AC2** Given a grant with key K and no context, when written, then `encryption` has no context field; minifugu metadata shows `cmek.key_name = K`.
+- **P08-AC3** Given a grant with no `kms`, when written, then the upstream body is byte-identical to the client's.
+- **P08-AC4** Given a client body containing `encryption`, for every grant case, then 400 `encryption_is_managed` and the namespace is unchanged.
 - **P08-AC5** Given `copy_from_namespace: "orders"` from tenant `acme`, then the upstream body names `t_acme__orders`; given a source that resolves to another tenant or an unmapped name, then 403 `source_not_permitted`; `source_api_key` never reaches upstream.
 - **P08-AC6** Given a 256 MiB write, when streamed through, then it succeeds and Envoy memory stays under 32 MiB above baseline.
 - **P08-AC7** Given `content-encoding: gzip` on a write, then 415.
-- P08-AC8 (pending) Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
+- **P08-AC8** Given a grant without `allow_delete_namespace`, when the client deletes the namespace, then 403 and nothing reaches upstream.
 - P08-AC9 (pending) Given a 1 MiB write, when measured on the three-leg harness, then CMEK injection adds under 0.5 ms p50.
 
 ## Decisions made while building
@@ -138,7 +138,14 @@ the commit that adds its test; until then it is marked pending.
 
 - **Key case.** Isolation assumes turbopuffer matches top-level keys
   exactly (P04). The `write` tier sends `Encryption` to minifugu, which
-  refuses it as an unknown field; real turbopuffer's answer is not known.
+  refuses it (400) as an unknown field; real turbopuffer's answer is not
+  known.
+- **Prove mode.** The plan's gate asks that the encryption-refusal and
+  isolation checks be shown to fail when disabled. They are written as
+  checks returning a result, and `prove_the_encryption_and_isolation_checks_fail_without_the_module`
+  runs both through the router-only listener to the mock, where no module
+  enforces them, and requires both to fail, then pass through the module
+  on the same stack. P12 generalizes this into `xtask e2e --prove`.
 - **Async copy's path** (P03). The documented form, `POST
   /v2/namespaces/{ns}` with `Prefer: respond-async`, classifies as `Write`
   and is scanned the same way, so both forms are covered.

@@ -46,6 +46,12 @@ pub const TIERS: &[Tier] = &[
         test: "write",
     },
     Tier {
+        name: "isolation",
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "isolation",
+    },
+    Tier {
         name: "capture",
         images: &[],
         package: "tpx-testkit",
@@ -205,7 +211,7 @@ mod tests {
         let err = run(&["nope"], &env).unwrap_err();
         assert!(
             err.contains("unknown tier `nope`")
-                && err.contains("mocks, read, perf, write, capture"),
+                && err.contains("mocks, read, perf, write, isolation, capture"),
             "{err}"
         );
         let env = Env {
