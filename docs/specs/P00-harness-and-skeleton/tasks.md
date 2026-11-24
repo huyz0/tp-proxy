@@ -11,7 +11,7 @@ One task, one commit, every commit green.
 | P00.5 | `xtask trace` and `xtask gate` with the gate table | done |
 | P00.6 | `xtask coverage` with per-crate constants | done |
 | P00.7 | Hooks, setup script, CI workflow | done |
-| P00.8 | `AGENTS.md`, `CLAUDE.md`, standards, product docs | |
+| P00.8 | `AGENTS.md`, `CLAUDE.md`, standards, product docs | done |
 | P00.9 | ADRs 0001 to 0015 | |
 | P00.10 | Skills and the quality reviewer | |
 

@@ -1,0 +1,48 @@
+# Security
+
+## Secrets
+
+Secrets are the upstream turbopuffer API key, client credentials, resolver
+`key_headers` values, `source_api_key`, and CMEK key names.
+
+- Held in `tpx_core::SecretString` (P03), which implements neither `Display`
+  nor a revealing `Debug`. The only way to the value is `expose()`, which is
+  easy to search for.
+- No `expose()` result reaches a formatting or logging macro (`xtask secrets`):
+  not directly, and not through a variable bound from it in the same file.
+- Never derive `Debug` on a type holding a secret.
+- The e2e suites (P02, P09) search every component's logs and every Kafka
+  record for the test API key, the client token and the CMEK key name, with a
+  positive control that plants one on purpose so a clean result means
+  something.
+
+## Tenant isolation
+
+- One tenant per request; each namespace belongs to one tenant (ADR 0007).
+- Copy, branch and async-copy sources map through the same tenant's grant; a
+  source outside it is refused; `source_api_key` is always stripped (ADR 0009).
+- A client-supplied `encryption` field is refused for every grant case (ADR
+  0008). The proxy chooses the key, never the client.
+- The upstream credential never reaches the mirror leg or Kafka (ADR 0012).
+
+Each property gets an e2e test and a prove-mode run that breaks it on purpose
+and must see the test fail.
+
+## Crypto boundary
+
+The crates that run inside Envoy link no TLS stack, crypto provider, AEAD crate
+or KMS client (`xtask crypto-free`). TLS is Envoy's; KMS calls are
+turbopuffer's. A plain digest for cache fingerprints (`sha2`, D5) is not wire
+crypto and is allowed.
+
+## Supply chain
+
+`cargo deny` runs in CI against `deny.toml`: permissive licences compatible with
+Apache-2.0, crates.io only, no wildcards, no yanked crates, and one version of
+each runtime-level crate (`tokio`, `hyper`, `http`, `tonic`, `prost`, `serde`,
+`serde_json`, `bytes`).
+
+## Untrusted input
+
+Every size a client controls has a bound. Write bodies are streamed, never
+buffered whole. The scanner and classifier are fuzzed.
