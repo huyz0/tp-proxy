@@ -269,3 +269,40 @@ fn the_real_proto_is_frozen() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     frozen_proto(&root, "proto/tpx/resolver/v1/resolver.proto").unwrap();
 }
+
+#[test]
+fn p06_gate_needs_cache_coverage_trace_and_the_hit_bench() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let covered = std::cell::RefCell::new(Vec::new());
+    let cov = |_: &Path, c: &str| {
+        covered.borrow_mut().push(c.to_owned());
+        Ok(())
+    };
+    let err = run(d, "P06", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("P06-ACN"), "{err}");
+    assert_eq!(*covered.borrow(), ["tpx-cache"]);
+    write(d, "docs/specs/P06-x/spec.md", "- **P06-AC1** Given x.\n");
+    write(
+        d,
+        "crates/tpx-cache/src/lib.rs",
+        "/// P06-AC1\n#[test]\nfn x() {}\n",
+    );
+    let only_hit = [("cache_hit".to_owned(), 1)].into_iter().collect();
+    write(
+        d,
+        crate::bench::RECORD,
+        &crate::bench::record(&only_hit, "v", "r"),
+    );
+    let err = run(d, "P06", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("no count for: cache_miss"), "{err}");
+    let both = [("cache_hit".to_owned(), 1), ("cache_miss".to_owned(), 1)]
+        .into_iter()
+        .collect();
+    write(
+        d,
+        crate::bench::RECORD,
+        &crate::bench::record(&both, "v", "r"),
+    );
+    run(d, "P06", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap();
+}

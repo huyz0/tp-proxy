@@ -1,11 +1,13 @@
 {
   "cases": {
+    "cache_hit": 4824,
+    "cache_miss": 8614,
     "classify_list": 163,
-    "classify_poll_operation": 734,
-    "classify_query": 496,
+    "classify_poll_operation": 723,
+    "classify_query": 508,
     "classify_unknown": 414,
-    "rewrite_list": 2105,
-    "rewrite_query": 398
+    "rewrite_list": 2108,
+    "rewrite_query": 399
   },
   "iterations": 1000,
   "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",

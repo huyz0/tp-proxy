@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 tpx-core.workspace = true
 tpx-route.workspace = true
+tpx-cache.workspace = true
 
 # Instruction counts under valgrind (`cargo xtask bench`). A plain binary, not
 # a test harness, so the count is the code under test and nothing else.
