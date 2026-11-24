@@ -8,6 +8,8 @@ mod crypto;
 mod metadata;
 mod proc;
 mod sansio;
+mod secrets;
+mod tests_kept;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -24,6 +26,9 @@ usage: cargo xtask <command>
   arch                crate dependencies point downward only
   crypto-free         shipped crates link no TLS, crypto or KMS crate
   sans-io             pure crates name no socket and read no real clock
+  secrets             no expose() result reaches a formatting macro
+  tests-kept [--base <rev>] [--staged <message-file>]
+                      no test disappears without a `Removes-test:` line
 ";
 
 fn main() -> ExitCode {
@@ -54,6 +59,12 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["arch"] => arch::check(root),
         ["crypto-free"] => crypto::check(root),
         ["sans-io"] => sansio::check(root),
+        ["secrets"] => secrets::check(root),
+        ["tests-kept"] => tests_kept_default(root),
+        ["tests-kept", "--staged", message] => tests_kept_staged(root, message),
+        ["tests-kept", "--base", base] => {
+            tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
+        }
         _ => Err(format!("unknown command `{}`\n{USAGE}", args.join(" "))),
     }
 }
@@ -65,11 +76,34 @@ fn run_ci(root: &Path) -> Outcome {
     sansio::check(root)?;
     arch::check(root)?;
     crypto::check(root)?;
+    secrets::check(root)?;
+    tests_kept_default(root)?;
     ci::clippy(root, None)?;
     ci::test(root, None)?;
     ci::doc(root)?;
     println!("\nxtask: ci passed");
     Ok(())
+}
+
+/// `tests-kept` against where this branch left `origin/main`.
+fn tests_kept_default(root: &Path) -> Outcome {
+    match tests_kept::default_base(root) {
+        Some(base) => tests_kept::check(root, &base, &tests_kept::Head::Rev("HEAD".into()), None),
+        None => {
+            println!("tests-kept: no commits ahead of origin/main, nothing to compare");
+            Ok(())
+        }
+    }
+}
+
+/// `tests-kept` for the commit being made: the index against the base, with
+/// the pending message's `Removes-test:` lines.
+fn tests_kept_staged(root: &Path, message_file: &str) -> Outcome {
+    let message = proc::read(Path::new(message_file))?;
+    match tests_kept::merge_base(root) {
+        Some(base) => tests_kept::check(root, &base, &tests_kept::Head::Index, Some(&message)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
