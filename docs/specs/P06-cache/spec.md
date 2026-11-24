@@ -36,7 +36,7 @@ the commit that adds its test; until then it is marked pending.
 - **P06-AC3** Given two requests that differ only in a header named in `key_headers`, when looked up, then they get different fingerprints; differing only in an unnamed header, then the same.
 - **P06-AC4** Given a grant past `fresh_until` but before `stale_until`, when looked up, then it is returned immediately and exactly one background refresh starts.
 - **P06-AC5** Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.
-- P06-AC6 (pending) Given a refusal, when looked up again within 5 s, then refused without a resolve; given unavailability, then a resolve every time.
+- **P06-AC6** Given a refusal, when looked up again within 5 s, then refused without a resolve; given unavailability, then a resolve every time.
 - **P06-AC7** Given a full cache, when a new entry arrives, then an old one is evicted and the new one is stored.
 - P06-AC8 (pending) Given a hit, when measured, then zero heap allocations.
 
@@ -89,3 +89,11 @@ the commit that adds its test; until then it is marked pending.
 - **Eviction is exact LRU within a shard.** An insert into a full shard drops
   dead slots first, then the least recently used. The scan is
   `capacity / 64` slots and runs only on a miss's insert.
+- **A refusal holds for the request, on every route of its namespace.**
+  Keyed by namespace and the union's values, a refusal answers 403 for 5 s
+  to the same headers on that namespace, whatever the route, matching the
+  grant model. A refused refresh also records one.
+- **Invalidation drops grants, not fingerprints.** `invalidate(tenant,
+  Some(ns))` drops one grant and `invalidate(tenant, None)` every grant
+  the tenant holds, `List` included. Fingerprints that pointed there miss
+  on their next lookup and resolve again.

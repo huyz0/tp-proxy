@@ -8,9 +8,10 @@
 use std::fmt;
 use std::sync::atomic::Ordering;
 
-use tpx_core::{ResolveError, ResolveRequest, Resolver};
+use tpx_core::{LogicalNamespace, ResolveError, ResolveRequest, Resolver};
 
 use crate::cache::{Cache, FpKey};
+use crate::fingerprint::fingerprint;
 use crate::shard::Prehashed;
 
 /// The right to refresh one stale grant. Send it with the request to
@@ -53,7 +54,13 @@ impl Cache {
             // The resolver now refuses this request: stop mapping it. The
             // grant stays for the tenant's other requests, which refresh on
             // their own.
-            Err(ResolveError::Refused(_)) => {
+            Err(ResolveError::Refused(r)) => {
+                let ns = req
+                    .logical_namespace
+                    .as_ref()
+                    .map(LogicalNamespace::borrowed);
+                let union = fingerprint(ns, self.key_sets().union(), &req.headers);
+                self.refuse(union, r);
                 let mut shard = self.inner.fingerprints.shard(ticket.fp.prehash());
                 if shard
                     .peek_mut(&ticket.fp)

@@ -62,7 +62,7 @@ pub(crate) fn put(c: &Cache, r: &ResolveRequest, edit: impl FnOnce(&mut Resolved
 fn tenant_of(l: &Lookup) -> Option<&str> {
     match l {
         Lookup::Fresh(g) => Some(g.tenant().as_str()),
-        Lookup::Stale { .. } | Lookup::Miss => None,
+        Lookup::Stale { .. } | Lookup::Refused(_) | Lookup::Miss => None,
     }
 }
 
@@ -125,7 +125,7 @@ fn a_grant_is_fresh_for_its_ttl_then_stale_for_one_cap_then_gone() {
     clock.advance(Duration::from_secs(1));
     assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
     // Stale until 10 s plus the five minute cap.
-    clock.advance(Duration::from_mins(5) - Duration::from_nanos(1));
+    clock.advance(Duration::from_mins(5).saturating_sub(Duration::from_nanos(1)));
     assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
     clock.advance(Duration::from_nanos(1));
     assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));

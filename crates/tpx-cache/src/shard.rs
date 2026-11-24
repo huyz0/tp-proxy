@@ -138,6 +138,11 @@ impl<K: Prehashed, V> Shard<K, V> {
         self.map.remove(key).map(|s| s.value)
     }
 
+    /// Keep only the slots `keep` accepts.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
+        self.map.retain(|k, s| keep(k, &s.value));
+    }
+
     /// Slots held, live or not yet swept.
     #[must_use]
     pub(crate) fn len(&self) -> usize {
@@ -257,6 +262,8 @@ mod tests {
         assert_eq!(s.remove(&K(3)), None);
         assert_eq!(s.peek_mut(&K(2)).unwrap().used_at, t(7));
         assert!(s.peek_mut(&K(3)).is_none());
+        s.retain(|_, v| *v != "b");
+        assert_eq!(s.len(), 0);
     }
 
     #[test]

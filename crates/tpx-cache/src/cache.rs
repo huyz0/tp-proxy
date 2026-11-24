@@ -10,13 +10,17 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
 use tpx_core::{
-    Clock, Fingerprint, Grant, Header, LogicalNamespace, LogicalNamespaceRef, Resolved, TenantId,
-    Timestamp,
+    Clock, Fingerprint, Grant, Header, LogicalNamespace, LogicalNamespaceRef, Refusal, Resolved,
+    TenantId, Timestamp,
 };
 
 use crate::fingerprint::{HeaderSource, KeySets, Remembered, fingerprint};
 use crate::refresh::Refresh;
 use crate::shard::{Prehashed, Sharded};
+
+/// How long a refusal is remembered (ADR 0006): long enough to absorb a
+/// retry storm, short enough that a fix on the resolver shows quickly.
+pub const NEGATIVE_TTL: Duration = Duration::from_secs(5);
 
 /// Sizes and caps. The defaults suit one Envoy with many tenants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +80,11 @@ pub(crate) struct GrantKey {
 }
 
 impl GrantKey {
-    fn new(hasher: &RandomState, tenant: TenantId, namespace: Option<LogicalNamespace>) -> Self {
+    pub(crate) fn new(
+        hasher: &RandomState,
+        tenant: TenantId,
+        namespace: Option<LogicalNamespace>,
+    ) -> Self {
         let hash = hasher.hash_one((
             tenant.as_str(),
             namespace.as_ref().map(LogicalNamespace::as_str),
@@ -169,6 +177,8 @@ pub enum Lookup {
         /// The background refresh to start, if this lookup is the one.
         refresh: Option<Refresh>,
     },
+    /// Refused within the last [`NEGATIVE_TTL`]: answer 403 without asking.
+    Refused(Refusal),
     /// Nothing usable: resolve.
     Miss,
 }
@@ -179,11 +189,12 @@ pub(crate) struct Inner {
     pub(crate) key_sets: RwLock<KeySets>,
     pub(crate) fingerprints: Sharded<FpKey, FpEntry>,
     pub(crate) grants: Sharded<Arc<GrantKey>, GrantEntry>,
+    pub(crate) negatives: Sharded<FpKey, Refusal>,
     pub(crate) evictions: AtomicU64,
     pub(crate) refresh_errors: AtomicU64,
     generations: AtomicU64,
     pub(crate) flights: crate::flight::Flights,
-    hasher: RandomState,
+    pub(crate) hasher: RandomState,
 }
 
 impl std::fmt::Debug for Inner {
@@ -212,6 +223,7 @@ impl Cache {
                 key_sets: RwLock::new(KeySets::default()),
                 fingerprints: Sharded::new(config.capacity),
                 grants: Sharded::new(config.capacity),
+                negatives: Sharded::new(config.capacity),
                 evictions: AtomicU64::new(0),
                 refresh_errors: AtomicU64::new(0),
                 generations: AtomicU64::new(0),
@@ -267,6 +279,14 @@ impl Cache {
                 grant: Arc::clone(&g.cached),
                 refresh,
             };
+        }
+        // Refusals are keyed by the union of every set (the spec says why);
+        // with no set known yet, none is cached.
+        if !sets.union().is_empty() {
+            let fp = FpKey(fingerprint(namespace, sets.union(), headers));
+            if let Some(slot) = self.inner.negatives.shard(fp.prehash()).get(&fp, now) {
+                return Lookup::Refused(slot.value);
+            }
         }
         Lookup::Miss
     }
@@ -339,7 +359,7 @@ impl Cache {
         cached
     }
 
-    fn count_evictions(&self, n: u64) {
+    pub(crate) fn count_evictions(&self, n: u64) {
         if n > 0 {
             self.inner.evictions.fetch_add(n, Ordering::Relaxed);
         }

@@ -126,7 +126,7 @@ impl Cache {
                         return found;
                     }
                     let outcome = resolver.resolve(req.clone()).await;
-                    let (result, flight) = self.settle(req, outcome);
+                    let (result, flight) = self.settle(req, outcome, key);
                     leader.finish(flight);
                     return result;
                 }
@@ -153,6 +153,7 @@ impl Cache {
             .map(LogicalNamespace::borrowed);
         match self.lookup(ns, &req.headers) {
             Lookup::Fresh(g) | Lookup::Stale { grant: g, .. } => Some(Ok(g)),
+            Lookup::Refused(r) => Some(Err(ResolveError::Refused(r))),
             Lookup::Miss => None,
         }
     }
@@ -162,6 +163,7 @@ impl Cache {
         &self,
         req: ResolveRequest,
         outcome: Result<tpx_core::Resolved, ResolveError>,
+        key: Fingerprint,
     ) -> (Result<Arc<CachedGrant>, ResolveError>, Flight) {
         match outcome {
             Ok(resolved) => {
@@ -169,6 +171,12 @@ impl Cache {
                 (Ok(g), Flight::Done)
             }
             Err(e) if shared(e) => (Err(e), Flight::Failed(e)),
+            // `key` is the union key; with no set known it is the namespace
+            // alone and must not hold a refusal for everyone.
+            Err(ResolveError::Refused(r)) if !self.key_sets().union().is_empty() => {
+                self.refuse(key, r);
+                (Err(ResolveError::Refused(r)), Flight::Done)
+            }
             Err(e) => (Err(e), Flight::Done),
         }
     }

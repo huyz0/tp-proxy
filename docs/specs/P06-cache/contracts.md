@@ -37,7 +37,13 @@ pub struct CachedGrant; // tenant(), logical_namespace(), grant()
 pub enum Lookup {
     Fresh(Arc<CachedGrant>),                                       // continue on the worker
     Stale { grant: Arc<CachedGrant>, refresh: Option<Refresh> },   // continue; spawn the refresh if Some
+    Refused(Refusal),                                              // 403 without asking
     Miss,                                                          // resolve
+}
+
+pub const NEGATIVE_TTL: Duration; // 5 s
+impl Cache {
+    pub fn invalidate(&self, tenant: &TenantId, ns: Option<&LogicalNamespace>) -> usize; // None: the whole tenant
 }
 
 pub struct Refresh; // Send + 'static; dropping it unspent gives the right back

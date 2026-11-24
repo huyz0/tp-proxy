@@ -115,7 +115,10 @@ async fn a_refused_refresh_unmaps_the_request_but_keeps_the_grant() {
     };
     c.refresh(&FakeResolver::new(), r.clone(), refresh.unwrap())
         .await;
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(
+        c.lookup(ns("orders"), &r.headers),
+        Lookup::Refused(tpx_core::Refusal::PermissionDenied)
+    ));
     assert_eq!(c.grants_len(), 1);
 }
 
