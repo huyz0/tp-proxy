@@ -1,0 +1,15 @@
+[package]
+name = "tpx-route"
+description = "Route classifier, path and list rewrite, response name mapping. Pure."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tpx-core.workspace = true
+
+[lints]
+workspace = true

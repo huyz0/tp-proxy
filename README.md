@@ -13,7 +13,17 @@ extension of a stock [Envoy](https://www.envoyproxy.io/).
   adding latency, and can be replayed into other namespaces or clusters.
 - **Latency first.** A Rust dynamic module; a cache hit never leaves the Envoy worker.
 
-Status: planning. The implementation plan is in [docs/plan/](docs/plan/README.md).
+Status: the harness (P00) is in place; product code starts with P01 to P03.
+The implementation plan is in [docs/plan/](docs/plan/README.md), and
+[AGENTS.md](AGENTS.md) is the entry point for contributors and agents.
+
+## Development
+
+```bash
+scripts/setup-hooks.sh   # once per clone: pre-commit runs cargo xtask ci
+cargo xtask ci           # every per-commit check
+cargo xtask gate P00     # a phase's completion gate
+```
 
 ## License
 
