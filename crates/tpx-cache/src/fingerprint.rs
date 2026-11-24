@@ -2,7 +2,7 @@
 //!
 //! A fingerprint is a SHA-256 over the request's namespace and, for each name
 //! in one `key_headers` set, that header's values. Every field is length
-//! prefixed and an absent header is a distinct marker, so no two different
+//! prefixed (a LEB128 varint) and an absent header is a distinct marker, so no two different
 //! inputs share an encoding: `a: "bc"` and `ab: "c"` differ, and so do an
 //! absent header and an empty one.
 //!
@@ -36,13 +36,31 @@ impl HeaderSource for Vec<Header> {
 }
 
 /// Version tag, so a change to the encoding can never match an old digest.
-const DOMAIN: &[u8] = b"tpx-fingerprint-v1\0";
+const VERSION: u8 = 1;
+
+/// `n` as a LEB128 varint: one byte below 128, so a typical request
+/// (namespace, one key header) fits one SHA-256 block.
+fn put_len(h: &mut Sha256, n: usize) {
+    let mut buf = [0u8; 10];
+    let mut i = 0;
+    let mut n = n as u64;
+    loop {
+        #[allow(clippy::cast_possible_truncation)] // masked to seven bits
+        let low = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            buf[i] = low;
+            i += 1;
+            break;
+        }
+        buf[i] = low | 0x80;
+        i += 1;
+    }
+    h.update(&buf[..i]);
+}
 
 fn put(h: &mut Sha256, bytes: &[u8]) {
-    // A header value is bounded by Envoy well below 4 GiB; a longer one
-    // saturates, and the bytes that follow still enter the digest.
-    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-    h.update(len.to_le_bytes());
+    put_len(h, bytes.len());
     h.update(bytes);
 }
 
@@ -55,7 +73,7 @@ pub fn fingerprint<H: HeaderSource + ?Sized>(
     headers: &H,
 ) -> Fingerprint {
     let mut h = Sha256::new();
-    h.update(DOMAIN);
+    h.update([VERSION]);
     match namespace {
         None => h.update([0]),
         Some(ns) => {
@@ -63,12 +81,11 @@ pub fn fingerprint<H: HeaderSource + ?Sized>(
             put(&mut h, ns.as_str().as_bytes());
         }
     }
-    let count = u32::try_from(names.len()).unwrap_or(u32::MAX);
-    h.update(count.to_le_bytes());
+    put_len(&mut h, names.len());
     for name in names {
         put(&mut h, name.as_bytes());
         // Each value is tagged 1; the list ends with 0. Absent is a bare 0,
-        // one empty value is `1, 0u32, 0`.
+        // one empty value is `1, 0, 0`.
         headers.each_value(name, &mut |v| {
             h.update([1]);
             put(&mut h, v);
@@ -212,6 +229,28 @@ mod tests {
         assert_ne!(
             fingerprint(None, &[], h.as_slice()),
             fingerprint(None, keys(&["a"]).names(), &h)
+        );
+    }
+
+    #[test]
+    fn lengths_are_varints_so_long_values_stay_unambiguous() {
+        let mut short = Sha256::new();
+        put_len(&mut short, 127);
+        assert_eq!(short.finalize(), Sha256::digest([127]));
+        let mut two = Sha256::new();
+        put_len(&mut two, 300);
+        assert_eq!(two.finalize(), Sha256::digest([0xac, 0x02]));
+        let mut max = Sha256::new();
+        put_len(&mut max, usize::MAX);
+        let mut want = [0xff_u8; 10];
+        want[9] = 0x01;
+        assert_eq!(max.finalize(), Sha256::digest(want));
+        let k = keys(&["x-a"]);
+        let long = vec![hdr("x-a", &"a".repeat(70_000))];
+        let longer = vec![hdr("x-a", &"a".repeat(70_001))];
+        assert_ne!(
+            fingerprint(None, k.names(), &long),
+            fingerprint(None, k.names(), &longer)
         );
     }
 

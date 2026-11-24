@@ -97,6 +97,17 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::Integration(&["tpx-mock-resolver"]),
         ],
     ),
+    // The allocation test for a hit (tpx-cache/tests/alloc.rs) runs inside
+    // `ci`, which runs every test in the workspace.
+    (
+        "P06",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-cache"]),
+            Check::Traced,
+            Check::Benches(&["cache_hit", "cache_miss"]),
+        ],
+    ),
 ];
 
 /// Run the gate for `phase`.

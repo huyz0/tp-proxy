@@ -48,8 +48,9 @@ the commit that adds its test; until then it is marked pending.
   is namespace versus `List`: the digest holds `1, len, name` for a namespace
   route and `0` for `List`. Route-level restrictions belong in
   `Permissions`, which every grant carries.
-- **The encoding is unambiguous.** A version tag, then every name and value
-  length prefixed; each value is tagged and the list is terminated, so an
+- **The encoding is unambiguous and short.** A one-byte version, then every
+  name and value prefixed by its length as a LEB128 varint, so a typical
+  request (namespace and one key header) fits one SHA-256 block; each value is tagged and the list is terminated, so an
   absent header, one empty value, two values and their concatenation all
   differ.
 - **Refusals carry no `key_headers`, so they are keyed by the union.** The
@@ -103,3 +104,13 @@ the commit that adds its test; until then it is marked pending.
   test and a positive control. It covers a fresh hit and a stale one.
 - **Counters are relaxed atomics, counted by `lookup` only.** Re-reads inside
   a resolve do not count as lookups; a follower counts as a join.
+- **The hit bench is recorded, not yet budgeted.** `cache_hit` (one key
+  set, four request headers) costs 4,662 instructions and `cache_miss`
+  8,300 (it digests twice: the set, then the union for the negative cache),
+  under valgrind, where `sha2` runs its portable code: real hardware with
+  SHA extensions spends less. ADR 0015 sets instruction budgets from P07's
+  first measurement of the whole hit path (target under 20,000), so P06
+  records these in `crates/tpx-bench/baselines/instructions.json` and the
+  gate checks they are recorded. Moving from a 19-byte tag and `u32`
+  lengths to a version byte and varints took the hit from 8,026 to 4,662,
+  since the digest dropped from two blocks to one.
