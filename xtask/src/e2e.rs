@@ -40,6 +40,18 @@ pub const TIERS: &[Tier] = &[
         test: "perf",
     },
     Tier {
+        name: "write",
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "write",
+    },
+    Tier {
+        name: "isolation",
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "isolation",
+    },
+    Tier {
         name: "capture",
         images: &[],
         package: "tpx-testkit",
@@ -198,7 +210,8 @@ mod tests {
         assert_eq!(err, "e2e capture: 1 test failed");
         let err = run(&["nope"], &env).unwrap_err();
         assert!(
-            err.contains("unknown tier `nope`") && err.contains("mocks, read, perf, capture"),
+            err.contains("unknown tier `nope`")
+                && err.contains("mocks, read, perf, write, isolation, capture"),
             "{err}"
         );
         let env = Env {

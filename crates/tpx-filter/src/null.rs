@@ -8,7 +8,7 @@
 use tpx_route::LocalReply;
 
 use crate::RequestHeaders;
-use crate::actions::{EnvoyActions, Metric, Resume};
+use crate::actions::{BodyPart, EnvoyActions, Metric, Resume};
 
 /// One request header, name and value.
 type Pair = (Box<[u8]>, Box<[u8]>);
@@ -21,6 +21,10 @@ pub struct NullActions {
     pub replied: Option<u16>,
     /// How many request headers were set or removed.
     pub edits: usize,
+    /// The request body event Envoy received, handed out as one slice.
+    pub body: Vec<u8>,
+    /// The length of the last body that replaced the received event.
+    pub replaced: Option<usize>,
 }
 
 impl NullActions {
@@ -34,7 +38,16 @@ impl NullActions {
                 .collect(),
             replied: None,
             edits: 0,
+            body: Vec::new(),
+            replaced: None,
         }
+    }
+
+    /// The same actions with `body` as the received body event.
+    #[must_use]
+    pub fn with_body(mut self, body: &[u8]) -> Self {
+        self.body = body.to_vec();
+        self
     }
 }
 
@@ -76,6 +89,17 @@ impl EnvoyActions for NullActions {
     }
     fn append_response_body(&mut self, _: &[u8]) {}
     fn metric(&mut self, _: Metric) {}
+    fn with_request_body(&mut self, part: BodyPart, f: &mut dyn FnMut(&[&[u8]])) {
+        match part {
+            BodyPart::Received if !self.body.is_empty() => f(&[&self.body]),
+            _ => f(&[]),
+        }
+    }
+    fn replace_request_body(&mut self, part: BodyPart, body: &[u8]) {
+        if part == BodyPart::Received {
+            self.replaced = Some(body.len());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -102,7 +126,7 @@ mod tests {
         );
         let mut a = NullActions::new(&head);
         let mut f = rig.brain.filter();
-        assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Continue);
+        assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Continue);
         assert_eq!(a.replied, None);
         assert!(a.edits > 0);
         assert_eq!(a.request_headers().get("x-tenant"), Some(&b"acme"[..]));
@@ -118,7 +142,22 @@ mod tests {
         a.append_response_body(b"z");
         a.metric(Metric::ResolverLatency(std::time::Duration::ZERO));
         let mut nope = NullActions::new(&[(":method", "GET"), (":path", "/nope")]);
-        rig.brain.filter().on_request_headers(&mut nope);
+        rig.brain.filter().on_request_headers(&mut nope, false);
         assert_eq!(nope.replied, Some(404));
+    }
+
+    #[test]
+    fn the_received_body_is_one_slice_and_a_replacement_is_counted() {
+        let mut a = NullActions::new(&[]).with_body(b"{}");
+        let mut seen = Vec::new();
+        a.with_request_body(BodyPart::Received, &mut |s| seen.push(s.concat()));
+        a.with_request_body(BodyPart::Buffered, &mut |s| seen.push(s.concat()));
+        assert_eq!(seen, [b"{}".to_vec(), Vec::new()]);
+        a.replace_request_body(BodyPart::Buffered, b"abc");
+        assert_eq!(a.replaced, None);
+        a.replace_request_body(BodyPart::Received, b"abc");
+        assert_eq!(a.replaced, Some(3));
+        let mut empty = NullActions::new(&[]);
+        empty.with_request_body(BodyPart::Received, &mut |s| assert!(s.is_empty()));
     }
 }

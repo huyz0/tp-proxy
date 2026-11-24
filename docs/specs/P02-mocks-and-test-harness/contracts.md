@@ -45,7 +45,7 @@ Control routes, never recorded, delayed or faulted:
 
 | Route | Answer |
 | --- | --- |
-| `GET /_mock/requests` | `{"requests":[{method, path, query, headers:[[name, value]...], body, status, violation}]}`, oldest first, header names lowercase, every header kept |
+| `GET /_mock/requests` | `{"requests":[{method, path, query, headers:[[name, value]...], body, body_len, body_text, status, violation}]}`, oldest first, header names lowercase, every header kept; `body` is `null` past 8 MiB and `body_text` (the exact bytes) is set only for UTF-8 bodies up to 64 KiB (P08) |
 | `DELETE /_mock/requests` | 204; forgets the recording and every namespace |
 | `GET /_mock/health` | 200 `ok` |
 
@@ -54,7 +54,8 @@ Control routes, never recorded, delayed or faulted:
 Image `tpx-minifugu:0.2.2` (`cargo xtask images minifugu`), port 8787. Needs
 any non-empty bearer key. Answers an unknown write field with 400
 `unsupported write field <name>`, and reports CMEK in metadata as
-`{"cmek":{"key_name":...}}`, not in the spec's shape.
+`{"encryption":{"cmek":{"key_name":...}}}`, not in the spec's shape (P08
+checked this against the running image).
 
 ## `tpx-testkit`
 

@@ -356,3 +356,17 @@ fn p07_judges_the_hit_budgets_after_the_perf_tier_writes_them() {
     });
     assert!(e2e.is_some() && e2e < legs, "{checks:?}");
 }
+
+#[test]
+fn p08_judges_the_cmek_budget_after_the_write_tier_records_it() {
+    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P08") else {
+        panic!("P08 has a gate row")
+    };
+    let e2e = checks.iter().position(
+        |c| matches!(c, Check::E2e(t) if t.contains(&"write") && t.contains(&"isolation")),
+    );
+    let cmek = checks
+        .iter()
+        .position(|c| matches!(c, Check::CmekWrite { p50_us: 500 }));
+    assert!(e2e.is_some() && e2e < cmek, "{checks:?}");
+}

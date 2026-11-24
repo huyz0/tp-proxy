@@ -8,17 +8,21 @@
 //! `docs/specs/P07-filter-and-module-routing/`.
 
 mod actions;
+mod body;
 mod config;
+pub mod encryption;
 pub mod fake;
 mod filter;
 mod headers;
 pub mod null;
 mod response;
+mod routing;
+mod sources;
 mod wake;
 
 pub use actions::{
-    BodyStatus, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Resume, Spawn, Task,
-    route_label,
+    BodyPart, BodyStatus, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Resume, Spawn,
+    Task, route_label,
 };
 pub use config::{ConfigError, FilterConfig, Settings};
 pub use filter::{

@@ -149,12 +149,14 @@ pub fn tests_in(src: &str) -> Vec<(String, bool)> {
     out
 }
 
+/// The test names a trailer declares. A name may carry its module path
+/// (`filter::tests::a`), which names the same test as `a`.
 fn declared(messages: &str, trailer: &str) -> Vec<String> {
     messages
         .lines()
         .filter_map(|l| l.trim().strip_prefix(trailer))
         .flat_map(|rest| rest.split([',', ' ']))
-        .map(|n| n.trim().to_owned())
+        .map(|n| n.trim().rsplit("::").next().unwrap_or_default().to_owned())
         .filter(|n| !n.is_empty())
         .collect()
 }
@@ -252,6 +254,10 @@ mod tests {
             "#[test]\n#[should_panic]\nfn a() {}\nfn helper() {}\n#[rstest]\nfn b(x: u8) {}\n";
         assert_eq!(test_names(src), vec!["a", "b"]);
         assert_eq!(declared("x\nRemoves-test: a, b\n", TRAILER), vec!["a", "b"]);
+        assert_eq!(
+            declared("Removes-test: filter::tests::a (renamed)\n", TRAILER),
+            vec!["a", "(renamed)"]
+        );
         let src = "#[test]\n#[ignore = \"docker\"]\nfn a() {}\n#[cfg(any())]\n#[test]\nfn b() {}\n#[test]\nfn c() {}\n";
         let silenced: Vec<bool> = tests_in(src).into_iter().map(|(_, s)| s).collect();
         assert_eq!(silenced, vec![true, true, false]);

@@ -65,6 +65,9 @@ impl Metrics {
                     let _ = envoy.increment_counter_vec(self.local_replies, &[code.as_str()], 1);
                 }
             }
+            Metric::BodyRefused(code) => {
+                let _ = envoy.increment_counter_vec(self.local_replies, &[code.as_str()], 1);
+            }
             Metric::ResolverLatency(d) => {
                 let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
                 let _ = envoy.record_histogram_value(self.resolver_latency, us);

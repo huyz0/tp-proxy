@@ -45,9 +45,12 @@ against the mock; if we upstream a patch to minifugu adding it, the pin moves.
 
 Answers over a Unix socket. Behaviour chosen by the `x-tenant` header value
 prefix: `refuse-*` (PERMISSION_DENIED), `boom-*` (UNAVAILABLE), `slow-<ms>-*`,
-`nokms-*` (grant without `kms`), `noctx-*` (key without context), otherwise a
+`nokms-*` (grant without `kms`), `noctx-*` (key without context), `region-<r>-*`
+(region `r`, P07), `noperm-*` (no permissions, P08), otherwise a
 full grant with physical namespace `t_<tenant>__<logical>`, region `local`, and
-`key_headers: ["x-tenant"]`. A call counter (`GET /_mock/calls` over a side
+`key_headers: ["x-tenant"]`. The logical namespace can change the answer, for
+copy and branch sources (P08): `unmapped-*` is NOT_FOUND, `down-*` is
+UNAVAILABLE, and `foreign-*` is a grant for tenant `foreign`. A call counter (`GET /_mock/calls` over a side
 port) lets tests assert singleflight and cache behaviour.
 
 ## Performance budgets

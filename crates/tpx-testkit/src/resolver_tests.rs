@@ -128,3 +128,30 @@ fn refusals_and_failures_by_prefix() {
         ResolveError::Refused(Refusal::InvalidArgument)
     );
 }
+
+#[test]
+fn source_namespaces_can_be_unmapped_down_or_another_tenants() {
+    let refused = prefix_plan(&req(Some(b"acme"), Some("unmapped-x")));
+    assert!(matches!(
+        refused.outcome,
+        Err(ResolveError::Refused(Refusal::NotFound))
+    ));
+    let down = prefix_plan(&req(Some(b"acme"), Some("down-x")));
+    assert!(matches!(down.outcome, Err(ResolveError::Unavailable(_))));
+    let (_, r) = ok("acme", Some("foreign-x"));
+    assert_eq!(r.tenant.as_str(), "foreign");
+    assert_eq!(
+        r.grant.physical_namespace.unwrap().as_str(),
+        "t_foreign__foreign-x"
+    );
+}
+
+#[test]
+fn a_noperm_tenant_gets_no_permissions() {
+    let (_, r) = ok("noperm-acme", Some("orders"));
+    assert_eq!(r.grant.permissions, Permissions::default());
+    assert_eq!(
+        ok("acme", Some("orders")).1.grant.permissions,
+        Permissions::ALL
+    );
+}

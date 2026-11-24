@@ -1,8 +1,9 @@
 //! Bodies serde_json accepts as an object, any chunking: the scanner accepts
 //! them, forwards them unchanged with no rules, inserts exactly the member
 //! when asked, reports exactly the top-level keys serde_json sees (in order,
-//! duplicates included), refuses a top-level `encryption`, and maps every
-//! top-level copy or branch source.
+//! duplicates included), refuses a top-level `encryption`, and with the
+//! write rules maps every top-level source and refuses only a source or a
+//! forbidden key.
 
 #![no_main]
 
@@ -19,7 +20,13 @@ use tpx_json::{KEY_CAP, NoSources, Rules, ScanError, Scanner, SourceMap};
 mod common;
 
 const INSERT: &[u8] = br#""encryption":{"mode":"customer-managed","key_name":"k"}"#;
-const SOURCES: [&str; 2] = ["copy_from_namespace", "branch_from_namespace"];
+const SOURCES: [&str; 3] = [
+    "copy_from_namespace",
+    "branch_from_namespace",
+    "source_namespace",
+];
+/// The top-level keys the write rules refuse.
+const FORBIDDEN: [&str; 3] = ["encryption", "dest_encryption", "source_api_key"];
 
 /// Top-level members in body order, duplicates kept.
 struct Members(Vec<(String, Value)>);
@@ -144,7 +151,9 @@ fuzz_target!(|data: &[u8]| {
     );
     let Ok((out, _)) = got else {
         assert!(
-            names.iter().any(|k| SOURCES.contains(&k.as_str())),
+            names
+                .iter()
+                .any(|k| SOURCES.contains(&k.as_str()) || FORBIDDEN.contains(&k.as_str())),
             "{got:?}"
         );
         return;

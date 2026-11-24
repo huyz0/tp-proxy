@@ -18,8 +18,8 @@ use crate::emit::Emit;
 use crate::lex::{Scalar, Stack, decode_key, is_ws, skip_string};
 use crate::output::{KeyRecord, Output, Span};
 use crate::rules::{KEY_CAP, NoSources, REWRITE_VALUE_CAP, Rules, SourceMap};
-use crate::source;
 
+mod held;
 mod values;
 
 /// Where the scanner is in the top-level object.
@@ -74,6 +74,10 @@ pub struct Scanner<M = NoSources> {
     names: String,
     keys: Vec<KeyRecord>,
     failed: Option<ScanError>,
+    /// A held source value waits on the map's answer.
+    suspended: bool,
+    /// Where in the current chunk the scan stopped to suspend.
+    stop: Option<usize>,
 }
 
 /// Shows the scanner's position only. The insertion carries the tenant's key
@@ -87,6 +91,7 @@ impl<M> fmt::Debug for Scanner<M> {
             .field("inserting", &self.insert.is_some())
             .field("holding", &self.held.len())
             .field("failed", &self.failed)
+            .field("suspended", &self.suspended)
             .finish_non_exhaustive()
     }
 }
@@ -126,10 +131,29 @@ impl<M: SourceMap> Scanner<M> {
             names: String::new(),
             keys: Vec::new(),
             failed: None,
+            suspended: false,
+            stop: None,
         }
     }
 
+    /// The source map, to hand it an answer while the scan is suspended.
+    pub fn source_map_mut(&mut self) -> &mut M {
+        &mut self.map
+    }
+
+    /// Whether the scan is suspended on a source the map could not answer
+    /// yet ([`SourceMap::pending`]). Feed again, possibly an empty chunk,
+    /// once the map can.
+    #[must_use]
+    pub const fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
     /// Scan the next chunk of the body.
+    ///
+    /// When the map cannot answer a source yet, the scan suspends at the end
+    /// of that value and [`Output::suspended`] says how much of the chunk it
+    /// consumed; feed the rest, possibly empty, once the map can answer.
     ///
     /// # Errors
     ///
@@ -141,18 +165,26 @@ impl<M: SourceMap> Scanner<M> {
         self.names.clear();
         self.keys.clear();
         self.mark = 0;
-        let mut emit = Emit::new(self.holding);
-        if let Err(e) = self.scan(chunk, &mut emit) {
+        self.stop = None;
+        let mut emit = Emit::new(self.holding || self.suspended);
+        let scanned = if self.suspended {
+            self.rewrite_held(chunk, 0, &mut emit)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = scanned.and_then(|()| self.scan(chunk, &mut emit)) {
             self.failed = Some(e.clone());
             return Err(e);
         }
-        self.offset += chunk.len() as u64;
+        let consumed = self.stop.unwrap_or(chunk.len());
+        self.offset += consumed as u64;
         let (bytes, unchanged) = emit.finish(chunk, &mut self.out);
         Ok(Output {
             bytes,
             unchanged,
             names: &self.names,
             keys: &self.keys,
+            suspended: self.stop,
         })
     }
 
@@ -166,10 +198,12 @@ impl<M: SourceMap> Scanner<M> {
         if let Some(e) = &self.failed {
             return Err(e.clone());
         }
-        if self.state == State::Done {
+        if self.state == State::Done && !self.suspended {
             return Ok(());
         }
-        let reason = if self.state == State::Start {
+        let reason = if self.suspended {
+            "body ended with a source unresolved"
+        } else if self.state == State::Start {
             "body is empty"
         } else {
             "body ended inside the object"
@@ -188,7 +222,7 @@ impl<M: SourceMap> Scanner<M> {
 
     fn scan(&mut self, chunk: &[u8], emit: &mut Emit) -> Result<(), ScanError> {
         let mut i = 0;
-        while i < chunk.len() {
+        while i < chunk.len() && self.stop.is_none() {
             i = match self.state {
                 State::Nested { string, escape } => self.nested(chunk, i, string, escape, emit)?,
                 State::Key { escape } => self.key_bytes(chunk, i, escape)?,
@@ -339,22 +373,14 @@ impl<M: SourceMap> Scanner<M> {
                 end: self.offset + end as u64,
             },
         });
+        self.rewriting = false;
+        self.state = State::Next;
         if self.holding {
             let from = self.mark;
             self.hold(&chunk[from..end])?;
             self.holding = false;
-            source::rewrite(
-                &self.key,
-                &self.held,
-                self.value_start,
-                &mut self.map,
-                &mut self.scratch,
-            )?;
-            emit.insert(chunk, &mut self.out, end, &self.scratch);
-            emit.resume(end);
+            self.rewrite_held(chunk, end, emit)?;
         }
-        self.rewriting = false;
-        self.state = State::Next;
         Ok(end)
     }
 }

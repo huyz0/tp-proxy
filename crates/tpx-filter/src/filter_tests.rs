@@ -9,6 +9,7 @@ use tpx_core::{
 use tpx_testkit::FakeResolver;
 
 use super::*;
+use crate::BodyStatus;
 use crate::fake::{FakeActions, FakeSpawner};
 
 pub(crate) struct Rig<R> {
@@ -66,7 +67,7 @@ pub(crate) fn query(tenant: &str) -> FakeActions {
 /// one. Returns the filter for the response phases.
 pub(crate) async fn send<R: Resolver + 'static>(rig: &Rig<R>, a: &mut FakeActions) -> Filter<R> {
     let mut f = rig.brain.filter();
-    if f.on_request_headers(a) == HeadersStatus::Stop && f.is_resolving() {
+    if f.on_request_headers(a, false) == HeadersStatus::Stop && f.is_resolving() {
         rig.spawner.run().await;
         assert_eq!(a.resumes(), 1, "the resolve woke the stream");
         f.on_scheduled(a);
@@ -86,9 +87,9 @@ async fn a_miss_pauses_resolves_off_the_worker_then_rewrites_and_continues() {
     let rig = rig();
     let mut a = query("acme");
     let mut f = rig.brain.filter();
-    assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Stop);
+    assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Stop);
     assert!(f.is_resolving());
-    assert_eq!(f.on_request_body(), BodyStatus::Watermark);
+    assert_eq!(f.on_request_body(&mut a, false), BodyStatus::Watermark);
     assert_eq!(a.header(":path"), Some("/v2/namespaces/orders/query"));
     assert_eq!(rig.spawner.pending(), 1);
     assert_eq!(rig.resolver.calls(), 0, "nothing ran on the worker");
@@ -96,7 +97,7 @@ async fn a_miss_pauses_resolves_off_the_worker_then_rewrites_and_continues() {
     rig.spawner.run().await;
     f.on_scheduled(&mut a);
     assert_eq!(a.continued, 1);
-    assert_eq!(f.on_request_body(), BodyStatus::Continue);
+    assert_eq!(f.on_request_body(&mut a, false), BodyStatus::Continue);
     assert_eq!(
         a.header(":path"),
         Some("/v2/namespaces/t_acme__orders/query")
@@ -128,7 +129,7 @@ async fn a_hit_decides_on_the_worker_without_the_resolver() {
     send(&rig, &mut query("acme")).await;
     let mut a = query("acme");
     let mut f = rig.brain.filter();
-    assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Continue);
+    assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Continue);
     assert_eq!(rig.spawner.pending(), 0);
     assert_eq!(rig.resolver.calls(), 1);
     assert_eq!(
@@ -144,7 +145,7 @@ async fn a_hit_decides_on_the_worker_without_the_resolver() {
         }]
     );
     // Headers seen twice do nothing more.
-    assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Continue);
+    assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Continue);
 }
 
 #[tokio::test]
@@ -165,21 +166,20 @@ async fn tenants_reach_only_their_own_namespace() {
 }
 
 #[tokio::test]
-async fn unknown_routes_and_body_routes_are_404_without_a_resolve() {
+async fn unknown_routes_are_404_without_a_resolve() {
     let rig = rig();
     for (method, path) in [
         ("GET", "/v2/namespaces/orders/nope"),
-        ("POST", "/v2/namespaces/orders"),
-        ("POST", "/v2/namespaces/orders/async"),
+        ("PUT", "/v2/namespaces/orders"),
     ] {
         let mut a = FakeActions::request(method, path, &[("x-tenant", "acme")]);
         let mut f = rig.brain.filter();
-        assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Stop);
+        assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Stop);
         assert_eq!(replied(&a), Some(404), "{method} {path}");
         assert!(a.local_reply.unwrap().body.contains("route_not_supported"));
     }
     let mut a = FakeActions::default();
-    rig.brain.filter().on_request_headers(&mut a);
+    rig.brain.filter().on_request_headers(&mut a, false);
     assert_eq!(replied(&a), Some(404));
     assert_eq!(
         a.metrics,
@@ -204,7 +204,7 @@ async fn a_refusal_is_403_and_cached_and_an_outage_is_503() {
     assert_eq!(a.continued, 0);
     let mut again = query("refuse-x");
     let mut f = rig.brain.filter();
-    assert_eq!(f.on_request_headers(&mut again), HeadersStatus::Stop);
+    assert_eq!(f.on_request_headers(&mut again, false), HeadersStatus::Stop);
     assert_eq!(replied(&again), Some(403));
     assert_eq!(rig.resolver.calls(), 2, "the refusal was cached");
 
@@ -224,7 +224,7 @@ async fn a_resolve_that_never_answers_is_503() {
     let rig = rig();
     let mut a = query("acme");
     let mut f = rig.brain.filter();
-    f.on_request_headers(&mut a);
+    f.on_request_headers(&mut a, false);
     rig.spawner.drop_all();
     // The dropped task still wakes the stream, as Envoy would run it.
     assert_eq!(a.resumes(), 1);
@@ -237,13 +237,13 @@ async fn a_stream_gone_mid_resolve_is_not_resumed_and_the_answer_is_kept() {
     let rig = rig();
     let mut a = query("acme");
     let mut f = rig.brain.filter();
-    f.on_request_headers(&mut a);
+    f.on_request_headers(&mut a, false);
     drop(f);
     rig.spawner.run().await;
     assert_eq!(a.resumes(), 0);
     let mut next = query("acme");
     assert_eq!(
-        rig.brain.filter().on_request_headers(&mut next),
+        rig.brain.filter().on_request_headers(&mut next, false),
         HeadersStatus::Continue
     );
 }
@@ -259,7 +259,7 @@ async fn a_stale_grant_serves_now_and_refreshes_in_the_background() {
     rig.clock.advance(Duration::from_secs(11));
     let mut a = query("acme");
     let mut f = rig.brain.filter();
-    assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Continue);
+    assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Continue);
     assert_eq!(
         a.metrics,
         [Metric::Request {

@@ -157,24 +157,33 @@ const fn body_status(s: BodyStatus) -> ReqBody {
         BodyStatus::Continue => ReqBody::Continue,
         BodyStatus::Buffer => ReqBody::StopIterationAndBuffer,
         BodyStatus::Watermark => ReqBody::StopIterationAndWatermark,
+        BodyStatus::Stop => ReqBody::StopIterationNoBuffer,
     }
 }
 
 impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
-    fn on_request_headers(&mut self, envoy: &mut EHF, _end_of_stream: bool) -> ReqHeaders {
+    fn on_request_headers(&mut self, envoy: &mut EHF, end_of_stream: bool) -> ReqHeaders {
         let mut a = Actions {
             envoy,
             metrics: &self.shared.metrics,
         };
-        headers_status(self.filter.on_request_headers(&mut a))
+        headers_status(self.filter.on_request_headers(&mut a, end_of_stream))
     }
 
-    fn on_request_body(&mut self, _envoy: &mut EHF, _end_of_stream: bool) -> ReqBody {
-        body_status(self.filter.on_request_body())
+    fn on_request_body(&mut self, envoy: &mut EHF, end_of_stream: bool) -> ReqBody {
+        let mut a = Actions {
+            envoy,
+            metrics: &self.shared.metrics,
+        };
+        body_status(self.filter.on_request_body(&mut a, end_of_stream))
     }
 
-    fn on_request_trailers(&mut self, _envoy: &mut EHF) -> ReqTrailers {
-        match self.filter.on_request_trailers() {
+    fn on_request_trailers(&mut self, envoy: &mut EHF) -> ReqTrailers {
+        let mut a = Actions {
+            envoy,
+            metrics: &self.shared.metrics,
+        };
+        match self.filter.on_request_trailers(&mut a) {
             HeadersStatus::Continue => ReqTrailers::Continue,
             HeadersStatus::Stop => ReqTrailers::StopIteration,
         }
@@ -211,6 +220,7 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
             BodyStatus::Continue => RespBody::Continue,
             BodyStatus::Buffer => RespBody::StopIterationAndBuffer,
             BodyStatus::Watermark => RespBody::StopIterationAndWatermark,
+            BodyStatus::Stop => RespBody::StopIterationNoBuffer,
         }
     }
 

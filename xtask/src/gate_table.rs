@@ -3,8 +3,8 @@
 
 use super::Check;
 use crate::budgets::{
-    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS,
-    WRITE_INSERT_INSTRUCTIONS_1KIB, WRITE_SCAN_INSTRUCTIONS_PER_KIB,
+    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, CMEK_WRITE_ADDED_P50_US, FUZZ_GATE_SECONDS,
+    QUERY_HIT_INSTRUCTIONS, WRITE_INSERT_INSTRUCTIONS_1KIB, WRITE_SCAN_INSTRUCTIONS_PER_KIB,
     WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
 };
 
@@ -117,6 +117,34 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::ThreeLeg {
                 p50_us: CACHE_HIT_ADDED_P50_US,
                 p99_us: CACHE_HIT_ADDED_P99_US,
+            },
+        ],
+    ),
+    // P08: the scan budgets set in P04 still hold through the suspension
+    // change, the filter's write cases are recorded, the Docker tiers pass
+    // (prove mode is in `isolation`), and the write tier's CMEK record is
+    // judged after it is written.
+    (
+        "P08",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-filter", "tpx-json"]),
+            Check::Traced,
+            Check::Benches(&[
+                "filter_write_1kib_cmek",
+                "filter_write_1kib",
+                "filter_write_fixture",
+                "scan_copy_rewrite",
+            ]),
+            Check::BenchBudgets(&[
+                ("scan_vectors_per_kib", WRITE_SCAN_INSTRUCTIONS_PER_KIB),
+                ("scan_text_per_kib", WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB),
+                ("scan_body_1kib_insert", WRITE_INSERT_INSTRUCTIONS_1KIB),
+                ("filter_query_hit", QUERY_HIT_INSTRUCTIONS),
+            ]),
+            Check::E2e(&["write", "isolation"]),
+            Check::CmekWrite {
+                p50_us: CMEK_WRITE_ADDED_P50_US,
             },
         ],
     ),

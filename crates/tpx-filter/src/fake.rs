@@ -8,10 +8,11 @@ use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use tpx_core::Resolver;
 use tpx_route::LocalReply;
 
-use crate::RequestHeaders;
-use crate::actions::{EnvoyActions, Metric, Resume, Spawn, Task};
+use crate::actions::{BodyPart, BodyStatus, EnvoyActions, Metric, Resume, Spawn, Task};
+use crate::{Filter, RequestHeaders};
 
 /// One stream's worth of Envoy state, mutated the way Envoy would.
 ///
@@ -43,6 +44,14 @@ pub struct FakeActions {
     /// callback, so the reply must be the callback's last call; a test
     /// asserts this stays empty.
     pub after_reply: Vec<&'static str>,
+    /// The current body event's slices.
+    pub received: Vec<Vec<u8>>,
+    /// The request body held by earlier `Buffer` or `Watermark` returns.
+    pub buffered: Vec<Vec<u8>>,
+    /// The request body Envoy has sent upstream.
+    pub forwarded: Vec<u8>,
+    /// How often the filter replaced a request body part.
+    pub replaced: usize,
 }
 
 impl FakeActions {
@@ -99,6 +108,42 @@ impl FakeActions {
     pub fn resumes(&self) -> usize {
         self.resumed.load(Ordering::SeqCst)
     }
+
+    /// Play one request body event through `f` the way Envoy does: the
+    /// event's `slices` are the received body; `Continue` sends what was
+    /// held and the event upstream, `Buffer` and `Watermark` hold the event,
+    /// `Stop` drops it.
+    pub fn body<R: Resolver + 'static>(
+        &mut self,
+        f: &mut Filter<R>,
+        slices: &[&[u8]],
+        end_of_stream: bool,
+    ) -> BodyStatus {
+        self.received = slices.iter().map(|s| s.to_vec()).collect();
+        let status = f.on_request_body(self, end_of_stream);
+        let received = std::mem::take(&mut self.received);
+        match status {
+            BodyStatus::Continue => {
+                self.release();
+                self.forwarded.extend(received.concat());
+            }
+            BodyStatus::Buffer | BodyStatus::Watermark => self.buffered.extend(received),
+            BodyStatus::Stop => {}
+        }
+        status
+    }
+
+    fn release(&mut self) {
+        self.forwarded.extend(self.buffered.concat());
+        self.buffered.clear();
+    }
+
+    fn part(&mut self, part: BodyPart) -> &mut Vec<Vec<u8>> {
+        match part {
+            BodyPart::Received => &mut self.received,
+            BodyPart::Buffered => &mut self.buffered,
+        }
+    }
 }
 
 struct FakeResume(Arc<AtomicUsize>);
@@ -144,6 +189,7 @@ impl EnvoyActions for FakeActions {
     fn continue_decoding(&mut self) {
         self.mark("continue_decoding");
         self.continued += 1;
+        self.release();
     }
 
     fn resumer(&mut self) -> Box<dyn Resume> {
@@ -183,6 +229,22 @@ impl EnvoyActions for FakeActions {
         self.mark("metric");
         self.metrics.push(metric);
     }
+
+    fn with_request_body(&mut self, part: BodyPart, f: &mut dyn FnMut(&[&[u8]])) {
+        self.mark("with_request_body");
+        let slices: Vec<&[u8]> = self.part(part).iter().map(Vec::as_slice).collect();
+        f(&slices);
+    }
+
+    fn replace_request_body(&mut self, part: BodyPart, body: &[u8]) {
+        self.mark("replace_request_body");
+        self.replaced += 1;
+        let p = self.part(part);
+        p.clear();
+        if !body.is_empty() {
+            p.push(body.to_vec());
+        }
+    }
 }
 
 impl fmt::Debug for FakeActions {
@@ -198,6 +260,7 @@ impl fmt::Debug for FakeActions {
             )
             .field("local_reply", &self.local_reply.map(|r| r.status))
             .field("continued", &self.continued)
+            .field("forwarded", &self.forwarded.len())
             .field("after_reply", &self.after_reply)
             .finish_non_exhaustive()
     }
@@ -280,61 +343,5 @@ impl fmt::Debug for FakeSpawner {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tpx_core::ErrorCode;
-
-    #[test]
-    fn header_edits_behave_like_a_header_map() {
-        let mut a = FakeActions::request("GET", "/x", &[("x-a", "1")]);
-        a.set_request_header("x-a", b"2");
-        assert_eq!(a.header("x-a"), Some("2"));
-        a.remove_request_header("x-a");
-        assert_eq!(a.header("x-a"), None);
-        assert_eq!(a.request_headers().get_str(":path"), Some("/x"));
-        assert_eq!(a.header_reads.load(Ordering::SeqCst), 1);
-        a.set_filter_state("k", b"v");
-        a.clear_route_cache();
-        a.continue_decoding();
-        a.send_local_reply(tpx_route::local_reply(ErrorCode::RouteNotSupported));
-        let d = format!("{a:?}");
-        assert!(d.contains("404") && !d.contains("\"v\""), "{d}");
-    }
-
-    #[test]
-    fn responses_and_bodies() {
-        let mut a = FakeActions::default();
-        assert_eq!(a.response_status(), None);
-        a.respond(200, &[("content-type", "application/json")], b"{}");
-        assert_eq!(a.response_status(), Some(200));
-        assert_eq!(
-            a.response_header("content-type"),
-            Some(b"application/json".to_vec())
-        );
-        a.set_response_header("x", b"1");
-        assert_eq!(a.response_header_str("x"), Some("1"));
-        a.remove_response_header("x");
-        assert_eq!(a.response_header("x"), None);
-        assert_eq!(a.take_response_body(), b"{}");
-        a.append_response_body(b"[]");
-        assert_eq!(a.response_body, b"[]");
-        a.metric(Metric::ResolverLatency(std::time::Duration::ZERO));
-        assert_eq!(a.metrics.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn resumers_count_and_spawned_tasks_wait_for_run() {
-        let mut a = FakeActions::default();
-        let r = a.resumer();
-        let s = FakeSpawner::new();
-        s.spawn(Box::pin(async move { r.resume() }));
-        assert_eq!(s.pending(), 1);
-        assert_eq!(a.resumes(), 0);
-        assert_eq!(s.run().await, 1);
-        assert_eq!(a.resumes(), 1);
-        s.spawn(Box::pin(async {}));
-        s.drop_all();
-        assert_eq!(s.pending(), 0);
-        assert!(format!("{s:?}").contains("pending"));
-    }
-}
+#[path = "fake_tests.rs"]
+mod tests;

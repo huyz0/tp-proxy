@@ -27,7 +27,8 @@ pub struct FilterConfig {
     /// For each `secret_ref` a grant may name, the file Envoy mounts holding
     /// that turbopuffer key.
     pub credential_files: BTreeMap<String, String>,
-    /// The encryption context field name injected into writes (P08).
+    /// The name of the encryption context field in the member injected into
+    /// writes (ADR 0008), until turbopuffer publishes its own.
     pub context_field: String,
     /// Add `x-tpx-decision` (route, cache result, region) to responses.
     pub decision_header: bool,
@@ -70,14 +71,20 @@ fn is_header_name(s: &str) -> bool {
         })
 }
 
+/// A context field name the injected member can hold: no escaping needed,
+/// and not one of the member's own fields.
+fn is_context_field(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && s != "mode" && s != "key_name"
+}
+
 impl FilterConfig {
     /// Parse and check `bytes`. Empty input means every default.
     ///
     /// # Errors
     ///
     /// [`ConfigError`] for bad JSON, an unknown field, a zero deadline,
-    /// capacity, TTL cap or thread count, or a credential header that is not
-    /// a lowercase header name.
+    /// capacity, TTL cap or thread count, a credential header that is not a
+    /// lowercase header name, or a context field the member cannot hold.
     pub fn parse(bytes: &[u8]) -> Result<Self, ConfigError> {
         let config: Self = if bytes.iter().all(u8::is_ascii_whitespace) {
             Self::default()
@@ -103,6 +110,11 @@ impl FilterConfig {
         if config.resolver_socket.is_empty() || config.context_field.is_empty() {
             return Err(ConfigError::Invalid(
                 "resolver_socket and context_field must not be empty",
+            ));
+        }
+        if !is_context_field(&config.context_field) {
+            return Err(ConfigError::Invalid(
+                "context_field must be ASCII letters, digits or `_`, and not `mode` or `key_name`",
             ));
         }
         Ok(config)
@@ -134,6 +146,7 @@ impl FilterConfig {
             strip,
             credentials,
             decision_header: self.decision_header,
+            context_field: self.context_field.as_str().into(),
         }
     }
 }
@@ -148,6 +161,8 @@ pub struct Settings {
     pub credentials: HashMap<String, SecretString>,
     /// Add `x-tpx-decision` to responses.
     pub decision_header: bool,
+    /// The encryption context field name, checked at load.
+    pub context_field: Box<str>,
 }
 
 #[cfg(test)]
@@ -161,6 +176,10 @@ mod tests {
         assert_eq!(c.resolver_deadline(), Duration::from_millis(50));
         assert_eq!(c.cache_ttl_cap(), Duration::from_mins(5));
         assert_eq!(c.runtime_threads, 1);
+        let s = c.settings(HashMap::new());
+        assert_eq!(&*s.context_field, "encryption_context");
+        let c = FilterConfig::parse(br#"{"context_field":"Context_2"}"#).unwrap();
+        assert_eq!(&*c.settings(HashMap::new()).context_field, "Context_2");
     }
 
     #[test]
@@ -190,6 +209,11 @@ mod tests {
             (br#"{"credential_headers":["X-Key"]}"#, "lowercase"),
             (br#"{"credential_headers":[""]}"#, "lowercase"),
             (br#"{"resolver_socket":""}"#, "must not be empty"),
+            (br#"{"context_field":""}"#, "must not be empty"),
+            (br#"{"context_field":"key_name"}"#, "context_field"),
+            (br#"{"context_field":"mode"}"#, "context_field"),
+            (br#"{"context_field":"a\"b"}"#, "context_field"),
+            (br#"{"context_field":"a-b"}"#, "context_field"),
         ];
         for (input, want) in bad {
             let err = FilterConfig::parse(input).unwrap_err().to_string();

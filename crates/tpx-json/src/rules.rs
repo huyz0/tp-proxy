@@ -33,11 +33,37 @@ impl Rules {
 
     /// The rules for turbopuffer's write routes: the proxy owns
     /// `encryption`, and copy and branch sources are mapped to the tenant.
+    /// An async copy can also arrive as a write (`Prefer: respond-async`),
+    /// so its spellings are covered too: `source_namespace` is mapped and
+    /// `dest_encryption` and a top-level `source_api_key` are refused.
     #[must_use]
     pub fn turbopuffer_write() -> Self {
         Self::new(
-            &["encryption"],
-            &["copy_from_namespace", "branch_from_namespace"],
+            &["encryption", "dest_encryption", "source_api_key"],
+            &[
+                "copy_from_namespace",
+                "branch_from_namespace",
+                "source_namespace",
+            ],
+        )
+    }
+
+    /// The rules for async copy (`POST /v2/namespaces/{ns}/async`), whose
+    /// body is a `CopyFromNamespaceRequest`: the source is the top-level
+    /// `source_namespace`, and the destination's key is `dest_encryption`,
+    /// which the proxy owns. A top-level `source_api_key` cannot be removed
+    /// once its key has been forwarded, so it is refused instead. The write
+    /// route's source keys are mapped here too, so no spelling of a source
+    /// reaches upstream unmapped.
+    #[must_use]
+    pub fn turbopuffer_async_copy() -> Self {
+        Self::new(
+            &["dest_encryption", "encryption", "source_api_key"],
+            &[
+                "source_namespace",
+                "copy_from_namespace",
+                "branch_from_namespace",
+            ],
         )
     }
 
@@ -60,6 +86,13 @@ pub trait SourceMap {
         key: &str,
         logical: LogicalNamespaceRef<'_>,
     ) -> Option<PhysicalNamespace>;
+
+    /// Asked after [`SourceMap::physical`] returned `None`: true when the
+    /// answer is not known yet rather than a refusal. The scanner then
+    /// suspends ([`crate::Output::suspended`]) and asks again when fed.
+    fn pending(&self) -> bool {
+        false
+    }
 }
 
 impl<F> SourceMap for F
@@ -99,5 +132,21 @@ mod tests {
         assert!(!r.rewrites("encryption"));
         let ns = LogicalNamespaceRef::parse("a").unwrap();
         assert_eq!(NoSources.physical("copy_from_namespace", ns), None);
+    }
+
+    #[test]
+    fn async_copy_rules_own_the_destination_key_and_map_the_source() {
+        let r = Rules::turbopuffer_async_copy();
+        for k in ["dest_encryption", "encryption", "source_api_key"] {
+            assert_eq!(r.forbidden(k), Some(k));
+        }
+        for k in [
+            "source_namespace",
+            "copy_from_namespace",
+            "branch_from_namespace",
+        ] {
+            assert!(r.rewrites(k), "{k}");
+        }
+        assert_eq!(r.forbidden("source_region"), None);
     }
 }

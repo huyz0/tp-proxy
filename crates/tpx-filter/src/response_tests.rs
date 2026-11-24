@@ -161,11 +161,11 @@ async fn trailers_hold_a_resolving_request_and_end_a_buffered_list() {
     let rig = rig();
     let mut a = query("acme");
     let mut f = rig.brain.filter();
-    assert_eq!(f.on_request_headers(&mut a), HeadersStatus::Stop);
-    assert_eq!(f.on_request_trailers(), HeadersStatus::Stop);
+    assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Stop);
+    assert_eq!(f.on_request_trailers(&mut a), HeadersStatus::Stop);
     rig.spawner.run().await;
     f.on_scheduled(&mut a);
-    assert_eq!(f.on_request_trailers(), HeadersStatus::Continue);
+    assert_eq!(f.on_request_trailers(&mut a), HeadersStatus::Continue);
     // Upstream ends a list body with trailers rather than end_of_stream.
     let mut a = FakeActions::request("GET", "/v1/namespaces", &[("x-tenant", "acme")]);
     let mut f = send(&rig, &mut a).await;

@@ -1,7 +1,7 @@
 //! `EnvoyActions` over the SDK's per-stream filter handle.
 
 use envoy_proxy_dynamic_modules_rust_sdk::{EnvoyHttpFilter, EnvoyHttpFilterScheduler};
-use tpx_filter::{EnvoyActions, Metric, RequestHeaders, Resume};
+use tpx_filter::{BodyPart, EnvoyActions, Metric, RequestHeaders, Resume};
 use tpx_route::LocalReply;
 
 use crate::metrics::Metrics;
@@ -120,5 +120,43 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
 
     fn metric(&mut self, metric: Metric) {
         self.metrics.record(self.envoy, metric);
+    }
+
+    fn with_request_body(&mut self, part: BodyPart, f: &mut dyn FnMut(&[&[u8]])) {
+        let buffers = match part {
+            BodyPart::Received => self.envoy.get_received_request_body(),
+            BodyPart::Buffered => self.envoy.get_buffered_request_body(),
+        }
+        .unwrap_or_default();
+        // An event is a few slices: view them from the stack, and allocate
+        // only for a long chain.
+        const INLINE: usize = 8;
+        if buffers.len() <= INLINE {
+            let mut inline: [&[u8]; INLINE] = [&[]; INLINE];
+            for (slot, b) in inline.iter_mut().zip(&buffers) {
+                *slot = b.as_slice();
+            }
+            f(&inline[..buffers.len()]);
+        } else {
+            let slices: Vec<&[u8]> = buffers.iter().map(|b| b.as_slice()).collect();
+            f(&slices);
+        }
+    }
+
+    fn replace_request_body(&mut self, part: BodyPart, body: &[u8]) {
+        // The SDK drains from the front and appends at the back, so a
+        // changed event is replaced whole (ADR 0017).
+        match part {
+            BodyPart::Received => {
+                let n = self.envoy.get_received_request_body_size();
+                self.envoy.drain_received_request_body(n);
+                self.envoy.append_received_request_body(body);
+            }
+            BodyPart::Buffered => {
+                let n = self.envoy.get_buffered_request_body_size();
+                self.envoy.drain_buffered_request_body(n);
+                self.envoy.append_buffered_request_body(body);
+            }
+        }
     }
 }
