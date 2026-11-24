@@ -5,11 +5,13 @@ mod arch;
 mod budgets;
 mod ci;
 mod crypto;
+mod gates;
 mod metadata;
 mod proc;
 mod sansio;
 mod secrets;
 mod tests_kept;
+mod trace;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -20,6 +22,7 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
   ci                  every per-commit check, in order
+  gate <phase>        the phase's completion gate, e.g. `gate P00`
   check-crate <name>  fmt, clippy and tests for one crate
   fmt | clippy | test | doc
   budgets             source file size budget, and every threshold
@@ -29,6 +32,8 @@ usage: cargo xtask <command>
   secrets             no expose() result reaches a formatting macro
   tests-kept [--base <rev>] [--staged <message-file>]
                       no test disappears without a `Removes-test:` line
+  trace               every acceptance id in docs/specs has a test
+  skills | adrs       skill frontmatter and ADR structure
 ";
 
 fn main() -> ExitCode {
@@ -50,6 +55,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
             print!("{USAGE}");
             Ok(())
         }
+        ["gate", phase] => gates::run(root, phase, &run_ci),
         ["check-crate", krate] => ci::check_crate(root, krate),
         ["fmt"] => ci::fmt(root, None),
         ["clippy"] => ci::clippy(root, None),
@@ -60,6 +66,9 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["crypto-free"] => crypto::check(root),
         ["sans-io"] => sansio::check(root),
         ["secrets"] => secrets::check(root),
+        ["trace"] => trace::check(root),
+        ["skills"] => gates::skills(root, &[]),
+        ["adrs"] => gates::adrs(root, 0),
         ["tests-kept"] => tests_kept_default(root),
         ["tests-kept", "--staged", message] => tests_kept_staged(root, message),
         ["tests-kept", "--base", base] => {
@@ -78,6 +87,9 @@ fn run_ci(root: &Path) -> Outcome {
     crypto::check(root)?;
     secrets::check(root)?;
     tests_kept_default(root)?;
+    trace::check(root)?;
+    gates::skills(root, &[])?;
+    gates::adrs(root, 0)?;
     ci::clippy(root, None)?;
     ci::test(root, None)?;
     ci::doc(root)?;
