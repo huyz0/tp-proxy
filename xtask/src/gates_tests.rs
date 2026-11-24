@@ -171,3 +171,56 @@ fn skill_frontmatter_rules() {
             .contains("angle")
     );
 }
+
+#[test]
+fn p05_gate_needs_a_frozen_proto_coverage_and_integration_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let proto = "proto/tpx/resolver/v1/resolver.proto";
+    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("resolver.proto"), "{err}");
+    write(
+        d,
+        proto,
+        "// FROZEN: tpx.resolver.v1\nsyntax = \"proto3\";\n",
+    );
+    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("field number is never reused"), "{err}");
+    // The rules must come before `syntax`, not anywhere in the file.
+    let rules = "// field number is never reused\n// zero value of every field is the safe default\n// is a new package\n";
+    write(
+        d,
+        proto,
+        &format!("// FROZEN: v1\nsyntax = \"proto3\";\n{rules}"),
+    );
+    assert!(run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).is_err());
+    write(
+        d,
+        proto,
+        &format!("// FROZEN: v1\n{rules}syntax = \"proto3\";\n"),
+    );
+    let err = run(d, "P05", &|_| Ok(()), &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("P05-ACN"), "{err}");
+    write(d, "docs/specs/P05-x/spec.md", "- **P05-AC1** Given x.\n");
+    write(
+        d,
+        "crates/tpx-resolver/src/lib.rs",
+        "/// P05-AC1\n#[test]\nfn x() {}\n",
+    );
+    let covered = std::cell::RefCell::new(Vec::new());
+    let cov = |_: &Path, c: &str| {
+        covered.borrow_mut().push(c.to_owned());
+        Ok(())
+    };
+    // No workspace here, so the integration step's cargo run fails, and the
+    // gate with it: it cannot pass without running them.
+    let err = run(d, "P05", &|_| Ok(()), &cov).unwrap_err();
+    assert!(err.contains("--features integration"), "{err}");
+    assert_eq!(*covered.borrow(), ["tpx-resolver"]);
+}
+
+#[test]
+fn the_real_proto_is_frozen() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    frozen_proto(&root, "proto/tpx/resolver/v1/resolver.proto").unwrap();
+}

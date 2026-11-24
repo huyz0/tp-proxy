@@ -38,8 +38,8 @@ the commit that adds its test; until then it is marked pending.
 
 - **P05-AC1** Given a response with an empty `key_headers`, when decoded, then it is rejected as `invalid_grant`.
 - **P05-AC2** Given `PERMISSION_DENIED`, when mapped, then refused; given `DEADLINE_EXCEEDED` or `UNAVAILABLE`, then unavailable.
-- P05-AC3 (pending, P05.6) Given a resolver that sleeps 200 ms and a 50 ms deadline, when called, then unavailable within 60 ms.
-- P05-AC4 (pending, P05.6) Given the resolver socket absent at startup, when the client starts, then it starts, calls fail as unavailable, and succeed once the socket appears.
+- **P05-AC3** Given a resolver that sleeps 200 ms and a 50 ms deadline, when called, then unavailable within 60 ms.
+- **P05-AC4** Given the resolver socket absent at startup, when the client starts, then it starts, calls fail as unavailable, and succeed once the socket appears.
 - **P05-AC5** Given an `api_key` credential, when the grant is formatted for a log, then the key does not appear.
 - **P05-AC6** Given `x-tenant: nokms-acme`, when the mock resolves, then the grant has no `kms`; given `noctx-acme`, then a key and an empty context.
 
@@ -86,3 +86,10 @@ the commit that adds its test; until then it is marked pending.
   tier 1 drives both its gRPC and HTTP sides over in-memory duplex streams.
   The binary tests bind only a Unix socket in a temporary directory and use a
   TEST-NET address for the side port, so no tier 1 test opens a TCP port.
+- **The integration tests live in `tpx-mock-resolver`**, which already
+  depends on the client, rather than making `tpx-resolver` dev-depend on the
+  crate that depends on it. Each test runs the mock on its own runtime, so
+  dropping it closes every connection, as a resolver process exiting would.
+- **The gate row** runs `ci`, checks the proto's frozen header comes before
+  `syntax`, traces the criteria, holds `tpx-resolver` at its coverage floor,
+  and runs `cargo test -p tpx-mock-resolver --features integration`.

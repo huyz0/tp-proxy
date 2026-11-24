@@ -26,6 +26,11 @@ pub enum Check {
     /// These ADRs (by number) are `Status: Accepted` and each records a
     /// `Measured result`, for phases that decide by experiment (P01).
     Measured(&'static [&'static str]),
+    /// This proto file carries the frozen-contract header (ADR 0020).
+    FrozenProto(&'static str),
+    /// `cargo test -p <crate> --features integration` for each crate: tests
+    /// that bind real sockets and read the wall clock, kept out of tier 1.
+    Integration(&'static [&'static str]),
 }
 
 /// The gate table.
@@ -66,6 +71,18 @@ pub const GATES: &[(&str, &[Check])] = &[
             ]),
         ],
     ),
+    // The integration tests live in the mock's crate, which depends on the
+    // client; they drive the real client against the real mock.
+    (
+        "P05",
+        &[
+            Check::Ci,
+            Check::FrozenProto("proto/tpx/resolver/v1/resolver.proto"),
+            Check::Traced,
+            Check::Coverage(&["tpx-resolver"]),
+            Check::Integration(&["tpx-mock-resolver"]),
+        ],
+    ),
 ];
 
 /// Run the gate for `phase`.
@@ -93,6 +110,17 @@ pub fn run(
             Check::Skills(required) => skills(root, required)?,
             Check::Benches(cases) => crate::bench::recorded(root, cases)?,
             Check::Measured(numbers) => measured(root, numbers)?,
+            Check::FrozenProto(path) => frozen_proto(root, path)?,
+            Check::Integration(crates) => {
+                for c in *crates {
+                    crate::proc::run(
+                        root,
+                        "cargo",
+                        &["test", "-p", c, "--features", "integration"],
+                        &[],
+                    )?;
+                }
+            }
         }
     }
     println!("\nxtask: gate {phase} passed");
@@ -108,6 +136,34 @@ fn traced(root: &Path, phase: &str) -> Outcome {
         ));
     }
     trace::check(root)
+}
+
+/// The lines a frozen proto's header must hold (ADR 0020).
+pub const FROZEN_HEADER: &[&str] = &[
+    "// FROZEN: ",
+    "field number is never reused",
+    "zero value of every field is the safe default",
+    "is a new package",
+];
+
+/// `path` exists and opens with the frozen header before `syntax`.
+pub fn frozen_proto(root: &Path, path: &str) -> Outcome {
+    let text = read(&root.join(path))?;
+    let header = text.split("syntax =").next().unwrap_or_default();
+    let missing: Vec<&str> = FROZEN_HEADER
+        .iter()
+        .copied()
+        .filter(|l| !header.contains(l))
+        .collect();
+    if missing.is_empty() {
+        println!("frozen-proto: {path} carries the frozen header");
+        Ok(())
+    } else {
+        Err(format!(
+            "frozen-proto: {path} lacks, before `syntax =`: {}",
+            missing.join("; ")
+        ))
+    }
 }
 
 /// Every ADR file in `docs/decisions`, sorted.

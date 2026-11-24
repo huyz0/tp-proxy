@@ -9,6 +9,6 @@ One task, one commit, every commit green.
 | P05.3 | UDS client, deadline, status mapping, background reconnect | done |
 | P05.4 | Mock resolver binary and call counter | done |
 | P05.5 | `FakeResolver` | done |
-| P05.6 | Integration tests over a real socket (feature `integration`), the P05 gate row | not started |
+| P05.6 | Integration tests over a real socket (feature `integration`), the P05 gate row | done |
 
 The spec, contracts and test plan land with P05.1.
