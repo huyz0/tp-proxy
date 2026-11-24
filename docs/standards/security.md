@@ -28,6 +28,11 @@ Secrets are the upstream turbopuffer API key, client credentials, resolver
 - A client-supplied `encryption` field is refused for every grant case (ADR
   0008). The proxy chooses the key, never the client.
 - The upstream credential never reaches the mirror leg or Kafka (ADR 0012).
+- `List` is scoped by the tenant's `list_prefix`, so no tenant's prefix may be
+  a prefix of another's (with `acme` and `acme2`, `acme` would list `acme2`'s
+  namespaces). Resolvers end every prefix with a delimiter no tenant id
+  contains, such as `__`. A grant whose physical namespace does not start with
+  its prefix is refused at decode (`Grant::validate`).
 
 Each property gets an e2e test and a prove-mode run that breaks it on purpose
 and must see the test fail.

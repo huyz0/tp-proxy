@@ -21,6 +21,8 @@ pub enum Check {
     Adrs(usize),
     /// These skills exist and every skill has valid frontmatter.
     Skills(&'static [&'static str]),
+    /// `cargo xtask bench` has recorded a count for each of these cases.
+    Benches(&'static [&'static str]),
     /// These ADRs (by number) are `Status: Accepted` and each records a
     /// `Measured result`, for phases that decide by experiment (P01).
     Measured(&'static [&'static str]),
@@ -62,6 +64,22 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::Traced,
         ],
     ),
+    (
+        "P03",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-core", "tpx-route"]),
+            Check::Traced,
+            Check::Benches(&[
+                "classify_query",
+                "classify_poll_operation",
+                "classify_list",
+                "classify_unknown",
+                "rewrite_query",
+                "rewrite_list",
+            ]),
+        ],
+    ),
 ];
 
 /// Run the gate for `phase`.
@@ -88,6 +106,7 @@ pub fn run(
             Check::Traced => traced(root, phase)?,
             Check::Adrs(n) => adrs(root, *n)?,
             Check::Skills(required) => skills(root, required)?,
+            Check::Benches(cases) => crate::bench::recorded(root, cases)?,
             Check::Measured(numbers) => measured(root, numbers)?,
             Check::E2e(tiers) => {
                 for t in *tiers {

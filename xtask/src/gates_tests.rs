@@ -1,3 +1,5 @@
+//! Tests for `gates.rs`, kept apart to hold both files under the size budget.
+
 use super::*;
 use crate::proc::testutil::write;
 
@@ -59,6 +61,39 @@ fn p00_gate_runs_every_check_and_stops_at_the_first_failure() {
         );
     }
     run(d, "P00", &|_| Ok(()), &|_, _| Ok(()), &|_, _| Ok(())).unwrap();
+}
+
+#[test]
+fn p03_gate_needs_coverage_trace_and_recorded_benches() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let covered = std::cell::RefCell::new(Vec::new());
+    let cov = |_: &Path, c: &str| {
+        covered.borrow_mut().push(c.to_owned());
+        Ok(())
+    };
+    write(d, "docs/specs/P03-x/spec.md", "- **P03-AC1** Given x.\n");
+    write(
+        d,
+        "crates/tpx-route/src/lib.rs",
+        "/// P03-AC1\n#[test]\nfn x() {}\n",
+    );
+    let err = run(d, "P03", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap_err();
+    assert!(err.contains("instructions.json is missing"), "{err}");
+    assert_eq!(*covered.borrow(), ["tpx-core", "tpx-route"]);
+    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P03") else {
+        panic!("P03 has a gate row")
+    };
+    let Check::Benches(cases) = checks[3] else {
+        panic!("P03's fourth check is the bench record")
+    };
+    let counts = cases.iter().map(|c| ((*c).to_owned(), 1)).collect();
+    write(
+        d,
+        crate::bench::RECORD,
+        &crate::bench::record(&counts, "v", "r"),
+    );
+    run(d, "P03", &|_| Ok(()), &cov, &|_, _| Ok(())).unwrap();
 }
 
 #[test]
