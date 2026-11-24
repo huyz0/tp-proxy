@@ -1,5 +1,0 @@
-#!/usr/bin/env sh
-# Subject names a plan task, Co-Authored-By trailer present, and any removed
-# test is named on a Removes-test: line. All of it lives in xtask.
-set -eu
-exec cargo xtask commit-msg "$1"

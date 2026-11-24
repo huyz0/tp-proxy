@@ -1,3 +1,0 @@
-# Build context for deploy/docker/*.Dockerfile: sources only.
-**/target
-.git

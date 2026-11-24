@@ -1,8 +1,0 @@
-/target
-**/target
-**/*.rs.bk
-*.swp
-.DS_Store
-.env
-*.profraw
-lcov.info
