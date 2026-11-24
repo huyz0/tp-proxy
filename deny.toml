@@ -24,6 +24,12 @@ allow = [
     "MIT-0",
 ]
 confidence-threshold = 0.93
+# Mozilla's CA bundle as data, reached through the bridge's S3 and GCS
+# clients (reqwest's platform verifier). CDLA-Permissive-2.0 is a permissive
+# data licence; it is allowed for this crate only.
+exceptions = [
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
 
 [licenses.private]
 # Workspace crates are `publish = false` and carry the repository's licence.

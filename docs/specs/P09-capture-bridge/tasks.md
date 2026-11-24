@@ -7,7 +7,7 @@ One task, one commit, every commit green.
 | P09.1 | Record envelope type and header encoding, golden tests; the `Producer` seam and `InMemoryProducer` | done |
 | P09.2 | Join table with fakes: 2xx publish, non-2xx drop, timeout dead-letter, order per namespace | done |
 | P09.3 | Spool with crash-recovery tests | done |
-| P09.4 | `rdkafka` producer and claim-check store | todo |
+| P09.4 | `rdkafka` producer and claim-check store | done |
 | P09.5 | HTTP and access-log receivers, the pipeline and the binary | todo |
 | P09.6 | Envoy capture config and e2e with Redpanda | todo |
 | P09.7 | Gap metrics, the capture latency record and the P09 gate | todo |

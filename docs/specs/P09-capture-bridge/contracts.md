@@ -141,8 +141,9 @@ The config file, with defaults:
 
 `claim_check` is `{"kind":"local","dir":...}`, `{"kind":"s3","bucket":...,"prefix":...}`
 or `{"kind":"gcs","bucket":...,"prefix":...}`; S3 and GCS take credentials
-from the environment, as their SDKs do. Object keys are
-`<prefix><physical-ns>/<request-id>`.
+from the environment, as their SDKs do. Objects are named by
+content, `<prefix><physical-ns>/<sha256 hex>`, so a retry rewrites the same
+object and the name carries nothing from the request.
 
 Admin port: `GET /metrics` (Prometheus text) and `GET /ready`.
 

@@ -11,12 +11,19 @@ publish.workspace = true
 [dependencies]
 bytes.workspace = true
 crc32fast = "1"
+# Kafka through librdkafka, built from its bundled source; no TLS or
+# compression features until a deployment needs them.
+rdkafka = { version = "0.40", default-features = false, features = ["tokio"] }
+# The claim-check store: the local filesystem, S3 and GCS behind one trait.
+object_store = { version = "0.14", default-features = false, features = ["fs", "aws", "gcp"] }
+sha2 = { workspace = true }
+futures-util = { version = "0.3", default-features = false }
 thiserror = "2"
 tpx-core.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 tpx-testkit.workspace = true
 proptest = { version = "1", default-features = false, features = ["std"] }
 
