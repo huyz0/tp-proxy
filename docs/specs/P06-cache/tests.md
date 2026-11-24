@@ -1,0 +1,16 @@
+# P06 test plan
+
+Everything is tier 1 and runs in `cargo xtask ci`. Time is a `FakeClock`;
+resolves go through `FakeResolver` (testkit) or a gated test resolver, under
+Tokio's paused clock where a resolve must wait. No socket, no real sleep.
+
+| Criterion | Test |
+| --- | --- |
+| P06-AC1 | pending |
+| P06-AC2 | pending |
+| P06-AC3 | `fingerprint::tests::p06_ac3_named_headers_change_the_fingerprint_and_others_do_not` |
+| P06-AC4 | pending |
+| P06-AC5 | pending |
+| P06-AC6 | pending |
+| P06-AC7 | pending |
+| P06-AC8 | pending |

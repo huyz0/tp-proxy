@@ -1,0 +1,78 @@
+# P06 spec: fingerprint and grant cache
+
+Source: [docs/plan/phases/P06-cache.md](../../plan/phases/P06-cache.md).
+Decisions: ADR 0005 (fingerprints), ADR 0006 (singleflight, SWR, bounds).
+
+## Problem
+
+A cache hit must cost microseconds and touch no I/O, so the filter (P07) can
+finish it on the Envoy worker. A miss must call the resolver once per key,
+however many requests wait on it, and a resolver outage must be invisible
+while a grant is within its stale window.
+
+## Scope
+
+In:
+
+- `tpx-cache`: fingerprints over the headers the resolver named, the
+  `key_headers` sets seen, sharded bounded maps with TTLs and eviction,
+  singleflight, stale-while-revalidate, the negative cache, invalidation,
+  counters, an allocation test for a hit, and a hit-path instruction bench.
+- The P06 gate row.
+
+Out:
+
+- Spawning refreshes and resolves on a runtime, and exporting the counters
+  (P07). The cache hands back a refresh ticket and a future; P07 runs them.
+- Consuming `WatchInvalidations` (P07 wires the stream to `invalidate`).
+
+## Acceptance criteria
+
+`xtask trace` runs on every commit, so each criterion is declared (bold id) in
+the commit that adds its test; until then it is marked pending.
+
+- P06-AC1 (pending) Given 1,000 concurrent lookups for one uncached key, when resolved through a counting `FakeResolver`, then exactly one resolve happens and all 1,000 get the grant.
+- P06-AC2 (pending) Given a leader whose future is dropped mid-resolve, when followers wait, then one becomes the next leader and none hangs.
+- **P06-AC3** Given two requests that differ only in a header named in `key_headers`, when looked up, then they get different fingerprints; differing only in an unnamed header, then the same.
+- P06-AC4 (pending) Given a grant past `fresh_until` but before `stale_until`, when looked up, then it is returned immediately and exactly one background refresh starts.
+- P06-AC5 (pending) Given the resolver unavailable and a stale grant, when looked up, then the stale grant is served; past `stale_until`, then unavailable.
+- P06-AC6 (pending) Given a refusal, when looked up again within 5 s, then refused without a resolve; given unavailability, then a resolve every time.
+- P06-AC7 (pending) Given a full cache, when a new entry arrives, then an old one is evicted and the new one is stored.
+- P06-AC8 (pending) Given a hit, when measured, then zero heap allocations.
+
+## Decisions made while building
+
+- **The route class is the namespace slot.** The plan hashes "the namespace,
+  the route class, and the key headers". A grant is per `(tenant, logical
+  namespace)` whatever the route, so the only class that changes the answer
+  is namespace versus `List`: the digest holds `1, len, name` for a namespace
+  route and `0` for `List`. Route-level restrictions belong in
+  `Permissions`, which every grant carries.
+- **The encoding is unambiguous.** A version tag, then every name and value
+  length prefixed; each value is tagged and the list is terminated, so an
+  absent header, one empty value, two values and their concatenation all
+  differ.
+- **Refusals carry no `key_headers`, so they are keyed by the union.** The
+  proto gives a refusal no header list (ADR 0020 is frozen), so the negative
+  cache and singleflight key on the namespace plus the values of every name
+  in every set seen so far. A resolver that keyed a refusal on a header
+  outside every set it ever named would already break positive caching, so
+  this adds no new trust. Before the first successful resolve the union is
+  empty: refusals are not cached then, since a key of the namespace alone
+  would let one bad request refuse every tenant.
+- **Followers trust only a transport failure.** Followers re-read the cache
+  after the leader finishes. If the leader's resolve failed as
+  `DeadlineExceeded` or `NotConnected`, which say nothing about the request,
+  followers return that error rather than each waiting out a deadline in
+  turn. Any other outcome is re-read or re-resolved.
+- **Fingerprints hard-expire.** `fingerprint_ttl` is bounded by credential
+  expiry (proto comment), so a fingerprint is never served past
+  `min(fingerprint_ttl, cap)`; only grants have a stale window.
+- **A zero TTL is not cached.** A grant or fingerprint TTL of zero is used
+  once and not stored.
+- **At most `MAX_KEY_SETS` (8) sets are remembered.** Each costs one digest
+  per lookup. A set past the bound is not remembered and its answers are not
+  cached under it.
+- **Eviction is exact LRU within a shard.** An insert into a full shard drops
+  dead slots first, then the least recently used. The scan is
+  `capacity / 64` slots and runs only on a miss's insert.

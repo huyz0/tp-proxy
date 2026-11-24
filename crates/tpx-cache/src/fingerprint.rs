@@ -1,0 +1,237 @@
+//! Fingerprints (ADR 0005) and the `key_headers` sets the cache has seen.
+//!
+//! A fingerprint is a SHA-256 over the request's namespace and, for each name
+//! in one `key_headers` set, that header's values. Every field is length
+//! prefixed and an absent header is a distinct marker, so no two different
+//! inputs share an encoding: `a: "bc"` and `ab: "c"` differ, and so do an
+//! absent header and an empty one.
+//!
+//! The namespace slot also carries the route class: a namespace route hashes
+//! `1, len, name`, and `List`, which names no namespace, hashes `0`.
+
+use sha2::{Digest, Sha256};
+use tpx_core::{Fingerprint, Header, KeyHeaders, LogicalNamespaceRef};
+
+/// Read access to a request's headers, by lowercased name. The filter
+/// implements it over Envoy's header map; [`Header`] slices implement it for
+/// tests and for the miss path, which holds the copied headers.
+pub trait HeaderSource {
+    /// Call `f` with each value of `name`, in the order the request holds
+    /// them. A header that is absent calls `f` zero times.
+    fn each_value(&self, name: &str, f: &mut dyn FnMut(&[u8]));
+}
+
+impl HeaderSource for [Header] {
+    fn each_value(&self, name: &str, f: &mut dyn FnMut(&[u8])) {
+        for h in self.iter().filter(|h| &*h.name == name) {
+            f(h.value.expose());
+        }
+    }
+}
+
+impl HeaderSource for Vec<Header> {
+    fn each_value(&self, name: &str, f: &mut dyn FnMut(&[u8])) {
+        self.as_slice().each_value(name, f);
+    }
+}
+
+/// Version tag, so a change to the encoding can never match an old digest.
+const DOMAIN: &[u8] = b"tpx-fingerprint-v1\0";
+
+fn put(h: &mut Sha256, bytes: &[u8]) {
+    // A header value is bounded by Envoy well below 4 GiB; a longer one
+    // saturates, and the bytes that follow still enter the digest.
+    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+    h.update(len.to_le_bytes());
+    h.update(bytes);
+}
+
+/// The fingerprint of a request for `names`, which is sorted (a
+/// [`KeyHeaders`], or the union of several).
+#[must_use]
+pub fn fingerprint<H: HeaderSource + ?Sized>(
+    namespace: Option<LogicalNamespaceRef<'_>>,
+    names: &[Box<str>],
+    headers: &H,
+) -> Fingerprint {
+    let mut h = Sha256::new();
+    h.update(DOMAIN);
+    match namespace {
+        None => h.update([0]),
+        Some(ns) => {
+            h.update([1]);
+            put(&mut h, ns.as_str().as_bytes());
+        }
+    }
+    let count = u32::try_from(names.len()).unwrap_or(u32::MAX);
+    h.update(count.to_le_bytes());
+    for name in names {
+        put(&mut h, name.as_bytes());
+        // Each value is tagged 1; the list ends with 0. Absent is a bare 0,
+        // one empty value is `1, 0u32, 0`.
+        headers.each_value(name, &mut |v| {
+            h.update([1]);
+            put(&mut h, v);
+        });
+        h.update([0]);
+    }
+    Fingerprint::from_bytes(h.finalize().into())
+}
+
+/// How many distinct `key_headers` sets the cache tries per request. A
+/// resolver usually answers with one; each extra set costs a digest on every
+/// lookup, so the list is short and a set past it is not remembered.
+pub const MAX_KEY_SETS: usize = 8;
+
+/// The `key_headers` sets seen so far, in arrival order, and the union of
+/// their names, which keys singleflight and the negative cache.
+#[derive(Debug, Default)]
+pub struct KeySets {
+    sets: Vec<KeyHeaders>,
+    union: Vec<Box<str>>,
+}
+
+/// What [`KeySets::remember`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remembered {
+    /// Known already.
+    Known,
+    /// Added.
+    Added,
+    /// [`MAX_KEY_SETS`] reached; not remembered, so not worth caching under.
+    Full,
+}
+
+impl KeySets {
+    /// The sets, in the order lookups try them.
+    #[must_use]
+    pub fn sets(&self) -> &[KeyHeaders] {
+        &self.sets
+    }
+
+    /// Every name in any set, sorted and deduplicated. Empty until the first
+    /// successful resolve.
+    #[must_use]
+    pub fn union(&self) -> &[Box<str>] {
+        &self.union
+    }
+
+    /// Note a set from a resolver answer.
+    pub fn remember(&mut self, set: &KeyHeaders) -> Remembered {
+        if self.sets.contains(set) {
+            return Remembered::Known;
+        }
+        if self.sets.len() >= MAX_KEY_SETS {
+            return Remembered::Full;
+        }
+        self.sets.push(set.clone());
+        self.union.extend(set.names().iter().cloned());
+        self.union.sort_unstable();
+        self.union.dedup();
+        Remembered::Added
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tpx_core::SecretBytes;
+
+    use super::*;
+
+    fn hdr(name: &str, value: &str) -> Header {
+        Header {
+            name: name.into(),
+            value: SecretBytes::from(value.as_bytes()),
+        }
+    }
+
+    fn ns(s: &str) -> LogicalNamespaceRef<'_> {
+        LogicalNamespaceRef::parse(s).unwrap()
+    }
+
+    fn keys(names: &[&str]) -> KeyHeaders {
+        KeyHeaders::new(names).unwrap()
+    }
+
+    /// P06-AC3: only the named headers matter.
+    #[test]
+    fn p06_ac3_named_headers_change_the_fingerprint_and_others_do_not() {
+        let k = keys(&["x-tenant"]);
+        let a = vec![hdr("x-tenant", "acme"), hdr("x-request-id", "1")];
+        let b = vec![hdr("x-tenant", "beta"), hdr("x-request-id", "1")];
+        let c = vec![hdr("x-tenant", "acme"), hdr("x-request-id", "2")];
+        let fa = fingerprint(Some(ns("orders")), k.names(), &a);
+        assert_ne!(fa, fingerprint(Some(ns("orders")), k.names(), &b));
+        assert_eq!(fa, fingerprint(Some(ns("orders")), k.names(), &c));
+    }
+
+    #[test]
+    fn namespace_and_route_class_are_part_of_the_fingerprint() {
+        let k = keys(&["x-tenant"]);
+        let h = vec![hdr("x-tenant", "acme")];
+        let orders = fingerprint(Some(ns("orders")), k.names(), &h);
+        assert_ne!(orders, fingerprint(Some(ns("orders2")), k.names(), &h));
+        assert_ne!(orders, fingerprint(None, k.names(), &h));
+    }
+
+    #[test]
+    fn absent_empty_and_repeated_values_are_distinct() {
+        let k = keys(&["x-a"]);
+        let absent: Vec<Header> = vec![];
+        let empty = vec![hdr("x-a", "")];
+        let two = vec![hdr("x-a", "1"), hdr("x-a", "2")];
+        let joined = vec![hdr("x-a", "12")];
+        let fps = [
+            fingerprint(None, k.names(), &absent),
+            fingerprint(None, k.names(), &empty),
+            fingerprint(None, k.names(), &two),
+            fingerprint(None, k.names(), &joined),
+        ];
+        for (i, a) in fps.iter().enumerate() {
+            for b in &fps[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn names_and_values_cannot_slide_into_each_other() {
+        let ab = keys(&["a", "b"]);
+        let h1 = vec![hdr("a", "xb"), hdr("b", "")];
+        let h2 = vec![hdr("a", "x"), hdr("b", "b")];
+        assert_ne!(
+            fingerprint(None, ab.names(), &h1),
+            fingerprint(None, ab.names(), &h2)
+        );
+        // A different set over the same headers is a different digest.
+        let h = vec![hdr("a", "1"), hdr("b", "1")];
+        assert_ne!(
+            fingerprint(None, ab.names(), &h),
+            fingerprint(None, keys(&["a"]).names(), &h)
+        );
+        assert_ne!(
+            fingerprint(None, &[], h.as_slice()),
+            fingerprint(None, keys(&["a"]).names(), &h)
+        );
+    }
+
+    #[test]
+    fn key_sets_are_remembered_once_bounded_and_unioned() {
+        let mut s = KeySets::default();
+        assert!(s.union().is_empty());
+        assert_eq!(s.remember(&keys(&["x-tenant"])), Remembered::Added);
+        assert_eq!(s.remember(&keys(&["x-tenant"])), Remembered::Known);
+        assert_eq!(
+            s.remember(&keys(&["authorization", "x-tenant"])),
+            Remembered::Added
+        );
+        let union: Vec<&str> = s.union().iter().map(|n| &**n).collect();
+        assert_eq!(union, ["authorization", "x-tenant"]);
+        for i in 2..MAX_KEY_SETS {
+            assert_eq!(s.remember(&keys(&[&format!("x-{i}")])), Remembered::Added);
+        }
+        assert_eq!(s.remember(&keys(&["x-late"])), Remembered::Full);
+        assert_eq!(s.sets().len(), MAX_KEY_SETS);
+        assert!(!s.union().iter().any(|n| &**n == "x-late"));
+    }
+}

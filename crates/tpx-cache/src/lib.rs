@@ -1,3 +1,7 @@
 //! Fingerprint and grant cache. Pure apart from tokio sync.
 //!
-//! Populated in P06.
+//! See `docs/specs/P06-cache/` for the contract and the decisions behind it.
+
+mod fingerprint;
+
+pub use fingerprint::{HeaderSource, KeySets, MAX_KEY_SETS, Remembered, fingerprint};
