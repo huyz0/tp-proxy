@@ -73,7 +73,17 @@ mod tests {
                 "/v1/namespaces/t_acme__orders/_debug/recall",
             ),
         ] {
-            assert_eq!(rewrite_path(Route::Write, path, &p).as_deref(), Some(want));
+            let route = classify(
+                if path.contains("operations") {
+                    "GET"
+                } else {
+                    "POST"
+                },
+                path,
+            )
+            .unwrap()
+            .route;
+            assert_eq!(rewrite_path(route, path, &p).as_deref(), Some(want));
         }
     }
 
@@ -97,7 +107,7 @@ mod tests {
     proptest! {
         #[test]
         fn rewritten_paths_classify_the_same_with_the_physical_name(
-            idx in 0usize..13,
+            idx in 0..crate::classify::tests::TABLE.len(),
             logical in "[a-z0-9_-]{1,20}",
             physical in "[A-Za-z0-9_.-]{1,40}",
             query in prop::option::of("[ -~]{0,30}"),

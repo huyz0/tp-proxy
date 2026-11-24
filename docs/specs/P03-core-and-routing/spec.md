@@ -106,6 +106,27 @@ its test; until then it is marked pending.
 - **The `Resolver` trait** is written as `fn resolve(&self, req) -> impl
   Future<Output = ...> + Send`, which implementations satisfy with `async fn`.
   The `Send` bound lets P07 run resolves on the module's runtime.
+- **`classify` borrows.** `Classified<'a>` holds a `LogicalNamespaceRef<'a>`
+  and the token as validated `&str`s, so a cache hit allocates nothing until
+  the rewrite. Identifiers implement `Borrow<str>`, so P06 can look up a map
+  keyed by `LogicalNamespace` with the borrowed text.
+- **Pseudo-headers in `key_headers`.** Envoy presents an HTTP/1 `Host` as
+  `:authority`, so a resolver that picks the tenant by host must be able to
+  name it. `KeyHeaders` accepts HTTP tokens and `:authority`, `:method`,
+  `:path` and `:scheme`; the resolver receives the headers as Envoy holds them.
+- **List prefixes must not overlap.** Scoping and response mapping isolate
+  tenants only if no tenant's prefix is a prefix of another's. That is the
+  resolver's contract, stated in the proto comment and `security.md`;
+  `Grant::validate` refuses a grant whose physical namespace is outside its own
+  prefix (`GrantDefect::PhysicalOutsidePrefix`), and P05 calls it at decode.
+- **Grants fail closed.** `Grant::physical_for(route)` and
+  `Grant::list_prefix()` return `GrantDefect` when the field is absent, so the
+  filter answers `invalid_grant` instead of forgetting a check.
+- **The resolver trait is not object safe.** `impl Future` avoids boxing every
+  resolve; the filter is generic over `R: Resolver`.
+- **List responses are re-serialised** through `serde_json::Value`: key order
+  is not kept and numbers beyond `f64` or `u64` precision may change in the
+  last digit. Harmless for namespace ids, the only field read.
 - **Local replies** are static: each `ErrorCode` has a `&'static str` body, so
   building one allocates nothing.
 
@@ -119,3 +140,7 @@ its test; until then it is marked pending.
   whose body P08 scans for `copy_from_namespace` anyway, so isolation holds
   either way. P07 or P08 should settle whether `AsyncCopy` stays as its own
   route. Not blocking.
+- **`PollOperation` responses are not mapped.** An async copy's status body
+  may name physical namespaces, and the operation token is not bound to the
+  tenant that started it. P07 or P08 should decide whether to map the body
+  and how to bind tokens. Not blocking for P03, which only classifies.

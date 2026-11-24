@@ -24,6 +24,9 @@ which never carries the input.
 pub struct InvalidId { pub kind: IdKind, pub reason: IdReason }
 pub enum IdReason { Empty, TooLong, InvalidByte, DotSegment }
 pub const fn is_namespace_byte(b: u8) -> bool;
+// every identifier: pub fn validate(s: &str) -> Result<(), InvalidId>; impl Borrow<str>
+pub struct LogicalNamespaceRef<'a>; // validated, borrowed: parse(&'a str), as_str(), to_owned()
+// LogicalNamespace::borrowed(&self) -> LogicalNamespaceRef<'_>
 ```
 
 ## Secrets
@@ -119,6 +122,11 @@ pub struct Grant {
     pub permissions: Permissions,
     pub ttl: Duration,
 }
+impl Grant {
+    pub fn physical_for(&self, route: Route) -> Result<&PhysicalNamespace, GrantDefect>;
+    pub fn list_prefix(&self) -> Result<&ListPrefix, GrantDefect>;
+    pub fn validate(&self) -> Result<(), GrantDefect>; // physical starts with list prefix
+}
 ```
 
 ## Resolver
@@ -133,6 +141,7 @@ pub struct ResolveRequest {
 }
 pub struct KeyHeaders; // lowercased, sorted, deduplicated, never empty
 impl KeyHeaders {
+    pub const PSEUDO: [&'static str; 4] = [":authority", ":method", ":path", ":scheme"];
     pub fn new<I: IntoIterator<Item = S>, S: AsRef<str>>(names: I) -> Result<Self, KeyHeadersError>;
     pub fn names(&self) -> &[Box<str>];
 }
@@ -149,6 +158,7 @@ pub enum Unavailable { DeadlineExceeded, NotConnected, Status(i32) }
 pub enum GrantDefect {
     Id(InvalidId), KeyHeaders(KeyHeadersError), MissingPhysicalNamespace, MissingListPrefix,
     MissingCredential, ApiKeyNotUtf8, KmsProviderUnspecified, EmptyKmsKeyName,
+    PhysicalOutsidePrefix,
 }
 pub enum ResolveError { Refused(Refusal), Unavailable(Unavailable), InvalidGrant(GrantDefect) }
 impl ResolveError {
@@ -189,13 +199,14 @@ impl ErrorCode {
 ## `tpx-route`
 
 ```rust
-pub struct Classified {
+#[derive(Clone, Copy)]
+pub struct Classified<'a> {
     pub route: Route,
-    pub namespace: Option<LogicalNamespace>, // None only for List
-    pub operation: Option<OperationToken>,   // PollOperation only
+    pub namespace: Option<LogicalNamespaceRef<'a>>, // None only for List
+    pub operation: Option<&'a str>,                  // validated token, PollOperation only
 }
-/// `path` is `:path` with its query. None means a local 404.
-pub fn classify(method: &str, path: &str) -> Option<Classified>;
+/// `path` is `:path` with its query. None means a local 404. Allocates nothing.
+pub fn classify<'a>(method: &str, path: &'a str) -> Option<Classified<'a>>;
 ```
 
 Matching is exact and case-sensitive on method and segments, with no
@@ -226,7 +237,7 @@ pub fn map_list_response(body: &[u8], prefix: &ListPrefix) -> Result<Vec<u8>, Ma
 /// name or the prefix; then `id`, `namespace` and `*_namespace` string values
 /// map back to logical names.
 pub fn map_metadata_response<'b>(body: &'b [u8], physical: &PhysicalNamespace,
-    logical: &LogicalNamespace, prefix: Option<&ListPrefix>) -> Result<Cow<'b, [u8]>, MapError>;
+    logical: LogicalNamespaceRef<'_>, prefix: Option<&ListPrefix>) -> Result<Cow<'b, [u8]>, MapError>;
 ```
 
 The filter calls these on 2xx responses only; errors pass through untouched.
@@ -248,11 +259,12 @@ runs each case under `valgrind --tool=cachegrind --cache-sim=no` at 0 and at
 `crates/tpx-bench/baselines/instructions.json`:
 
 ```json
-{ "cases": { "classify_query": 878, ... }, "iterations": 1000,
-  "tool": "cachegrind --cache-sim=no", "unit": "instructions per call",
-  "valgrind": "valgrind-3.22.0" }
+{ "cases": { "classify_query": 496, ... }, "iterations": 1000,
+  "rustc": "rustc 1.97.0 ...", "tool": "cachegrind --cache-sim=no",
+  "unit": "instructions per call", "valgrind": "valgrind-3.22.0" }
 ```
 
 The bench binary takes `<case> <iterations>` or `--list`. A later phase adds a
 case by adding a row to `CASES` there and its name to its gate's
-`Check::Benches`. P03 records counts and sets no budget; P07 sets the first.
+`Check::Benches`. P03 records counts and sets no budget; P07 sets the first. The gate checks
+only that each case has a count; a phase that judges a budget re-measures.

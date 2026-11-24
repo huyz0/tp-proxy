@@ -52,7 +52,9 @@ pub trait Clock: Send + Sync {
     fn wall(&self) -> SystemTime;
 }
 
-/// The real clock.
+/// The real clock. Each instance has its own origin, so build one per process
+/// and share it (an `Arc<dyn Clock>` or a reference): timestamps from two
+/// `SystemClock`s do not compare.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemClock {
     origin: Instant,

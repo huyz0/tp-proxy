@@ -2,6 +2,7 @@
 //! (the path classifier, the resolver decode) and is valid by construction from
 //! then on, so no later code re-checks or forgets to.
 
+use std::borrow::Borrow;
 use std::fmt;
 
 /// The longest namespace turbopuffer accepts, in bytes.
@@ -118,9 +119,18 @@ macro_rules! identifier {
             ///
             /// [`InvalidId`] naming the rule the input broke.
             pub fn parse(s: &str) -> Result<Self, InvalidId> {
-                let check: fn(&str) -> Result<(), InvalidId> = $check;
-                check(s)?;
+                Self::validate(s)?;
                 Ok(Self(s.into()))
+            }
+
+            /// Check `s` without taking ownership or allocating.
+            ///
+            /// # Errors
+            ///
+            /// [`InvalidId`] naming the rule the input broke.
+            pub fn validate(s: &str) -> Result<(), InvalidId> {
+                let check: fn(&str) -> Result<(), InvalidId> = $check;
+                check(s)
             }
 
             /// The validated text.
@@ -137,9 +147,16 @@ macro_rules! identifier {
             type Error = InvalidId;
 
             fn try_from(s: String) -> Result<Self, InvalidId> {
-                let check: fn(&str) -> Result<(), InvalidId> = $check;
-                check(&s)?;
+                Self::validate(&s)?;
                 Ok(Self(s.into_boxed_str()))
+            }
+        }
+
+        /// Lets a map keyed by this type be searched with a `&str`, without
+        /// allocating a key. `Hash` and `Eq` agree with `str`'s.
+        impl Borrow<str> for $name {
+            fn borrow(&self) -> &str {
+                &self.0
             }
         }
 
@@ -171,6 +188,57 @@ identifier!(
     |s| check_namespace_like(s, IdKind::LogicalNamespace, NAMESPACE_MAX)
 );
 
+/// A [`LogicalNamespace`] borrowed from the request path: validated, but not
+/// copied. The classifier returns this so a cache hit allocates nothing;
+/// [`LogicalNamespaceRef::to_owned`] makes the owned form when one is needed,
+/// such as for a resolve.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LogicalNamespaceRef<'a>(&'a str);
+
+impl<'a> LogicalNamespaceRef<'a> {
+    /// Validate without copying.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidId`] naming the rule the input broke.
+    pub fn parse(s: &'a str) -> Result<Self, InvalidId> {
+        LogicalNamespace::validate(s)?;
+        Ok(Self(s))
+    }
+
+    /// The validated text.
+    #[must_use]
+    pub fn as_str(&self) -> &'a str {
+        self.0
+    }
+
+    /// The owned form. Allocates.
+    #[must_use]
+    pub fn to_owned(&self) -> LogicalNamespace {
+        LogicalNamespace(self.0.into())
+    }
+}
+
+impl LogicalNamespace {
+    /// The borrowed form, for functions that take [`LogicalNamespaceRef`].
+    #[must_use]
+    pub fn borrowed(&self) -> LogicalNamespaceRef<'_> {
+        LogicalNamespaceRef(&self.0)
+    }
+}
+
+impl fmt::Debug for LogicalNamespaceRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "LogicalNamespace({:?})", self.0)
+    }
+}
+
+impl fmt::Display for LogicalNamespaceRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 identifier!(
     /// The namespace turbopuffer stores, chosen by the resolver. Same rules as
     /// [`LogicalNamespace`]; a resolver returning anything else is a resolver
@@ -183,6 +251,11 @@ identifier!(
 identifier!(
     /// The prefix every physical namespace of one tenant starts with, used to
     /// scope `List`. Never empty: an empty prefix would list every tenant.
+    ///
+    /// Isolation also needs the resolver to keep tenants' prefixes from being
+    /// prefixes of one another: with `acme` and `acme2`, `acme`'s list would
+    /// include `acme2`'s namespaces. End every prefix with a delimiter no
+    /// tenant id contains, such as `__` in `t_acme__`.
     ListPrefix,
     IdKind::ListPrefix,
     |s| check_namespace_like(s, IdKind::ListPrefix, NAMESPACE_MAX)
@@ -232,126 +305,5 @@ fn check_tenant(s: &str) -> Result<(), InvalidId> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    #[test]
-    fn namespace_rules() {
-        assert!(LogicalNamespace::parse("orders").is_ok());
-        assert!(LogicalNamespace::parse("a-b_c.d9").is_ok());
-        assert!(LogicalNamespace::parse("...").is_ok());
-        let reason = |s: &str| LogicalNamespace::parse(s).unwrap_err().reason;
-        assert_eq!(reason(""), IdReason::Empty);
-        assert_eq!(reason(&"a".repeat(129)), IdReason::TooLong);
-        assert!(LogicalNamespace::parse(&"a".repeat(128)).is_ok());
-        assert_eq!(reason("a/b"), IdReason::InvalidByte);
-        assert_eq!(reason("a%2Fb"), IdReason::InvalidByte);
-        assert_eq!(reason("é"), IdReason::InvalidByte);
-        assert_eq!(reason("."), IdReason::DotSegment);
-        assert_eq!(reason(".."), IdReason::DotSegment);
-    }
-
-    #[test]
-    fn each_kind_reports_itself() {
-        assert_eq!(
-            PhysicalNamespace::parse("").unwrap_err().kind,
-            IdKind::PhysicalNamespace
-        );
-        assert_eq!(ListPrefix::parse("").unwrap_err().kind, IdKind::ListPrefix);
-        assert_eq!(Region::parse("").unwrap_err().kind, IdKind::Region);
-        assert_eq!(
-            Region::parse(&"r".repeat(65)).unwrap_err().reason,
-            IdReason::TooLong
-        );
-        assert_eq!(
-            OperationToken::parse("a/b").unwrap_err().kind,
-            IdKind::OperationToken
-        );
-        assert!(OperationToken::parse(&"t".repeat(256)).is_ok());
-        assert_eq!(PhysicalNamespace::KIND, IdKind::PhysicalNamespace);
-    }
-
-    #[test]
-    fn tenant_rules() {
-        assert!(TenantId::parse("acme").is_ok());
-        assert!(TenantId::parse("user@example.com|42").is_ok());
-        let reason = |s: &str| TenantId::parse(s).unwrap_err().reason;
-        assert_eq!(reason(""), IdReason::Empty);
-        assert_eq!(reason(&"t".repeat(257)), IdReason::TooLong);
-        assert_eq!(reason("a b"), IdReason::InvalidByte);
-        assert_eq!(reason("a\r\nb"), IdReason::InvalidByte);
-        assert_eq!(TenantId::KIND, IdKind::Tenant);
-    }
-
-    #[test]
-    fn errors_name_kind_and_reason_but_not_the_value() {
-        let e = LogicalNamespace::parse("secret/value").unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "invalid logical namespace: byte outside the allowed set"
-        );
-        for (r, s) in [
-            (IdReason::Empty, "empty"),
-            (IdReason::TooLong, "too long"),
-            (IdReason::DotSegment, "`.` and `..` are not names"),
-        ] {
-            assert!(
-                InvalidId {
-                    kind: IdKind::Region,
-                    reason: r
-                }
-                .to_string()
-                .ends_with(s)
-            );
-        }
-        for k in [
-            IdKind::Tenant,
-            IdKind::LogicalNamespace,
-            IdKind::PhysicalNamespace,
-            IdKind::ListPrefix,
-            IdKind::Region,
-            IdKind::OperationToken,
-        ] {
-            assert!(!k.as_str().is_empty());
-        }
-    }
-
-    #[test]
-    fn formatting_and_conversions() {
-        let ns = PhysicalNamespace::try_from("t_acme__orders".to_owned()).unwrap();
-        assert_eq!(ns.as_str(), "t_acme__orders");
-        assert_eq!(ns.as_ref(), "t_acme__orders");
-        assert_eq!(ns.to_string(), "t_acme__orders");
-        assert_eq!(format!("{ns:?}"), "PhysicalNamespace(\"t_acme__orders\")");
-        assert!(PhysicalNamespace::try_from("..".to_owned()).is_err());
-    }
-
-    proptest! {
-        #[test]
-        fn valid_namespaces_parse_and_round_trip(s in "[A-Za-z0-9._-]{1,128}") {
-            prop_assume!(s != "." && s != "..");
-            let ns = LogicalNamespace::parse(&s).unwrap();
-            prop_assert_eq!(ns.as_str(), s.as_str());
-        }
-
-        #[test]
-        fn a_byte_outside_the_set_is_refused(
-            head in "[A-Za-z0-9._-]{0,20}",
-            bad in "[^A-Za-z0-9._-]",
-            tail in "[A-Za-z0-9._-]{0,20}",
-        ) {
-            let s = format!("{head}{bad}{tail}");
-            prop_assert!(LogicalNamespace::parse(&s).is_err());
-            prop_assert!(PhysicalNamespace::parse(&s).is_err());
-        }
-
-        #[test]
-        fn overlong_is_refused(s in "[a-z]{129,300}") {
-            prop_assert_eq!(
-                LogicalNamespace::parse(&s).unwrap_err().reason,
-                IdReason::TooLong
-            );
-        }
-    }
-}
+#[path = "id_tests.rs"]
+mod tests;

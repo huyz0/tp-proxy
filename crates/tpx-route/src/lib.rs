@@ -1,7 +1,9 @@
 //! Route classifier, path and list rewrite, response name mapping. Pure.
 //!
-//! Everything here runs per request on an Envoy worker, so the request-side
-//! functions work on borrowed text and allocate at most the rewritten path.
+//! Everything here runs per request on an Envoy worker. `classify` borrows
+//! from the path and allocates nothing; each rewrite allocates its output path
+//! once; local replies are static. Only the buffered list and metadata
+//! responses parse JSON.
 
 mod classify;
 mod list;

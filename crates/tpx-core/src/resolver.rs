@@ -9,6 +9,10 @@ use crate::{Grant, InvalidId, LogicalNamespace, Route, SecretBytes, TenantId};
 
 /// One request header. The value may be the client's bearer token, so it is a
 /// secret and zeroized when dropped.
+///
+/// Headers are sent as Envoy holds them, pseudo-headers included: an HTTP/1
+/// `Host` arrives as `:authority`, so a resolver that picks the tenant by
+/// host names `:authority` in `key_headers`.
 #[derive(Debug, Clone)]
 pub struct Header {
     /// Lowercased header name.
@@ -33,6 +37,9 @@ pub struct ResolveRequest {
 /// The header names the resolver's answer depended on (ADR 0005), lowercased,
 /// sorted and deduplicated. Never empty: an empty set would let one answer be
 /// reused for every request.
+///
+/// A name is an HTTP token, or one of the pseudo-headers in
+/// [`KeyHeaders::PSEUDO`], since Envoy presents `Host` as `:authority`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KeyHeaders(Box<[Box<str>]>);
 
@@ -70,6 +77,9 @@ const fn is_token_byte(b: u8) -> bool {
 }
 
 impl KeyHeaders {
+    /// The pseudo-headers a resolver may depend on.
+    pub const PSEUDO: [&'static str; 4] = [":authority", ":method", ":path", ":scheme"];
+
     /// Lowercase, sort and deduplicate `names`.
     ///
     /// # Errors
@@ -83,10 +93,12 @@ impl KeyHeaders {
         let mut out: Vec<Box<str>> = Vec::new();
         for n in names {
             let n = n.as_ref();
-            if n.is_empty() || !n.bytes().all(is_token_byte) {
+            let lower = n.to_ascii_lowercase();
+            let token = !n.is_empty() && n.bytes().all(is_token_byte);
+            if !token && !Self::PSEUDO.contains(&lower.as_str()) {
                 return Err(KeyHeadersError::InvalidName);
             }
-            out.push(n.to_ascii_lowercase().into_boxed_str());
+            out.push(lower.into_boxed_str());
         }
         if out.is_empty() {
             return Err(KeyHeadersError::Empty);
@@ -190,6 +202,8 @@ pub enum GrantDefect {
     KmsProviderUnspecified,
     /// `kms` present with an empty key name.
     EmptyKmsKeyName,
+    /// The physical namespace does not start with the list prefix.
+    PhysicalOutsidePrefix,
 }
 
 /// Everything a resolve can fail with. No variant carries request data or a
@@ -231,6 +245,11 @@ impl ResolveError {
 /// Implementations write `async fn resolve`. The returned future is `Send` so
 /// the module can run it on its own runtime while the Envoy worker carries on
 /// (ADR 0003).
+///
+/// Returning `impl Future` keeps a resolve free of a boxed future, at the cost
+/// of object safety: the filter is generic over `R: Resolver` and holds it in
+/// an `Arc<R>` to spawn, so swapping the sidecar client for an in-process
+/// resolver (ADR 0004) is a type parameter, chosen at build time.
 pub trait Resolver: Send + Sync {
     /// Resolve one request.
     fn resolve(
@@ -253,9 +272,19 @@ mod tests {
             KeyHeaders::new(Vec::<String>::new()),
             Err(KeyHeadersError::Empty)
         );
-        for bad in ["", "x tenant", "x:tenant", "é"] {
+        for bad in [
+            "",
+            "x tenant",
+            "x:tenant",
+            "é",
+            ":status",
+            ":",
+            "::authority",
+        ] {
             assert_eq!(KeyHeaders::new([bad]), Err(KeyHeadersError::InvalidName));
         }
+        let host = KeyHeaders::new([":Authority", "x-tenant"]).unwrap();
+        assert_eq!(&*host.names()[0], ":authority");
         assert!(KeyHeaders::new(["!#$%&'*+-.^_`|~09az"]).is_ok());
     }
 

@@ -52,7 +52,7 @@ const STUBS: &[(&str, &str)] = &[
     ("e2e", "P02 (Docker tiers)"),
     ("images", "P01 (module image) and P02 (minifugu image)"),
     ("perf", "P07 (three-leg latency harness)"),
-    ("fuzz", "P04 (tpx-json) and P03 (tpx-route)"),
+    ("fuzz", "P04 (tpx-json, then a tpx-route target)"),
     ("mutants", "P12"),
 ];
 

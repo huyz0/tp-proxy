@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use crate::{ListPrefix, PhysicalNamespace, Region, Route, SecretString};
+use crate::{GrantDefect, ListPrefix, PhysicalNamespace, Region, Route, SecretString};
 
 /// Where the proxy gets the turbopuffer credential for upstream requests.
 #[derive(Debug, Clone)]
@@ -163,6 +163,50 @@ pub struct Grant {
     pub ttl: Duration,
 }
 
+impl Grant {
+    /// The physical namespace for a namespace route. Use this rather than the
+    /// field, so a grant without one fails closed with `invalid_grant`.
+    ///
+    /// # Errors
+    ///
+    /// [`GrantDefect::MissingPhysicalNamespace`] if the grant has none, or
+    /// `route` is `List`, which names no namespace.
+    pub fn physical_for(&self, route: Route) -> Result<&PhysicalNamespace, GrantDefect> {
+        match &self.physical_namespace {
+            Some(p) if route.has_namespace() => Ok(p),
+            _ => Err(GrantDefect::MissingPhysicalNamespace),
+        }
+    }
+
+    /// The prefix that scopes `List`.
+    ///
+    /// # Errors
+    ///
+    /// [`GrantDefect::MissingListPrefix`] if the grant has none.
+    pub fn list_prefix(&self) -> Result<&ListPrefix, GrantDefect> {
+        self.list_prefix
+            .as_ref()
+            .ok_or(GrantDefect::MissingListPrefix)
+    }
+
+    /// Checks across fields that the types cannot hold, run once at decode
+    /// (P05): when both are present, the physical namespace starts with the
+    /// list prefix, so a tenant's own namespaces always appear in its list
+    /// and the prefix really is the tenant's.
+    ///
+    /// # Errors
+    ///
+    /// [`GrantDefect::PhysicalOutsidePrefix`] if they disagree.
+    pub fn validate(&self) -> Result<(), GrantDefect> {
+        if let (Some(p), Some(prefix)) = (&self.physical_namespace, &self.list_prefix)
+            && !p.as_str().starts_with(prefix.as_str())
+        {
+            return Err(GrantDefect::PhysicalOutsidePrefix);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +248,52 @@ mod tests {
             Err(EmptyKeyName)
         );
         assert_eq!(EmptyKeyName.to_string(), "kms key name is empty");
+    }
+
+    fn grant(physical: Option<&str>, prefix: Option<&str>) -> Grant {
+        Grant {
+            physical_namespace: physical.map(|p| PhysicalNamespace::parse(p).unwrap()),
+            list_prefix: prefix.map(|p| ListPrefix::parse(p).unwrap()),
+            region: Region::parse("local").unwrap(),
+            upstream: Credential::SecretRef("k".to_owned()),
+            kms: None,
+            permissions: Permissions::default(),
+            ttl: Duration::from_mins(1),
+        }
+    }
+
+    #[test]
+    fn accessors_fail_closed() {
+        let g = grant(Some("t_acme__orders"), None);
+        assert_eq!(
+            g.physical_for(Route::Query).unwrap().as_str(),
+            "t_acme__orders"
+        );
+        assert_eq!(
+            g.physical_for(Route::List),
+            Err(GrantDefect::MissingPhysicalNamespace)
+        );
+        assert_eq!(g.list_prefix(), Err(GrantDefect::MissingListPrefix));
+        let l = grant(None, Some("t_acme__"));
+        assert_eq!(
+            l.physical_for(Route::Write),
+            Err(GrantDefect::MissingPhysicalNamespace)
+        );
+        assert_eq!(l.list_prefix().unwrap().as_str(), "t_acme__");
+    }
+
+    #[test]
+    fn physical_namespace_must_sit_under_the_list_prefix() {
+        assert_eq!(
+            grant(Some("t_acme__a"), Some("t_acme__")).validate(),
+            Ok(())
+        );
+        assert_eq!(grant(Some("t_acme__a"), None).validate(), Ok(()));
+        assert_eq!(grant(None, Some("t_acme__")).validate(), Ok(()));
+        assert_eq!(
+            grant(Some("t_other__a"), Some("t_acme__")).validate(),
+            Err(GrantDefect::PhysicalOutsidePrefix)
+        );
     }
 
     #[test]

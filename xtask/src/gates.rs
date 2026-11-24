@@ -297,7 +297,11 @@ mod tests {
             panic!("P03's fourth check is the bench record")
         };
         let counts = cases.iter().map(|c| ((*c).to_owned(), 1)).collect();
-        write(d, crate::bench::RECORD, &crate::bench::record(&counts, "v"));
+        write(
+            d,
+            crate::bench::RECORD,
+            &crate::bench::record(&counts, "v", "r"),
+        );
         run(d, "P03", &|_| Ok(()), &cov).unwrap();
     }
 

@@ -54,10 +54,14 @@ pub fn per_call(base: u64, at_n: u64, n: u64) -> Result<u64, String> {
 }
 
 /// The record file's text.
-pub fn record(counts: &BTreeMap<String, u64>, valgrind: &str) -> String {
+/// `rustc` is recorded beside valgrind because a toolchain bump moves every
+/// count; a later phase comparing against a budget re-measures rather than
+/// trusting this file.
+pub fn record(counts: &BTreeMap<String, u64>, valgrind: &str, rustc: &str) -> String {
     let doc = json!({
         "tool": "cachegrind --cache-sim=no",
         "valgrind": valgrind,
+        "rustc": rustc,
         "iterations": ITERATIONS,
         "unit": "instructions per call",
         "cases": counts,
@@ -135,6 +139,7 @@ pub fn run(root: &Path) -> Outcome {
     let exe = executable(&json, "instructions")
         .ok_or("bench: cargo did not report the instructions executable")?;
     let valgrind = capture(root, "valgrind", &["--version"])?.trim().to_owned();
+    let rustc = capture(root, "rustc", &["--version"])?.trim().to_owned();
     let mut counts = BTreeMap::new();
     for case in capture(root, &exe, &["--list"])?.lines() {
         let base = cachegrind(&exe, case, 0)?;
@@ -147,7 +152,7 @@ pub fn run(root: &Path) -> Outcome {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("bench: {e}"))?;
     }
-    std::fs::write(&path, record(&counts, &valgrind)).map_err(|e| format!("bench: {e}"))?;
+    std::fs::write(&path, record(&counts, &valgrind, &rustc)).map_err(|e| format!("bench: {e}"))?;
     println!("bench: wrote {RECORD}");
     Ok(())
 }
@@ -197,7 +202,11 @@ mod tests {
         write(d, RECORD, "{");
         assert!(recorded(d, &["a"]).unwrap_err().contains("not JSON"));
         let counts = BTreeMap::from([("a".to_owned(), 5), ("z".to_owned(), 0)]);
-        write(d, RECORD, &record(&counts, "valgrind-3.22.0"));
+        write(
+            d,
+            RECORD,
+            &record(&counts, "valgrind-3.22.0", "rustc 1.97.0"),
+        );
         recorded(d, &["a"]).unwrap();
         let err = recorded(d, &["a", "b", "z"]).unwrap_err();
         assert!(err.contains("no count for: b, z"), "{err}");

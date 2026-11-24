@@ -15,8 +15,9 @@ pub use clock::{Clock, FakeClock, SystemClock, Timestamp};
 pub use error::ErrorCode;
 pub use grant::{Credential, EmptyKeyName, Grant, Kms, KmsProvider, Permissions};
 pub use id::{
-    IdKind, IdReason, InvalidId, ListPrefix, LogicalNamespace, NAMESPACE_MAX, OperationToken,
-    PhysicalNamespace, REGION_MAX, Region, TENANT_MAX, TOKEN_MAX, TenantId, is_namespace_byte,
+    IdKind, IdReason, InvalidId, ListPrefix, LogicalNamespace, LogicalNamespaceRef, NAMESPACE_MAX,
+    OperationToken, PhysicalNamespace, REGION_MAX, Region, TENANT_MAX, TOKEN_MAX, TenantId,
+    is_namespace_byte,
 };
 pub use resolver::{
     Fingerprint, GrantDefect, Header, KeyHeaders, KeyHeadersError, Refusal, ResolveError,

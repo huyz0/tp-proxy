@@ -11,6 +11,17 @@ use crate::classify::split_query;
 
 const LIST_PATH: &str = "/v1/namespaces";
 
+/// The value of one ASCII hex digit. Exactly `[0-9A-Fa-f]`, unlike
+/// `from_str_radix`, which also takes a sign.
+fn hex(b: Option<&u8>) -> Option<u8> {
+    match *b? {
+        d @ b'0'..=b'9' => Some(d - b'0'),
+        d @ b'a'..=b'f' => Some(d - b'a' + 10),
+        d @ b'A'..=b'F' => Some(d - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// `true` if the `application/x-www-form-urlencoded` key `raw` decodes to
 /// `prefix`. Compared while decoding, without allocating, so `pr%65fix` and
 /// `prefi%78` are recognised.
@@ -20,18 +31,13 @@ fn is_prefix_key(raw: &str) -> bool {
     let mut i = 0;
     while i < b.len() {
         let byte = match b[i] {
-            b'%' => {
-                let hex = b
-                    .get(i + 1..i + 3)
-                    .and_then(|h| std::str::from_utf8(h).ok());
-                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                    Some(v) => {
-                        i += 2;
-                        v
-                    }
-                    None => b'%',
+            b'%' => match (hex(b.get(i + 1)), hex(b.get(i + 2))) {
+                (Some(hi), Some(lo)) => {
+                    i += 2;
+                    (hi << 4) | lo
                 }
-            }
+                _ => b'%',
+            },
             b'+' => b' ',
             other => other,
         };
@@ -43,45 +49,59 @@ fn is_prefix_key(raw: &str) -> bool {
     want.next().is_none()
 }
 
+/// The parameters of `query` (`&` and `;` both separate) that are not a
+/// `prefix`, and the first client `prefix` value.
+fn pairs(query: &str) -> (impl Iterator<Item = &str>, Option<&str>) {
+    let all = query.split(['&', ';']).filter(|p| !p.is_empty());
+    let client = all
+        .clone()
+        .find(|p| is_prefix_key(key(p)))
+        .map(|p| p.split_once('=').map_or("", |(_, v)| v));
+    (all.filter(|p| !is_prefix_key(key(p))), client)
+}
+
+/// The name part of `name=value`.
+fn key(pair: &str) -> &str {
+    pair.split_once('=').map_or(pair, |(k, _)| k)
+}
+
+/// Write `prefix=<tenant><client value>` and then every other parameter, in
+/// order, joined by `&`.
+fn write_scoped(out: &mut String, query: &str, prefix: &ListPrefix) {
+    let (rest, client) = pairs(query);
+    out.push_str("prefix=");
+    out.push_str(prefix.as_str());
+    out.push_str(client.unwrap_or_default());
+    for pair in rest {
+        out.push('&');
+        out.push_str(pair);
+    }
+}
+
 /// The upstream query for a list request: `prefix=<tenant><client value>`
 /// first, then every other parameter in order. Both `&` and `;` separate
 /// parameters, and the result joins them with `&`.
 #[must_use]
 pub fn scope_list_query(query: Option<&str>, prefix: &ListPrefix) -> String {
     let query = query.unwrap_or_default();
-    let mut client: Option<&str> = None;
-    let mut rest = String::with_capacity(query.len());
-    for pair in query.split(['&', ';']).filter(|p| !p.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if is_prefix_key(key) {
-            client.get_or_insert(value);
-        } else {
-            rest.push('&');
-            rest.push_str(pair);
-        }
-    }
-    let client = client.unwrap_or_default();
-    let mut out = String::with_capacity(7 + prefix.as_str().len() + client.len() + rest.len());
-    out.push_str("prefix=");
-    out.push_str(prefix.as_str());
-    out.push_str(client);
-    out.push_str(&rest);
+    let mut out = String::with_capacity(8 + prefix.as_str().len() + query.len());
+    write_scoped(&mut out, query, prefix);
     out
 }
 
 /// The upstream `:path` for a list request, or `None` if `path` is not the
-/// list path.
+/// list path. One allocation.
 #[must_use]
 pub fn rewrite_list_path(path: &str, prefix: &ListPrefix) -> Option<String> {
     let (p, query) = split_query(path);
     if p != LIST_PATH {
         return None;
     }
-    let q = scope_list_query(query, prefix);
-    let mut out = String::with_capacity(LIST_PATH.len() + 1 + q.len());
+    let query = query.unwrap_or_default();
+    let mut out = String::with_capacity(LIST_PATH.len() + 9 + prefix.as_str().len() + query.len());
     out.push_str(LIST_PATH);
     out.push('?');
-    out.push_str(&q);
+    write_scoped(&mut out, query, prefix);
     Some(out)
 }
 
@@ -146,22 +166,30 @@ mod tests {
         );
     }
 
+    /// The `prefix` parameters of `query` by an oracle independent of
+    /// `is_prefix_key`: decode each name, then compare.
+    fn decoded_prefixes(query: &str) -> Vec<&str> {
+        query
+            .split(['&', ';'])
+            .filter(|p| decode(p.split('=').next().unwrap_or_default()) == b"prefix")
+            .collect()
+    }
+
     #[test]
     fn smuggled_prefixes_are_folded_into_one() {
-        for q in [
-            "pr%65fix=x",
-            "prefi%78=x",
-            "PREFIX=y&prefix=x",
-            "prefix=x&prefix=y",
-            "prefix=x;prefix=t_other__",
+        for (q, want) in [
+            ("pr%65fix=x", "prefix=t_acme__x"),
+            ("prefi%78=x", "prefix=t_acme__x"),
+            ("%70%72%65%66%69%78=x&a=1", "prefix=t_acme__x&a=1"),
+            ("PREFIX=y&prefix=x", "prefix=t_acme__x&PREFIX=y"),
+            ("prefix=x&prefix=y", "prefix=t_acme__x"),
+            ("prefix=x;prefix=t_other__", "prefix=t_acme__x"),
+            ("a=1;pr%65fix=t_other__", "prefix=t_acme__t_other__&a=1"),
         ] {
             let out = scope_list_query(Some(q), &tenant());
-            let prefixes: Vec<_> = out
-                .split('&')
-                .filter(|p| is_prefix_key(p.split('=').next().unwrap()))
-                .collect();
+            assert_eq!(out, want, "{q}");
+            let prefixes = decoded_prefixes(&out);
             assert_eq!(prefixes.len(), 1, "{q} -> {out}");
-            assert!(prefixes[0].starts_with("prefix=t_acme__"), "{q} -> {out}");
         }
         assert_eq!(
             scope_list_query(Some("prefix"), &tenant()),
@@ -173,6 +201,9 @@ mod tests {
         assert!(!is_prefix_key("pre%"));
         assert!(!is_prefix_key("pre%zzfix"));
         assert!(!is_prefix_key("pre+fix"));
+        assert!(is_prefix_key("pr%65fix") && is_prefix_key("PR%65fix".to_lowercase().as_str()));
+        assert!(!is_prefix_key("pr%+5fix"));
+        assert!(is_prefix_key("%70refix") && is_prefix_key("%70REFIX".to_lowercase().as_str()));
     }
 
     #[test]
@@ -185,10 +216,7 @@ mod tests {
         #[test]
         fn exactly_one_prefix_and_it_starts_with_the_tenant(q in "[a-z%0-9=&;+._-]{0,40}") {
             let out = scope_list_query(Some(&q), &tenant());
-            let prefixes: Vec<_> = out
-                .split('&')
-                .filter(|p| is_prefix_key(p.split('=').next().unwrap_or_default()))
-                .collect();
+            let prefixes = decoded_prefixes(&out);
             prop_assert_eq!(prefixes.len(), 1);
             let value = prefixes[0].split_once('=').map_or("", |(_, v)| v);
             prop_assert!(decode(value).starts_with(b"t_acme__"));

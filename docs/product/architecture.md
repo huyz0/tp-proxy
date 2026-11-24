@@ -113,14 +113,16 @@ message ResolveRequest {
 
 message ResolveResponse {
   string tenant_id = 1;
-  repeated string key_headers = 2;    // REQUIRED: every header the answer depended on
+  repeated string key_headers = 2;    // REQUIRED: every header the answer depended on; pseudo-headers
+                                      // such as :authority (Envoy's form of Host) are allowed
   uint32 fingerprint_ttl_seconds = 3; // bounded by credential expiry
   Grant grant = 4;
 }
 
 message Grant {
   string physical_namespace = 1;      // must match [A-Za-z0-9-_.]{1,128}
-  string list_prefix = 2;             // tenant's physical prefix, for List
+  string list_prefix = 2;             // tenant's physical prefix, for List; must not be a prefix of
+                                      // another tenant's (end it with a delimiter, e.g. t_acme__)
   string region = 3;                  // selects the Envoy cluster
   Credential upstream = 4;
   Kms kms = 5;                        // absent: no encryption fields injected

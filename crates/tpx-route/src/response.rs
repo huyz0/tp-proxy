@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use memchr::memmem;
 use serde_json::Value;
-use tpx_core::{ListPrefix, LogicalNamespace, PhysicalNamespace};
+use tpx_core::{ListPrefix, LogicalNamespaceRef, PhysicalNamespace};
 
 /// A response body the mapping does not recognise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -118,7 +118,7 @@ impl Names<'_> {
 pub fn map_metadata_response<'b>(
     body: &'b [u8],
     physical: &PhysicalNamespace,
-    logical: &LogicalNamespace,
+    logical: LogicalNamespaceRef<'_>,
     prefix: Option<&ListPrefix>,
 ) -> Result<Cow<'b, [u8]>, MapError> {
     let mentions = |needle: &str| memmem::find(body, needle.as_bytes()).is_some();
@@ -208,7 +208,7 @@ mod tests {
         map_metadata_response(
             body,
             &PhysicalNamespace::parse("t_acme__orders").unwrap(),
-            &LogicalNamespace::parse("orders").unwrap(),
+            LogicalNamespaceRef::parse("orders").unwrap(),
             p,
         )
     }

@@ -2,17 +2,20 @@
 //! decoding, no normalisation. A path that needs either is not one turbopuffer
 //! documents, so it is refused rather than interpreted.
 
-use tpx_core::{LogicalNamespace, OperationToken, Route};
+use tpx_core::{LogicalNamespaceRef, OperationToken, Route};
 
-/// A classified request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Classified {
+/// A classified request, borrowing from the path: classifying allocates
+/// nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Classified<'a> {
     /// The route.
     pub route: Route,
-    /// The namespace from the path; `None` only for [`Route::List`].
-    pub namespace: Option<LogicalNamespace>,
-    /// The operation token, for [`Route::PollOperation`] only.
-    pub operation: Option<OperationToken>,
+    /// The namespace from the path, validated; `None` only for
+    /// [`Route::List`].
+    pub namespace: Option<LogicalNamespaceRef<'a>>,
+    /// The operation token, validated as an [`OperationToken`]; for
+    /// [`Route::PollOperation`] only.
+    pub operation: Option<&'a str>,
 }
 
 /// The path without its query string.
@@ -30,15 +33,17 @@ pub(crate) fn split_query(path: &str) -> (&str, Option<&str>) {
 /// exactly and case-sensitively. A percent-encoded byte, `.` or `..`, an empty
 /// segment or a trailing slash anywhere before the query string means `None`.
 #[must_use]
-pub fn classify(method: &str, path: &str) -> Option<Classified> {
-    let (path, _) = split_query(path);
-    if path.contains('#') {
-        return None;
-    }
-    let (v1, rest) = if let Some(rest) = path.strip_prefix("/v1/namespaces") {
-        (true, rest)
-    } else {
-        (false, path.strip_prefix("/v2/namespaces")?)
+pub fn classify<'a>(method: &str, path: &'a str) -> Option<Classified<'a>> {
+    // One scan for the end of the path; a `#` before any `?` is refused.
+    let path = match memchr::memchr2(b'?', b'#', path.as_bytes()) {
+        Some(i) if path.as_bytes()[i] == b'#' => return None,
+        Some(i) => &path[..i],
+        None => path,
+    };
+    let (v1, rest) = match path.as_bytes().get(..14)? {
+        b"/v1/namespaces" => (true, &path[14..]),
+        b"/v2/namespaces" => (false, &path[14..]),
+        _ => return None,
     };
     if rest.is_empty() {
         return (v1 && method == "GET").then_some(Classified {
@@ -47,21 +52,19 @@ pub fn classify(method: &str, path: &str) -> Option<Classified> {
             operation: None,
         });
     }
-    let mut segs = rest.strip_prefix('/')?.split('/');
-    let ns = segs.next()?;
-    let a = segs.next();
-    let b = segs.next();
-    if segs.next().is_some() {
-        return None;
-    }
+    let (ns, a, b) = segments(rest.strip_prefix('/')?)?;
     let route = if v1 {
         v1_route(method, a, b)?
     } else {
         v2_route(method, a, b)?
     };
-    let namespace = LogicalNamespace::parse(ns).ok()?;
+    let namespace = LogicalNamespaceRef::parse(ns).ok()?;
     let operation = match route {
-        Route::PollOperation => Some(OperationToken::parse(b?).ok()?),
+        Route::PollOperation => {
+            let token = b?;
+            OperationToken::validate(token).ok()?;
+            Some(token)
+        }
         _ => None,
     };
     Some(Classified {
@@ -69,6 +72,29 @@ pub fn classify(method: &str, path: &str) -> Option<Classified> {
         namespace: Some(namespace),
         operation,
     })
+}
+
+/// Split `ns[/a[/b]]` into at most three segments with `memchr`; a fourth
+/// segment is `None`.
+fn segments(s: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
+    let (ns, rest) = next(s);
+    let Some(rest) = rest else {
+        return Some((ns, None, None));
+    };
+    let (a, rest) = next(rest);
+    let Some(rest) = rest else {
+        return Some((ns, Some(a), None));
+    };
+    let (b, rest) = next(rest);
+    rest.is_none().then_some((ns, Some(a), Some(b)))
+}
+
+/// The first segment of `s` and what follows its `/`, if any.
+fn next(s: &str) -> (&str, Option<&str>) {
+    match memchr::memchr(b'/', s.as_bytes()) {
+        Some(i) => (&s[..i], Some(&s[i + 1..])),
+        None => (s, None),
+    }
 }
 
 fn v2_route(method: &str, a: Option<&str>, b: Option<&str>) -> Option<Route> {
@@ -103,6 +129,7 @@ fn v1_route(method: &str, a: Option<&str>, b: Option<&str>) -> Option<Route> {
 pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
+    use tpx_core::LogicalNamespaceRef;
 
     /// Every row of the route table, as (method, path, route).
     pub(crate) const TABLE: &[(&str, &str, Route)] = &[
@@ -150,11 +177,12 @@ pub(crate) mod tests {
             } else {
                 assert_eq!(c.namespace.unwrap().as_str(), "orders", "{method} {path}");
             }
-            let with_query = classify(method, &format!("{path}?x=1&y=%2F")).unwrap();
+            let queried = format!("{path}?x=1&y=%2F");
+            let with_query = classify(method, &queried).unwrap();
             assert_eq!(with_query.route, *route);
         }
         let poll = classify("GET", "/v1/namespaces/orders/operations/tpuf-abc123").unwrap();
-        assert_eq!(poll.operation.unwrap().as_str(), "tpuf-abc123");
+        assert_eq!(poll.operation, Some("tpuf-abc123"));
         assert!(
             Route::ALL
                 .iter()
@@ -252,7 +280,7 @@ pub(crate) mod tests {
             if let Some(c) = classify(method, &path) {
                 let (p, _) = split_query(&path);
                 let third = p.split('/').nth(3);
-                prop_assert_eq!(c.namespace.as_ref().map(LogicalNamespace::as_str), third);
+                prop_assert_eq!(c.namespace.as_ref().map(LogicalNamespaceRef::as_str), third);
             }
         }
 
