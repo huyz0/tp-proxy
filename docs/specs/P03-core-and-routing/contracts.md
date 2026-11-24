@@ -202,3 +202,17 @@ Matching is exact and case-sensitive on method and segments, with no
 decoding. A `%`, `.` or `..` as a namespace, an empty segment, a trailing
 slash, a `#` or an extra segment gives `None`. `GetMetadata` is accepted on
 `/v1/` and `/v2/`.
+
+```rust
+/// Replace the namespace segment; the query is copied byte for byte.
+/// None for List or a path without the classified shape.
+pub fn rewrite_path(route: Route, path: &str, physical: &PhysicalNamespace) -> Option<String>;
+/// `prefix=<tenant><client raw value>` first, then every other parameter.
+pub fn scope_list_query(query: Option<&str>, prefix: &ListPrefix) -> String;
+/// `/v1/namespaces?<scoped query>`, or None if `path` is not the list path.
+pub fn rewrite_list_path(path: &str, prefix: &ListPrefix) -> Option<String>;
+```
+
+Parameter names are compared after percent-decoding, so `pr%65fix=` is a
+prefix; `&` and `;` both separate; the first client `prefix` wins and the rest
+are dropped. The upstream query always has exactly one `prefix`.

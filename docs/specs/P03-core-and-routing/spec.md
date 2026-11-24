@@ -49,9 +49,9 @@ commit, so each criterion below is declared (bold id) in the commit that adds
 its test; until then it is marked pending.
 
 - **P03-AC1** Given each route in the route table, when classified, then the route and namespace are returned; given any other method or path, then `None`.
-- P03-AC2 (pending) Given `/v2/namespaces/orders/query?x=1` and physical `t_acme__orders`, when rewritten, then the result is `/v2/namespaces/t_acme__orders/query?x=1`.
+- **P03-AC2** Given `/v2/namespaces/orders/query?x=1` and physical `t_acme__orders`, when rewritten, then the result is `/v2/namespaces/t_acme__orders/query?x=1`.
 - **P03-AC3** Given a percent-encoded `/` or `..` in the namespace segment, when classified, then `None`.
-- P03-AC4 (pending) Given a list query with a client `prefix=foo` and tenant prefix `t_acme__`, when scoped, then the upstream prefix is `t_acme__foo`.
+- **P03-AC4** Given a list query with a client `prefix=foo` and tenant prefix `t_acme__`, when scoped, then the upstream prefix is `t_acme__foo`.
 - P03-AC5 (pending) Given a list response with ids `t_acme__a`, `t_other__b`, when mapped, then the client sees only `a`.
 - **P03-AC6** Given a `SecretString`, when formatted with `{:?}` or `{}`, then the output is `[redacted]`.
 

@@ -100,7 +100,7 @@ fn v1_route(method: &str, a: Option<&str>, b: Option<&str>) -> Option<Route> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
 
