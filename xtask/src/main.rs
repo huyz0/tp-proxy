@@ -1,0 +1,221 @@
+//! The single task runner. Git hooks, CI and agent hooks all call these
+//! commands, so no check is implemented twice. Run `cargo xtask help`.
+
+mod agent_hook;
+mod arch;
+mod bench;
+mod budgets;
+mod ci;
+mod commit_msg;
+mod coverage;
+mod crypto;
+mod e2e;
+mod fuzz;
+mod gates;
+mod images;
+mod metadata;
+mod proc;
+mod sansio;
+mod secrets;
+mod tests_kept;
+mod trace;
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use proc::{Outcome, workspace_root};
+
+const USAGE: &str = "\
+usage: cargo xtask <command>
+
+  ci                  every per-commit check, in order
+  gate <phase>        the phase's completion gate, e.g. `gate P00`
+  check-crate <name>  fmt, clippy and tests for one crate
+  fmt | clippy | test | doc
+  coverage [crate]    per-crate line coverage against the floors
+  budgets             source file size budget, and every threshold
+  arch                crate dependencies point downward only
+  crypto-free         shipped crates link no TLS, crypto or KMS crate
+  sans-io             pure crates name no socket and read no real clock
+  secrets             no expose() result reaches a formatting macro
+  tests-kept [--base <rev>] [--staged <message-file>]
+                      no test disappears without a `Removes-test:` line
+  trace               every acceptance id in docs/specs has a test
+  commit-msg <file>   the commit-msg hook: subject, trailer, tests-kept
+  agent-hook <pre-edit|post-edit>
+                      agent edit hooks; read the hook JSON on stdin
+  bench               instruction counts for the hot-path cases, recorded
+  images <module|probe|minifugu|mock-tpuf>
+                      build a Docker image (see xtask/src/images.rs)
+  e2e [tier] [--no-build]
+                      the Docker tiers (mocks, capture); fails without Docker
+  fuzz [target] [--seconds N]
+                      the cargo-fuzz targets in fuzz/, 60 s each by default
+  perf | mutants
+                      not built yet; each names the phase that builds it
+  skills | adrs       skill frontmatter and ADR structure
+";
+
+/// Commands that exist so nobody wonders, each with the phase that builds it.
+const STUBS: &[(&str, &str)] = &[
+    ("perf", "P07 (three-leg latency harness)"),
+    ("mutants", "P12"),
+];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let root = workspace_root();
+    if let ["agent-hook", kind] = args.as_slice() {
+        // Claude Code reads exit code 2 as "blocked, tell the agent why".
+        let mut payload = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut payload);
+        return match agent_hook_run(&root, kind, &payload) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(msg) => {
+                eprintln!("xtask: {msg}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    match dispatch(&root, &args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(msg) => {
+            eprintln!("xtask: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn agent_hook_run(root: &Path, kind: &str, payload: &str) -> Outcome {
+    match kind {
+        "pre-edit" => agent_hook::pre_edit(payload),
+        "post-edit" => agent_hook::post_edit(root, payload, &|k| ci::check_crate(root, k)),
+        other => Err(format!("unknown agent hook `{other}`")),
+    }
+}
+
+fn dispatch(root: &Path, args: &[&str]) -> Outcome {
+    match args {
+        [] | ["ci"] => run_ci(root),
+        ["help" | "--help" | "-h"] => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        ["gate", phase] => gates::run(
+            root,
+            phase,
+            &run_ci,
+            &|r, c| coverage::check(r, Some(c)),
+            &|r, t| e2e_run(r, &[t]),
+        ),
+        ["check-crate", krate] => ci::check_crate(root, krate),
+        ["coverage"] => coverage::check(root, None),
+        ["coverage", krate] => coverage::check(root, Some(krate)),
+        ["fmt"] => ci::fmt(root, None),
+        ["clippy"] => ci::clippy(root, None),
+        ["test"] => ci::test(root, None),
+        ["doc"] => ci::doc(root),
+        ["bench"] => bench::run(root),
+        ["budgets"] => budgets::check(root),
+        ["arch"] => arch::check(root),
+        ["crypto-free"] => crypto::check(root),
+        ["sans-io"] => sansio::check(root),
+        ["secrets"] => secrets::check(root),
+        ["trace"] => trace::check(root),
+        ["skills"] => gates::skills(root, &[]),
+        ["adrs"] => gates::adrs(root, 0),
+        ["tests-kept"] => tests_kept_default(root),
+        ["tests-kept", "--staged", message] => tests_kept_staged(root, message),
+        ["tests-kept", "--base", base] => {
+            tests_kept::check(root, base, &tests_kept::Head::Rev("HEAD".into()), None)
+        }
+        ["images", name] => images::build(root, name),
+        ["fuzz", rest @ ..] => fuzz::run(root, &fuzz::parse(rest)?),
+        ["e2e", rest @ ..] => e2e_run(root, rest),
+        ["commit-msg", file] => {
+            commit_msg::check(&proc::read(Path::new(file))?)?;
+            tests_kept_staged(root, file)
+        }
+        [cmd, ..] if STUBS.iter().any(|(c, _)| c == cmd) => {
+            let phase = STUBS.iter().find(|(c, _)| c == cmd).map_or("", |(_, p)| *p);
+            Err(format!("`{cmd}` is not built yet; it arrives in {phase}"))
+        }
+        _ => Err(format!("unknown command `{}`\n{USAGE}", args.join(" "))),
+    }
+}
+
+/// `xtask e2e` with the real Docker, image builds and cargo.
+fn e2e_run(root: &Path, args: &[&str]) -> Outcome {
+    let env = e2e::Env {
+        docker: &|| e2e::docker_available(root),
+        image: &|name| images::build(root, name),
+        cargo: &|args| proc::run(root, "cargo", args, &[]),
+    };
+    e2e::run(args, &env)
+}
+
+/// Every per-commit check. The order puts the fast static checks first.
+fn run_ci(root: &Path) -> Outcome {
+    ci::fmt(root, None)?;
+    budgets::check(root)?;
+    sansio::check(root)?;
+    arch::check(root)?;
+    crypto::check(root)?;
+    secrets::check(root)?;
+    tests_kept_default(root)?;
+    trace::check(root)?;
+    gates::skills(root, &[])?;
+    gates::adrs(root, 0)?;
+    ci::clippy(root, None)?;
+    ci::test(root, None)?;
+    ci::doc(root)?;
+    println!("\nxtask: ci passed");
+    Ok(())
+}
+
+/// `tests-kept` against where this branch left `origin/main`.
+fn tests_kept_default(root: &Path) -> Outcome {
+    match tests_kept::default_base(root) {
+        Some(base) => tests_kept::check(root, &base, &tests_kept::Head::Rev("HEAD".into()), None),
+        None => {
+            println!("tests-kept: no commits ahead of origin/main, nothing to compare");
+            Ok(())
+        }
+    }
+}
+
+/// `tests-kept` for the commit being made: the index against the base, with
+/// the pending message's `Removes-test:` lines.
+fn tests_kept_staged(root: &Path, message_file: &str) -> Outcome {
+    let message = proc::read(Path::new(message_file))?;
+    match tests_kept::merge_base(root) {
+        Some(base) => tests_kept::check(root, &base, &tests_kept::Head::Index, Some(&message)),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_command_fails_with_usage() {
+        let err = dispatch(Path::new("."), &["frobnicate"]).unwrap_err();
+        assert!(err.contains("unknown command `frobnicate`"), "{err}");
+        assert!(err.contains("usage:"), "{err}");
+    }
+
+    #[test]
+    fn stubs_fail_and_name_the_phase_that_builds_them() {
+        let err = dispatch(Path::new("."), &["perf"]).unwrap_err();
+        assert!(err.contains("P07"), "{err}");
+        assert!(agent_hook_run(Path::new("."), "nope", "").is_err());
+        assert!(agent_hook_run(Path::new("."), "pre-edit", "{}").is_ok());
+    }
+
+    #[test]
+    fn help_succeeds() {
+        assert!(dispatch(Path::new("."), &["help"]).is_ok());
+    }
+}

@@ -1,0 +1,17 @@
+# Workspace-excluded (ADR 0001): this crate will link the Envoy dynamic-modules
+# SDK, which needs libclang and pins an Envoy ABI. Build it on its own from this
+# directory. P01 decides the SDK pin; P07 fills it in.
+[package]
+name = "tpx-module-sdk"
+description = "Envoy dynamic-module glue over the tpx filter brain."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+tpx-core = { path = "../tpx-core" }
+tpx-filter = { path = "../tpx-filter" }

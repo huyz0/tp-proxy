@@ -1,0 +1,25 @@
+[package]
+name = "tpx-bench"
+description = "Latency summaries and judges for the three-leg harness. Dev only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tpx-core.workspace = true
+tpx-route.workspace = true
+
+[dev-dependencies]
+tpx-json.workspace = true
+
+# Instruction counts under valgrind (`cargo xtask bench`). A plain binary, not
+# a test harness, so the count is the code under test and nothing else.
+[[bench]]
+name = "instructions"
+harness = false
+
+[lints]
+workspace = true
