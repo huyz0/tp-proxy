@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
+use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::TcpListenerStream;
 use tpx_bridge::claim::ClaimStore;
 use tpx_bridge::config::Config;
@@ -38,7 +39,15 @@ async fn run(args: &[String]) -> Result<(), String> {
             .map(TcpListenerStream::new)
             .map_err(|e| format!("bind {a}: {e}"))
     };
-    let mirrors = bind(config.mirror_listen).await?;
+    // A capture stream's answer is small frames (read reports, the ack)
+    // the filter waits on: without TCP_NODELAY, Nagle holds them for the
+    // peer's delayed ACK, about 40 ms each.
+    let mirrors = bind(config.mirror_listen).await?.map(|c| {
+        c.and_then(|s| {
+            s.set_nodelay(true)?;
+            Ok(s)
+        })
+    });
     let logs = bind(config.access_log_listen).await?;
     let admin = bind(config.admin_listen).await?;
     eprintln!(

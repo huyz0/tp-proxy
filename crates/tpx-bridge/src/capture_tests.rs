@@ -104,7 +104,7 @@ fn only_a_one_marks_a_capture_stream() {
 #[tokio::test]
 async fn a_capture_stream_is_answered_before_its_body_and_acked_after_the_spool() {
     let (m, mut rx) = mirrors(1 << 20, Duration::from_secs(5));
-    let acks = m.acks.clone();
+    let (acks, metrics) = (m.acks.clone(), Arc::clone(&m.metrics));
     let (body_tx, req) = stream();
     let answer = tokio::spawn(async move { m.handle(req).await });
     started(&mut rx, Some(MirrorId::for_test(4))).await;
@@ -140,11 +140,17 @@ async fn a_capture_stream_is_answered_before_its_body_and_acked_after_the_spool(
     acks.settle("r1", Ack::Spooled);
     assert!(matches!(next(&mut body).await, Next::Ack(Some(a)) if a == "spooled"));
     assert!(matches!(next(&mut body).await, Next::End));
+    assert_eq!(metrics.get("tpx_bridge_capture_streams_total", &[]), 1);
+    assert_eq!(
+        metrics.get("tpx_bridge_capture_acks_total", &[("ack", "spooled")]),
+        1
+    );
 }
 
 #[tokio::test]
 async fn reads_are_reported_at_least_every_64_kib_and_at_the_end() {
     let (m, mut rx) = mirrors(1 << 30, Duration::from_secs(5));
+    let metrics = Arc::clone(&m.metrics);
     let (body_tx, req) = stream();
     let answer = tokio::spawn(async move { m.handle(req).await });
     started(&mut rx, Some(MirrorId::for_test(5))).await;
@@ -170,6 +176,13 @@ async fn reads_are_reported_at_least_every_64_kib_and_at_the_end() {
     assert!(matches!(rx.recv().await, Some(Event::Body { .. })));
     // The outcome still goes to the join, which publishes nothing for it.
     assert!(matches!(rx.recv().await, Some(Event::Outcome(o)) if o.status == 404));
+    assert_eq!(
+        metrics.get(
+            "tpx_bridge_outcomes_total",
+            &[("route", "write"), ("class", "other")]
+        ),
+        1
+    );
 }
 
 #[tokio::test]

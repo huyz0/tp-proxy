@@ -91,7 +91,7 @@ in the commit that adds its test.
 - **P13-AC3** Given a stopped bridge, when a captured write arrives, then
   it waits `admit_timeout_ms` and gets `503 capture_unavailable`, and
   turbopuffer receives nothing.
-- P13-AC4: Given a bridge restarted while writes arrive, when it is back
+- **P13-AC4** Given a bridge restarted while writes arrive, when it is back
   within `admit_timeout_ms`, then every write gets a 2xx and has a record.
 - **P13-AC5** Given a captured write turbopuffer refuses, when the 4xx
   arrives, then the client gets it without waiting for the bridge, and no
@@ -99,7 +99,7 @@ in the commit that adds its test.
 - **P13-AC6** Given a bridge that fails after the upstream answered, when
   the stream resets, then the client still gets the upstream's answer and
   the filter counts `capture_lost`.
-- P13-AC7: Given 1,000 sequential captured writes to one namespace,
+- **P13-AC7** Given 1,000 sequential captured writes to one namespace,
   alternating small and large bodies with namespace deletes, when consumed,
   then the records are in the order sent (P09-AC4 on the new path).
 - P13-AC8: Given a small captured write, when measured as P09-AC7 is,

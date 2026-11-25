@@ -22,7 +22,7 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
     (
         "tpx_bridge_outcomes_total",
         "counter",
-        "Access log outcomes of captured routes, by route and status class.",
+        "Outcomes of captured routes, from capture streams or the access log, by route and status class.",
     ),
     (
         "tpx_bridge_published_total",
@@ -43,6 +43,16 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
         "tpx_bridge_gap_total",
         "counter",
         "Successful captured writes whose record was never built, by route.",
+    ),
+    (
+        "tpx_bridge_capture_streams_total",
+        "counter",
+        "Capture streams the join took (ADR 0031).",
+    ),
+    (
+        "tpx_bridge_capture_acks_total",
+        "counter",
+        "Acknowledgements sent on capture streams, by ack: spooled or failed.",
     ),
     (
         "tpx_bridge_spooled_bytes",

@@ -52,6 +52,15 @@ bridge, and the client's answer waits for it.
   a mirror was, and joined with the outcome in its own trailers. The
   access-log join goes once nothing uses it.
 
+- **The SDK glue's one `unsafe`.** The SDK marks its side-stream calls
+  (`send_http_stream_data`, `send_http_stream_trailers`,
+  `reset_http_stream`) unsafe because they take a raw handle. Envoy v1.37.0
+  looks each handle up in the filter's map of open streams and ignores one
+  it does not hold, so a stale handle is harmless. `tpx-module-sdk` turns
+  `unsafe_code` from forbid to deny, and `src/stream.rs` alone allows it,
+  wrapping the three calls (docs/standards/rust.md asks for an ADR for that
+  exception: this is it).
+
 ## Consequences
 
 - **No capture is dropped for being slow.** When the bridge falls behind,

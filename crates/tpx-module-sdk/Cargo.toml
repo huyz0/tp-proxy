@@ -22,7 +22,9 @@ tpx-route = { path = "../tpx-route" }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time", "net"] }
 
 [lints.rust]
-unsafe_code = "forbid"
+# Denied, not forbidden: `src/stream.rs` alone allows it, for the SDK's
+# side-stream calls (ADR 0031).
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [lints.clippy]

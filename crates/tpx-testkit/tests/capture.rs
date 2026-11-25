@@ -1,6 +1,5 @@
-//! The `capture` Docker tier (P09): the module image mirrors captured
-//! writes to the bridge image, which joins each with Envoy's access log
-//! entry and publishes to Redpanda; records are read back with `rpk`. Run by
+//! The `capture` Docker tier (P09, P13): the module streams each captured
+//! write to the bridge, which spools and publishes it; read with `rpk`. Run by
 //! `cargo xtask e2e capture`, which builds the images first.
 
 #![allow(clippy::disallowed_methods)]
@@ -9,6 +8,8 @@
 // Helpers outside test bodies may unwrap too: a failure is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "capture/backpressure.rs"]
+mod backpressure;
 #[path = "capture/routes.rs"]
 mod routes;
 mod stack;
@@ -25,22 +26,6 @@ use stack::writes::member;
 use stack::{CLIENT_TOKEN, UPSTREAM_KEY};
 use tpx_core::Route;
 use tpx_core::capture::{DeadLetterReason, header};
-use tpx_testkit::services::redpanda;
-use tpx_testkit::{Network, start};
-
-#[tokio::test]
-#[ignore = "docker: cargo xtask e2e capture"]
-async fn redpanda_starts_and_reports_ready() {
-    let net = Network::create("redpanda").await.unwrap();
-    let r = start(redpanda(), &net).await.unwrap();
-    assert!(
-        r.internal_addr().ends_with("-redpanda:9092"),
-        "{}",
-        r.internal_addr()
-    );
-    let logs = r.logs().await.unwrap();
-    assert!(!logs.is_empty());
-}
 
 /// P09-AC1: one record, keyed by the physical namespace, holding the body
 /// as forwarded (with the injected `encryption`) and every header.

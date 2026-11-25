@@ -70,6 +70,7 @@ impl Mirrors {
         let Ok(Some(id)) = rx.await else {
             return reply(StatusCode::SERVICE_UNAVAILABLE);
         };
+        self.metrics.inc("tpx_bridge_capture_streams_total", &[]);
         let (tx, frames) = mpsc::channel(16);
         tokio::spawn(async move { self.capture_body(id, at, body, tx).await });
         let frames = ReceiverStream::new(frames).map(Ok::<_, std::convert::Infallible>);
@@ -103,7 +104,7 @@ impl Mirrors {
         };
         let succeeded = (200..300).contains(&status);
         if succeeded && failed {
-            let _ = tx.send(ack(Ack::Failed)).await;
+            self.send_ack(&tx, Ack::Failed).await;
         }
         let wait = (succeeded && !failed).then(|| self.acks.wait(&at.tag));
         let outcome = Outcome {
@@ -111,6 +112,11 @@ impl Mirrors {
             status,
             route: Some(at.route),
         };
+        let class = if succeeded { "2xx" } else { "other" };
+        self.metrics.inc(
+            "tpx_bridge_outcomes_total",
+            &[("route", at.route.as_str()), ("class", class)],
+        );
         if self.events.send(Event::Outcome(outcome)).await.is_err() {
             self.acks.forget(&at.tag);
             return;
@@ -122,7 +128,13 @@ impl Mirrors {
             self.acks.forget(&at.tag);
             Ack::Failed
         };
-        let _ = tx.send(ack(answer)).await;
+        self.send_ack(&tx, answer).await;
+    }
+
+    async fn send_ack(&self, tx: &mpsc::Sender<Frame<Bytes>>, a: Ack) {
+        self.metrics
+            .inc("tpx_bridge_capture_acks_total", &[("ack", a.as_str())]);
+        let _ = tx.send(ack(a)).await;
     }
 }
 

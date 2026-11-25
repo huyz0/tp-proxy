@@ -1,7 +1,7 @@
 //! `EnvoyActions` over the SDK's per-stream filter handle.
 
-use envoy_proxy_dynamic_modules_rust_sdk::{EnvoyHttpFilter, EnvoyHttpFilterScheduler};
 use envoy_proxy_dynamic_modules_rust_sdk::abi;
+use envoy_proxy_dynamic_modules_rust_sdk::{EnvoyHttpFilter, EnvoyHttpFilterScheduler};
 use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume};
 use tpx_route::LocalReply;
 
@@ -67,28 +67,18 @@ impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
         drop(buffers);
         let mut sent = 0;
         for c in chunks {
-            // SAFETY: `stream` came from `start_http_stream` on this filter
-            // and the filter forgets it once it ends or is reset.
-            unsafe {
-                self.envoy.send_http_stream_data(stream, &c, false);
-            }
+            crate::stream::data(self.envoy, stream, &c);
             sent += c.len() as u64;
         }
         sent
     }
 
     fn capture_trailers(&mut self, stream: u64, status: u16) {
-        let status = status.to_string();
-        // SAFETY: as in `capture_body`.
-        unsafe {
-            self.envoy
-                .send_http_stream_trailers(stream, vec![("x-tpx-status", status.as_bytes())]);
-        }
+        crate::stream::trailers(self.envoy, stream, status.to_string().as_bytes());
     }
 
     fn capture_reset(&mut self, stream: u64) {
-        // SAFETY: as in `capture_body`.
-        unsafe { self.envoy.reset_http_stream(stream) };
+        crate::stream::reset(self.envoy, stream);
     }
 }
 

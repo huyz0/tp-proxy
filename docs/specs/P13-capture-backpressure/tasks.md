@@ -10,5 +10,5 @@ One task, one commit, every commit green.
 | P13.4 | Filter: `CaptureStream`, `CaptureEvent`, the admission and ack state machine and the per-worker budget; `ErrorCode::CaptureUnavailable` | done |
 | P13.5 | Module: the SDK side stream wired to the filter | done |
 | P13.6 | Bootstrap: mirror policies removed, the bridge cluster's limits, the filter's `capture` config, deploy config regenerated | done |
-| P13.7 | e2e: the capture tier on the new path, AC2 to AC7 | todo |
+| P13.7 | e2e: the capture tier on the new path, AC2 to AC7 | done |
 | P13.8 | Measure against main (AC1, AC8), docs, and the bridge's access-log join removed | todo |
