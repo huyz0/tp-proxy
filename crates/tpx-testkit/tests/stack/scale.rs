@@ -255,6 +255,14 @@ impl Memory {
         } else {
             (end as f64 - base as f64) / base as f64 * 100.0
         };
-        json!({"warm_bytes": base, "end_bytes": end, "growth_pct": growth, "samples": self.samples.len()})
+        // One sample a minute, `[seconds, bytes]`, to show the curve.
+        let series: Vec<Value> = self
+            .samples
+            .iter()
+            .step_by(6)
+            .map(|(t, b)| json!([t.as_secs(), b]))
+            .collect();
+        json!({"warm_bytes": base, "end_bytes": end, "growth_pct": growth,
+               "samples": self.samples.len(), "series": series})
     }
 }

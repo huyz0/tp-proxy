@@ -23,6 +23,9 @@ hyper-util = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
 tokio-stream = { workspace = true, features = ["net"] }
 tonic = { workspace = true, features = ["codegen", "server", "router"] }
+# musl's malloc holds on to memory under churn; the static binary uses
+# mimalloc instead (see main.rs).
+mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
 tpx-testkit.workspace = true

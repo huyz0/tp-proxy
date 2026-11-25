@@ -123,3 +123,14 @@ change.
   `churn_keeps_a_shard_near_its_live_slots_not_its_capacity`).
 
 The 5% budget, the warm-up and the windows are unchanged.
+
+With both fixed, the module's soak passed (Envoy +3.1%, bridge +3.4%), but
+ext_proc still grew 34%: from 1.20 to 1.61 MB, and its 20-minute curve
+kept rising at about 320 bytes per new tenant after the cache had levelled
+off. The cache alone, under a counting allocator for an hour of simulated
+churn, holds flat at about 610 KB from minute 10, and ext_proc's thread
+count stayed at 5 while its memory mappings grew. The static musl binary
+used musl's own malloc, which keeps freed memory under this churn. It now
+uses mimalloc: the same soak holds at 12.2 to 12.7 MB from minute 4 to
+minute 10. mimalloc's footprint is larger (it keeps its segments committed:
+about 12 MB against about 1.5), and flat.
