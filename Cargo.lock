@@ -2692,6 +2692,7 @@ dependencies = [
 name = "tpx-filter"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "stats_alloc",

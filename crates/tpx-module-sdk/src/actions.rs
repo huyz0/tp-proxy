@@ -1,7 +1,8 @@
 //! `EnvoyActions` over the SDK's per-stream filter handle.
 
 use envoy_proxy_dynamic_modules_rust_sdk::{EnvoyHttpFilter, EnvoyHttpFilterScheduler};
-use tpx_filter::{BodyPart, EnvoyActions, Metric, RequestHeaders, Resume};
+use envoy_proxy_dynamic_modules_rust_sdk::abi;
+use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume};
 use tpx_route::LocalReply;
 
 use crate::metrics::Metrics;
@@ -39,6 +40,58 @@ fn concat(
     }
 }
 
+/// How long a capture stream may live. The bridge ends it once the record
+/// is spooled or given up; this only bounds a bridge that never answers.
+const CAPTURE_STREAM_TIMEOUT_MS: u64 = 3_600_000;
+
+impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
+    fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> Option<u64> {
+        // Never ended here: the outcome trailers end it (P13.2).
+        let (res, stream) = self.envoy.start_http_stream(
+            cluster,
+            headers.to_vec(),
+            None,
+            false,
+            CAPTURE_STREAM_TIMEOUT_MS,
+        );
+        (res == abi::envoy_dynamic_module_type_http_callout_init_result::Success).then_some(stream)
+    }
+
+    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64 {
+        let buffers = match part {
+            BodyPart::Received => self.envoy.get_received_request_body(),
+            BodyPart::Buffered => self.envoy.get_buffered_request_body(),
+        }
+        .unwrap_or_default();
+        let chunks: Vec<Vec<u8>> = buffers.iter().map(|b| b.as_slice().to_vec()).collect();
+        drop(buffers);
+        let mut sent = 0;
+        for c in chunks {
+            // SAFETY: `stream` came from `start_http_stream` on this filter
+            // and the filter forgets it once it ends or is reset.
+            unsafe {
+                self.envoy.send_http_stream_data(stream, &c, false);
+            }
+            sent += c.len() as u64;
+        }
+        sent
+    }
+
+    fn capture_trailers(&mut self, stream: u64, status: u16) {
+        let status = status.to_string();
+        // SAFETY: as in `capture_body`.
+        unsafe {
+            self.envoy
+                .send_http_stream_trailers(stream, vec![("x-tpx-status", status.as_bytes())]);
+        }
+    }
+
+    fn capture_reset(&mut self, stream: u64) {
+        // SAFETY: as in `capture_body`.
+        unsafe { self.envoy.reset_http_stream(stream) };
+    }
+}
+
 impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
     fn request_headers(&self) -> RequestHeaders {
         let headers = self.envoy.get_request_headers();
@@ -72,6 +125,10 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
 
     fn continue_decoding(&mut self) {
         self.envoy.continue_decoding();
+    }
+
+    fn continue_encoding(&mut self) {
+        self.envoy.continue_encoding();
     }
 
     fn resumer(&mut self) -> Box<dyn Resume> {

@@ -40,6 +40,52 @@ pub struct FilterConfig {
     /// (ADR 0030). Empty, the default, refuses them all. A rule may never
     /// name a namespace path.
     pub pass_through: Vec<PassThroughRule>,
+    /// Capture each captured route on a stream to the bridge, holding the
+    /// client until it is spooled (ADR 0031). Absent, nothing is captured
+    /// by the filter.
+    pub capture: Option<CaptureConfig>,
+}
+
+/// The `capture` block: where captured writes go, and how long and how
+/// much they may wait for the bridge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CaptureConfig {
+    /// The bridge's Envoy cluster.
+    pub cluster: String,
+    /// How long a captured request may wait for the bridge to take it, from
+    /// when it is routed, before it is answered 503 `capture_unavailable`.
+    pub admit_timeout_ms: u64,
+    /// Per worker, the body bytes of admitted captured requests not yet
+    /// acknowledged.
+    pub max_unacked_bytes: u64,
+    /// Per stream, the body bytes sent to the bridge and not yet read by it
+    /// before the client's body is held.
+    pub stream_window_bytes: u64,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        Self {
+            cluster: "tpx_bridge".into(),
+            admit_timeout_ms: 5_000,
+            max_unacked_bytes: 64 << 20,
+            stream_window_bytes: 4 << 20,
+        }
+    }
+}
+
+/// The capture settings the filter reads per request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capture {
+    /// The bridge's cluster.
+    pub cluster: Box<str>,
+    /// From a request's routing to its 503.
+    pub admit_timeout: Duration,
+    /// The per-worker budget.
+    pub max_unacked_bytes: u64,
+    /// The per-stream window.
+    pub stream_window_bytes: u64,
 }
 
 /// One `pass_through` entry: a method and a path pattern, either an exact
@@ -66,6 +112,7 @@ impl Default for FilterConfig {
             decision_header: false,
             runtime_threads: 1,
             pass_through: Vec::new(),
+            capture: None,
         }
     }
 }
@@ -105,8 +152,9 @@ impl FilterConfig {
     ///
     /// [`ConfigError`] for bad JSON, an unknown field, a zero deadline,
     /// capacity, TTL cap or thread count, a credential header that is not a
-    /// lowercase header name, a context field the member cannot hold, or a
-    /// `pass_through` rule that is malformed or names a namespace path.
+    /// lowercase header name, a context field the member cannot hold, a
+    /// `pass_through` rule that is malformed or names a namespace path, or
+    /// a `capture` block with no cluster or a zero limit.
     pub fn parse(bytes: &[u8]) -> Result<Self, ConfigError> {
         let config: Self = if bytes.iter().all(u8::is_ascii_whitespace) {
             Self::default()
@@ -137,6 +185,16 @@ impl FilterConfig {
         if !is_context_field(&config.context_field) {
             return Err(ConfigError::Invalid(
                 "context_field must be ASCII letters, digits or `_`, and not `mode` or `key_name`",
+            ));
+        }
+        if let Some(c) = &config.capture
+            && (c.cluster.is_empty()
+                || c.admit_timeout_ms == 0
+                || c.max_unacked_bytes == 0
+                || c.stream_window_bytes == 0)
+        {
+            return Err(ConfigError::Invalid(
+                "capture needs a cluster and every limit above 0",
             ));
         }
         config.pass_through_table()?;
@@ -181,6 +239,12 @@ impl FilterConfig {
             // `parse` checked the rules; a config built another way that
             // fails them passes nothing through.
             pass_through: self.pass_through_table().unwrap_or_default(),
+            capture: self.capture.as_ref().map(|c| Capture {
+                cluster: c.cluster.as_str().into(),
+                admit_timeout: Duration::from_millis(c.admit_timeout_ms),
+                max_unacked_bytes: c.max_unacked_bytes,
+                stream_window_bytes: c.stream_window_bytes,
+            }),
         }
     }
 }
@@ -199,6 +263,8 @@ pub struct Settings {
     pub context_field: Box<str>,
     /// The `pass_through` rules, checked at load (ADR 0030).
     pub pass_through: PassThrough,
+    /// Capture on a stream to the bridge (ADR 0031), when configured.
+    pub capture: Option<Capture>,
 }
 
 #[cfg(test)]
@@ -223,6 +289,7 @@ mod tests {
         let s = c.settings(HashMap::new());
         assert_eq!(&*s.context_field, "encryption_context");
         assert!(s.pass_through.is_empty());
+        assert_eq!(s.capture, None);
         let c = FilterConfig::parse(br#"{"context_field":"Context_2"}"#).unwrap();
         assert_eq!(&*c.settings(HashMap::new()).context_field, "Context_2");
     }
@@ -240,6 +307,25 @@ mod tests {
         let strip: Vec<_> = s.strip.iter().map(|h| &**h).collect();
         assert_eq!(strip, ["authorization", "x-api-key"]);
         assert!(s.decision_header);
+    }
+
+    #[test]
+    fn a_capture_block_takes_its_defaults() {
+        let c = FilterConfig::parse(br#"{"capture":{}}"#).unwrap();
+        let s = c.settings(HashMap::new()).capture.unwrap();
+        assert_eq!(&*s.cluster, "tpx_bridge");
+        assert_eq!(s.admit_timeout, Duration::from_secs(5));
+        assert_eq!(
+            (s.max_unacked_bytes, s.stream_window_bytes),
+            (64 << 20, 4 << 20)
+        );
+        let c =
+            FilterConfig::parse(br#"{"capture":{"cluster":"b","admit_timeout_ms":7}}"#).unwrap();
+        let s = c.settings(HashMap::new()).capture.unwrap();
+        assert_eq!(
+            (&*s.cluster, s.admit_timeout),
+            ("b", Duration::from_millis(7))
+        );
     }
 
     #[test]
@@ -278,6 +364,11 @@ mod tests {
             (br#"{"context_field":"mode"}"#, "context_field"),
             (br#"{"context_field":"a\"b"}"#, "context_field"),
             (br#"{"context_field":"a-b"}"#, "context_field"),
+            (br#"{"capture":{"cluster":""}}"#, "capture needs"),
+            (br#"{"capture":{"admit_timeout_ms":0}}"#, "capture needs"),
+            (br#"{"capture":{"max_unacked_bytes":0}}"#, "capture needs"),
+            (br#"{"capture":{"stream_window_bytes":0}}"#, "capture needs"),
+            (br#"{"capture":{"window":1}}"#, "unknown field"),
             (
                 br#"{"pass_through":[{"method":"GET","path":"/v1/namespaces/*"}]}"#,
                 "names a namespace path",

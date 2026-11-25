@@ -62,20 +62,22 @@ Absent, the filter does not capture, as now without a bridge.
 ## `tpx-filter`
 
 ```rust
-/// One stream to the bridge, as the filter drives it. Implemented by the
-/// module over the SDK's `start_http_stream`, and by `FakeActions`.
+/// A capture stream as the filter drives it. Implemented by the module
+/// over the SDK's `start_http_stream`, and by `FakeActions`.
 pub trait CaptureStream {
-    /// Open the stream; `false` when Envoy could not create it.
-    fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> bool;
-    /// Send body bytes, `end` on the last.
-    fn capture_data(&mut self, data: &[u8], end: bool);
-    /// Send the outcome trailers.
-    fn capture_trailers(&mut self, status: u16);
+    /// Open a stream on `cluster`, not ended; `None` when Envoy could not
+    /// create it.
+    fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> Option<u64>;
+    /// Send every byte of a request body part on the stream; returns how many.
+    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64;
+    /// Send the outcome trailer, which ends the request.
+    fn capture_trailers(&mut self, stream: u64, status: u16);
     /// Abandon the stream.
-    fn capture_reset(&mut self);
+    fn capture_reset(&mut self, stream: u64);
 }
 
-/// What the bridge said, delivered to the filter by the module.
+/// What the bridge said, delivered to the filter by the module with the
+/// stream's handle: `Filter::on_capture(&mut self, a, stream, event)`.
 pub enum CaptureEvent {
     /// Response headers, with their status.
     Headers(u16),
@@ -90,14 +92,22 @@ pub enum CaptureEvent {
 pub enum Ack { Spooled, Failed }
 ```
 
-`EnvoyActions` gains `CaptureStream` as a supertrait. `Filter` gains
-`on_capture(&mut self, a, CaptureEvent)`. New `Metric` variants count
-admission waits, refusals (`capture_unavailable`) and `capture_lost`.
+Data is never sent with `end_stream`: the stream ends with its trailers
+(P13.2). `EnvoyActions` gains `CaptureStream` as a supertrait, and
+`continue_encoding` to release a held response. `Spawn` gains
+`wake_after(delay, resume)`, for retries and the admission deadline.
+`Filter` gains `on_capture` and `on_stream_complete`, which resets a
+stream still open. `Metric::Capture(CaptureMetric)` counts `admitted`,
+`queued`, `retried`, `capture_unavailable` and `capture_lost`; the module
+exports it as `tpx_capture_total{event}`.
 
 `ErrorCode::CaptureUnavailable` answers `503` with the usual local reply
 body. It is added to `tpx-core`'s error codes. That is the one `tpx-core`
 change, a new variant, with its ADR (0031), fakes and every match in the
 same commit.
+
+The ext_proc backend implements `CaptureStream` as never opening a stream
+and refuses a config with a `capture` block.
 
 ## Bridge
 

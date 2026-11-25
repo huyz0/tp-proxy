@@ -244,6 +244,7 @@ impl<R: Resolver + 'static> Filter<R> {
     /// Answer locally from the body or trailer phase. The reply is the last
     /// call (see `Filter::reply`).
     fn refuse(&mut self, a: &mut impl EnvoyActions, code: ErrorCode) -> BodyStatus {
+        self.drop_capture(a);
         self.state = State::Done;
         self.body = None;
         a.metric(Metric::BodyRefused(code));
@@ -310,11 +311,18 @@ impl<R: Resolver + 'static> Filter<R> {
         let Some(mut w) = body.waiting.take() else {
             return;
         };
+        let answer = match w.answer.try_recv() {
+            // Not this resolve's wake (a capture timer): keep waiting.
+            Err(oneshot::error::TryRecvError::Empty) => {
+                body.waiting = Some(w);
+                return;
+            }
+            r => r.ok(),
+        };
         a.metric(Metric::ResolverLatency(now.saturating_since(w.started)));
-        let answer = w.answer.try_recv().ok();
         body.scanner.source_map_mut().answer(w.logical, answer);
         if let Step::Continue = self.advance(a, BodyPart::Buffered) {
-            a.continue_decoding();
+            self.pass_held(a);
         }
     }
 
@@ -326,11 +334,14 @@ impl<R: Resolver + 'static> Filter<R> {
         end_of_stream: bool,
     ) -> BodyStatus {
         self.ended |= end_of_stream;
-        if self.is_resolving() || self.waits_on_source() {
+        if self.is_resolving() || self.waits_on_source() || self.capture_holds_body() {
             return BodyStatus::Watermark;
         }
         match self.advance(a, BodyPart::Received) {
-            Step::Continue => BodyStatus::Continue,
+            Step::Continue => {
+                self.capture_send(a, BodyPart::Received);
+                BodyStatus::Continue
+            }
             Step::Hold => BodyStatus::Watermark,
             Step::Replied => BodyStatus::Stop,
         }
@@ -342,7 +353,7 @@ impl<R: Resolver + 'static> Filter<R> {
     /// body.
     pub fn on_request_trailers(&mut self, a: &mut impl EnvoyActions) -> HeadersStatus {
         self.ended = true;
-        if self.is_resolving() || self.waits_on_source() {
+        if self.is_resolving() || self.waits_on_source() || self.capture_holds_trailers() {
             return HeadersStatus::Stop;
         }
         let Some(body) = self.body() else {

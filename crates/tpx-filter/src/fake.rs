@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tpx_core::Resolver;
 use tpx_route::LocalReply;
@@ -52,6 +53,10 @@ pub struct FakeActions {
     pub forwarded: Vec<u8>,
     /// How often the filter replaced a request body part.
     pub replaced: usize,
+    /// How often the response was continued after a stop.
+    pub encoding_continued: usize,
+    /// The capture streams the filter opened.
+    pub capture: FakeCapture,
 }
 
 impl FakeActions {
@@ -97,7 +102,7 @@ impl FakeActions {
         self.response_body = body.to_vec();
     }
 
-    fn mark(&mut self, call: &'static str) {
+    pub(crate) fn mark(&mut self, call: &'static str) {
         if self.local_reply.is_some() {
             self.after_reply.push(call);
         }
@@ -138,7 +143,7 @@ impl FakeActions {
         self.buffered.clear();
     }
 
-    fn part(&mut self, part: BodyPart) -> &mut Vec<Vec<u8>> {
+    pub(crate) fn part(&mut self, part: BodyPart) -> &mut Vec<Vec<u8>> {
         match part {
             BodyPart::Received => &mut self.received,
             BodyPart::Buffered => &mut self.buffered,
@@ -190,6 +195,10 @@ impl EnvoyActions for FakeActions {
         self.mark("continue_decoding");
         self.continued += 1;
         self.release();
+    }
+
+    fn continue_encoding(&mut self) {
+        self.encoding_continued += 1;
     }
 
     fn resumer(&mut self) -> Box<dyn Resume> {
@@ -262,6 +271,7 @@ impl fmt::Debug for FakeActions {
             .field("continued", &self.continued)
             .field("forwarded", &self.forwarded.len())
             .field("after_reply", &self.after_reply)
+            .field("capture", &self.capture.started.len())
             .finish_non_exhaustive()
     }
 }
@@ -271,6 +281,7 @@ impl fmt::Debug for FakeActions {
 #[derive(Default)]
 pub struct FakeSpawner {
     tasks: Mutex<Vec<Task>>,
+    timers: Mutex<Vec<(Duration, Box<dyn Resume>)>>,
 }
 
 impl FakeSpawner {
@@ -316,6 +327,29 @@ impl FakeSpawner {
         n
     }
 
+    /// The delays of the wakes asked for and not yet fired, in order.
+    #[must_use]
+    pub fn timers(&self) -> Vec<Duration> {
+        self.timers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(d, _)| *d)
+            .collect()
+    }
+
+    /// Fire every wake asked for so far, whatever its delay, and return
+    /// how many fired. The test advances its clock first.
+    pub fn fire_timers(&self) -> usize {
+        let timers =
+            std::mem::take(&mut *self.timers.lock().unwrap_or_else(PoisonError::into_inner));
+        let n = timers.len();
+        for (_, r) in timers {
+            r.resume();
+        }
+        n
+    }
+
     /// Drop every pending task unrun, as a runtime shutting down would.
     pub fn drop_all(&self) {
         self.tasks
@@ -332,6 +366,13 @@ impl Spawn for FakeSpawner {
             .unwrap_or_else(PoisonError::into_inner)
             .push(task);
     }
+
+    fn wake_after(&self, delay: Duration, resume: Box<dyn Resume>) {
+        self.timers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((delay, resume));
+    }
 }
 
 impl fmt::Debug for FakeSpawner {
@@ -341,6 +382,10 @@ impl fmt::Debug for FakeSpawner {
             .finish()
     }
 }
+
+#[path = "fake_capture.rs"]
+mod capture;
+pub use capture::{FakeCapture, Headers};
 
 #[cfg(test)]
 #[path = "fake_tests.rs"]

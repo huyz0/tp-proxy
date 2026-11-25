@@ -1,0 +1,393 @@
+//! Capture on a stream to the bridge (ADR 0031). A captured request is
+//! held at its headers until the bridge takes its stream, its body goes to
+//! the bridge as it goes upstream, and a 2xx answer waits for the bridge's
+//! acknowledgement that the record is spooled.
+//!
+//! ```text
+//! Queued (budget) -> Backoff <-> Admitting -> Admitted -> stream ends
+//!            \__________ deadline passed: 503 capture_unavailable
+//! ```
+//!
+//! Until admitted, the request's headers are stopped and its body is held
+//! unscanned under flow control. Once admitted, the held body is scanned
+//! and sent on, and each later body event goes to the bridge as it goes
+//! upstream. The client's body is held, unscanned, while more than the
+//! window is sent and unread, and goes on when the bridge reports a read.
+
+use std::time::Duration;
+
+use tpx_core::{ErrorCode, Resolver, Timestamp};
+use tpx_route::local_reply;
+
+use crate::actions::{BodyPart, CaptureEvent, CaptureMetric, EnvoyActions, Metric};
+use crate::body::Step;
+use crate::budget::{self, Admit, Place};
+use crate::filter::{
+    CLUSTER_HEADER, Filter, LOGICAL_HEADER, PHYSICAL_HEADER, ROUTE_HEADER, State, TENANT_HEADER,
+};
+use crate::{Ack, HeadersStatus, RequestHeaders};
+
+/// Marks a capture stream for the bridge.
+pub const CAPTURE_HEADER: &str = "x-tpx-capture";
+
+/// The request headers a capture stream carries, as the forwarded request
+/// has them. Never a credential (ADR 0012).
+const COPIED: [&str; 9] = [
+    ":method",
+    ":path",
+    "content-type",
+    "x-request-id",
+    TENANT_HEADER,
+    LOGICAL_HEADER,
+    PHYSICAL_HEADER,
+    CLUSTER_HEADER,
+    ROUTE_HEADER,
+];
+
+/// The first retry's delay; each doubles, up to [`MAX_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_millis(20);
+/// The longest delay between retries.
+const MAX_BACKOFF: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Waiting for room in the worker's budget.
+    Queued,
+    /// No stream: the last was refused, and a retry is due at `retry_at`.
+    Backoff,
+    /// A stream is open and the bridge has not answered its headers.
+    Admitting,
+    /// The bridge took it.
+    Admitted,
+}
+
+/// One captured request's dealings with the bridge.
+pub(crate) struct Capture {
+    pub(crate) phase: Phase,
+    place: Place,
+    limit: u64,
+    /// Charge each chunk as sent: the request had no `content-length`.
+    by_chunk: bool,
+    headers: Vec<(&'static str, Vec<u8>)>,
+    pub(crate) stream: Option<u64>,
+    deadline: Timestamp,
+    retry_at: Timestamp,
+    backoff: Duration,
+    sent: u64,
+    read: u64,
+    /// The client's body is held for the window.
+    body_held: bool,
+    /// The upstream's 2xx waits for the acknowledgement.
+    pub(crate) response_held: bool,
+    /// The upstream answered with this status, sent as the trailers:
+    /// nothing more may be sent.
+    pub(crate) status: Option<u16>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        budget::release(self.limit, self.place);
+    }
+}
+
+fn copied(a: &impl EnvoyActions, cluster: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let forwarded = a.request_headers();
+    let mut out: Vec<(&'static str, Vec<u8>)> = COPIED
+        .iter()
+        .filter_map(|n| forwarded.get(n).map(|v| (*n, v.to_vec())))
+        .collect();
+    out.push((":authority", cluster.as_bytes().to_vec()));
+    out.push((CAPTURE_HEADER, b"1".to_vec()));
+    out
+}
+
+fn content_length(h: &RequestHeaders) -> Option<u64> {
+    h.get_str("content-length")?.trim().parse().ok()
+}
+
+impl<R: Resolver + 'static> Filter<R> {
+    /// Start capturing a routed request whose headers are now as they will
+    /// be forwarded; `original` is what the client sent. The headers stay
+    /// stopped until the bridge takes the stream.
+    pub(crate) fn begin_capture(
+        &mut self,
+        a: &mut impl EnvoyActions,
+        original: &RequestHeaders,
+    ) -> HeadersStatus {
+        let Some(settings) = self.brain.settings.capture.as_ref() else {
+            return HeadersStatus::Continue;
+        };
+        let now = self.brain.clock_now();
+        let length = if self.ended {
+            Some(0)
+        } else {
+            content_length(original)
+        };
+        let limit = settings.max_unacked_bytes;
+        let admit = budget::with(|b| b.admit(limit, length.unwrap_or(0), a.resumer()));
+        let (place, phase) = match admit {
+            Admit::Now(p) => (p, Phase::Backoff),
+            Admit::Queued(p) => {
+                a.metric(Metric::Capture(CaptureMetric::Queued));
+                (p, Phase::Queued)
+            }
+        };
+        self.capture = Some(Box::new(Capture {
+            phase,
+            place,
+            limit,
+            by_chunk: length.is_none(),
+            headers: copied(a, &settings.cluster),
+            stream: None,
+            deadline: now.saturating_add(settings.admit_timeout),
+            retry_at: now,
+            backoff: FIRST_BACKOFF,
+            sent: 0,
+            read: 0,
+            body_held: false,
+            response_held: false,
+            status: None,
+        }));
+        self.brain.wake_after(settings.admit_timeout, a.resumer());
+        if phase == Phase::Backoff {
+            self.open_capture(a);
+        }
+        HeadersStatus::Stop
+    }
+
+    pub(crate) fn capture_mut(&mut self) -> Option<&mut Capture> {
+        match self.state {
+            State::Routed(_) => self.capture.as_deref_mut(),
+            _ => None,
+        }
+    }
+
+    /// Open the stream, or schedule a retry.
+    fn open_capture(&mut self, a: &mut impl EnvoyActions) {
+        let Some(cluster) = self
+            .brain
+            .settings
+            .capture
+            .as_ref()
+            .map(|c| c.cluster.clone())
+        else {
+            return;
+        };
+        let Some(cap) = self.capture_mut() else {
+            return;
+        };
+        let headers: Vec<(&str, &[u8])> = cap.headers.iter().map(|(n, v)| (*n, &v[..])).collect();
+        match a.capture_start(&cluster, &headers) {
+            Some(s) => {
+                cap.stream = Some(s);
+                cap.phase = Phase::Admitting;
+            }
+            None => self.capture_refused(a),
+        }
+    }
+
+    /// The bridge refused the stream or it failed before admission: retry
+    /// after a backoff, or answer 503 once the deadline has passed.
+    fn capture_refused(&mut self, a: &mut impl EnvoyActions) {
+        let now = self.brain.clock_now();
+        let Some(cap) = self.capture_mut() else {
+            return;
+        };
+        cap.stream = None;
+        if now >= cap.deadline {
+            self.capture_unavailable(a);
+            return;
+        }
+        let delay = cap.backoff;
+        cap.backoff = (cap.backoff * 2).min(MAX_BACKOFF);
+        cap.retry_at = now.saturating_add(delay);
+        cap.phase = Phase::Backoff;
+        a.metric(Metric::Capture(CaptureMetric::Retried));
+        self.brain.wake_after(delay, a.resumer());
+    }
+
+    /// Answer 503 `capture_unavailable`: turbopuffer has seen nothing. The
+    /// reply is the last call (see `Filter::reply`).
+    fn capture_unavailable(&mut self, a: &mut impl EnvoyActions) {
+        self.drop_capture(a);
+        self.state = State::Done;
+        self.body = None;
+        a.metric(Metric::Capture(CaptureMetric::Unavailable));
+        a.send_local_reply(local_reply(ErrorCode::CaptureUnavailable));
+    }
+
+    /// Abandon the capture, resetting its stream: the request is answered
+    /// locally, or the stream is ending.
+    pub(crate) fn drop_capture(&mut self, a: &mut impl EnvoyActions) {
+        if let Some(s) = self.capture.take().and_then(|c| c.stream) {
+            a.capture_reset(s);
+        }
+    }
+
+    /// A wake while capturing: a budget admission, a retry or the deadline.
+    /// Any other wake finds nothing due and does nothing.
+    pub(crate) fn capture_wake(&mut self, a: &mut impl EnvoyActions) {
+        let now = self.brain.clock_now();
+        let Some(cap) = self.capture_mut() else {
+            return;
+        };
+        if cap.phase == Phase::Admitted {
+            return;
+        }
+        if now >= cap.deadline {
+            self.capture_unavailable(a);
+            return;
+        }
+        let due = match cap.phase {
+            Phase::Queued => budget::with(|b| b.is_admitted(cap.place)),
+            Phase::Backoff => now >= cap.retry_at,
+            Phase::Admitting | Phase::Admitted => false,
+        };
+        if due {
+            self.open_capture(a);
+        }
+    }
+
+    /// An event on a capture stream. Events for a stream given up are
+    /// ignored.
+    pub fn on_capture(&mut self, a: &mut impl EnvoyActions, stream: u64, event: CaptureEvent) {
+        let window = self
+            .brain
+            .settings
+            .capture
+            .as_ref()
+            .map_or(0, |c| c.stream_window_bytes);
+        let Some(cap) = self.capture_mut() else {
+            return;
+        };
+        if cap.stream != Some(stream) {
+            return;
+        }
+        match event {
+            CaptureEvent::Headers(200) if cap.phase == Phase::Admitting => {
+                cap.phase = Phase::Admitted;
+                a.metric(Metric::Capture(CaptureMetric::Admitted));
+                self.release_held(a);
+            }
+            CaptureEvent::Headers(_) if cap.phase == Phase::Admitting => {
+                a.capture_reset(stream);
+                self.capture_refused(a);
+            }
+            CaptureEvent::Headers(_) => {}
+            CaptureEvent::Read(n) => {
+                cap.read = cap.read.max(n);
+                if cap.body_held && cap.sent.saturating_sub(cap.read) <= window {
+                    cap.body_held = false;
+                    self.release_held(a);
+                }
+            }
+            CaptureEvent::Done { ack } => self.capture_ended(a, ack),
+            CaptureEvent::Reset => self.capture_ended(a, None),
+        }
+    }
+
+    /// The stream ended, with `ack` if the bridge sent one.
+    fn capture_ended(&mut self, a: &mut impl EnvoyActions, ack: Option<Ack>) {
+        let ended = self.ended;
+        let Some(cap) = self.capture_mut() else {
+            return;
+        };
+        cap.stream = None;
+        match cap.phase {
+            Phase::Admitting => {
+                self.capture_refused(a);
+                return;
+            }
+            Phase::Queued | Phase::Backoff => return,
+            Phase::Admitted => {}
+        }
+        // The charge goes now, not when the response does.
+        budget::release(cap.limit, cap.place);
+        if cap.response_held {
+            cap.response_held = false;
+            if ack != Some(Ack::Spooled) {
+                a.metric(Metric::Capture(CaptureMetric::Lost));
+            }
+            a.continue_encoding();
+            return;
+        }
+        if cap.status.is_none() && (!ended || cap.body_held) {
+            // Part of the body has not gone upstream: give it up there, so
+            // turbopuffer applies nothing uncaptured.
+            self.capture_unavailable(a);
+        }
+        // Otherwise the whole body is upstream: a 2xx yet to come is lost.
+    }
+
+    /// Whether the client's body must be held now: before admission, or
+    /// over the window.
+    pub(crate) fn capture_holds_body(&mut self) -> bool {
+        let window = self
+            .brain
+            .settings
+            .capture
+            .as_ref()
+            .map_or(0, |c| c.stream_window_bytes);
+        let Some(cap) = self.capture_mut() else {
+            return false;
+        };
+        match cap.phase {
+            Phase::Admitted if cap.stream.is_some() => {
+                if cap.body_held || cap.sent.saturating_sub(cap.read) > window {
+                    cap.body_held = true;
+                }
+                cap.body_held
+            }
+            Phase::Admitted => false,
+            _ => true,
+        }
+    }
+
+    /// Whether the client's trailers must be held: the body before them is.
+    pub(crate) fn capture_holds_trailers(&mut self) -> bool {
+        self.capture_mut()
+            .is_some_and(|c| c.phase != Phase::Admitted || c.body_held)
+    }
+
+    /// Send body `part` to the bridge, as it goes upstream.
+    pub(crate) fn capture_send(&mut self, a: &mut impl EnvoyActions, part: BodyPart) {
+        let Some(cap) = self.capture_mut() else {
+            return;
+        };
+        let (Phase::Admitted, Some(s), None) = (cap.phase, cap.stream, cap.status) else {
+            return;
+        };
+        let n = a.capture_body(s, part);
+        cap.sent += n;
+        if cap.by_chunk {
+            budget::with(|b| b.charge(cap.place, n));
+        }
+    }
+
+    /// Scan the held body and let it go on, to the bridge and upstream.
+    fn release_held(&mut self, a: &mut impl EnvoyActions) {
+        if matches!(self.advance(a, BodyPart::Buffered), Step::Continue) {
+            self.pass_held(a);
+        }
+    }
+
+    /// Let the held, scanned body go on: to the bridge, then upstream. The
+    /// continue is the last call.
+    pub(crate) fn pass_held(&mut self, a: &mut impl EnvoyActions) {
+        self.capture_send(a, BodyPart::Buffered);
+        a.continue_decoding();
+    }
+
+    /// The stream is ending: abandon an open capture stream.
+    pub fn on_stream_complete(&mut self, a: &mut impl EnvoyActions) {
+        self.drop_capture(a);
+    }
+}
+
+#[cfg(test)]
+#[path = "capture_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "capture_flow_tests.rs"]
+mod flow_tests;

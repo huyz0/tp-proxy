@@ -30,6 +30,13 @@ impl Spawn for RuntimeSpawner {
     fn spawn(&self, task: Task) {
         drop(self.0.spawn(task));
     }
+
+    fn wake_after(&self, delay: std::time::Duration, resume: Box<dyn tpx_filter::Resume>) {
+        drop(self.0.spawn(async move {
+            tokio::time::sleep(delay).await;
+            resume.resume();
+        }));
+    }
 }
 
 struct Shared {

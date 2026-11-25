@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use tokio::sync::Notify;
-use tpx_filter::{BodyPart, EnvoyActions, Metric, RequestHeaders, Resume};
+use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume};
 use tpx_route::LocalReply;
 
 use crate::metrics::Metrics;
@@ -139,6 +139,19 @@ impl ExtProcActions {
     }
 }
 
+/// ext_proc does not capture: its config refuses a `capture` block, so the
+/// filter never opens a stream here.
+impl CaptureStream for ExtProcActions {
+    fn capture_start(&mut self, _: &str, _: &[(&str, &[u8])]) -> Option<u64> {
+        None
+    }
+    fn capture_body(&mut self, _: u64, _: BodyPart) -> u64 {
+        0
+    }
+    fn capture_trailers(&mut self, _: u64, _: u16) {}
+    fn capture_reset(&mut self, _: u64) {}
+}
+
 impl EnvoyActions for ExtProcActions {
     fn request_headers(&self) -> RequestHeaders {
         self.request.clone()
@@ -171,6 +184,9 @@ impl EnvoyActions for ExtProcActions {
     fn continue_decoding(&mut self) {
         self.continued = true;
     }
+
+    /// Only a capture holds a response, and ext_proc does not capture.
+    fn continue_encoding(&mut self) {}
 
     fn resumer(&mut self) -> Box<dyn Resume> {
         Box::new(NotifyResume(Arc::clone(&self.wake)))

@@ -61,6 +61,10 @@ pub type Task = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 pub trait Spawn: Send + Sync {
     /// Start `task`. It must never run on the calling worker thread.
     fn spawn(&self, task: Task);
+    /// Fire `resume` once `delay` has passed: a capture's retry and its
+    /// admission deadline (ADR 0031). The filter checks its own clock when
+    /// woken, so an early or late wake is harmless.
+    fn wake_after(&self, delay: Duration, resume: Box<dyn Resume>);
 }
 
 /// How the request was answered from the cache.
@@ -126,6 +130,91 @@ pub enum Metric {
     /// A local reply sent from the body or trailer phase, after the request
     /// was already counted as routed: a violation found in the body.
     BodyRefused(ErrorCode),
+    /// A captured request's dealings with the bridge (ADR 0031).
+    Capture(CaptureMetric),
+}
+
+/// What [`Metric::Capture`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptureMetric {
+    /// Admitted at once.
+    Admitted,
+    /// Waited for room in the worker's budget.
+    Queued,
+    /// A capture stream refused or reset before admission, retried.
+    Retried,
+    /// Answered 503 `capture_unavailable`: the bridge never took it.
+    Unavailable,
+    /// The upstream answered 2xx and the bridge never acknowledged the
+    /// record: the one loss left.
+    Lost,
+}
+
+impl CaptureMetric {
+    /// The label value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Admitted => "admitted",
+            Self::Queued => "queued",
+            Self::Retried => "retried",
+            Self::Unavailable => "capture_unavailable",
+            Self::Lost => "capture_lost",
+        }
+    }
+}
+
+/// The bridge's acknowledgement, the `x-tpx-ack` trailer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ack {
+    /// The record is in the spool.
+    Spooled,
+    /// It never will be.
+    Failed,
+}
+
+impl Ack {
+    /// The trailer value, `spooled` or `failed`; anything else is `None`.
+    #[must_use]
+    pub fn parse(v: &[u8]) -> Option<Self> {
+        match v {
+            b"spooled" => Some(Self::Spooled),
+            b"failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// What the bridge said on a capture stream, delivered by the module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureEvent {
+    /// Response headers, with their status.
+    Headers(u16),
+    /// The bridge has read this many body bytes in all.
+    Read(u64),
+    /// The response ended; `ack` is its `x-tpx-ack` trailer, if any.
+    Done {
+        /// The acknowledgement.
+        ack: Option<Ack>,
+    },
+    /// The stream was reset, failed or timed out.
+    Reset,
+}
+
+/// A capture stream as the filter drives it (ADR 0031). Implemented by
+/// the module over the SDK's `start_http_stream`, and by
+/// [`crate::fake::FakeActions`].
+pub trait CaptureStream {
+    /// Open a stream on `cluster`, not ended: the trailers end it. `None`
+    /// when Envoy could not create it.
+    fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> Option<u64>;
+    /// Send every byte of the request body `part` on `stream`, and return
+    /// how many.
+    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64;
+    /// Send the outcome trailer `x-tpx-status`, which ends the request.
+    fn capture_trailers(&mut self, stream: u64, status: u16);
+    /// Abandon `stream`.
+    fn capture_reset(&mut self, stream: u64);
 }
 
 /// The label for a route, `unknown` for none.
@@ -138,7 +227,7 @@ pub const fn route_label(route: Option<Route>) -> &'static str {
 }
 
 /// What the filter can ask of Envoy for one stream.
-pub trait EnvoyActions {
+pub trait EnvoyActions: CaptureStream {
     /// Every request header, copied once.
     fn request_headers(&self) -> RequestHeaders;
     /// Set (replace) a request header.
@@ -154,6 +243,9 @@ pub trait EnvoyActions {
     fn send_local_reply(&mut self, reply: LocalReply);
     /// Release headers held by [`HeadersStatus::Stop`] after a resume.
     fn continue_decoding(&mut self);
+    /// Release response headers held by [`HeadersStatus::Stop`], with the
+    /// body held behind them.
+    fn continue_encoding(&mut self);
     /// A handle that wakes this stream from another thread.
     fn resumer(&mut self) -> Box<dyn Resume>;
     /// The upstream response status, once response headers arrived.
@@ -196,5 +288,26 @@ mod tests {
             Outcome::Replied(ErrorCode::TenantRefused).as_str(),
             "tenant_refused"
         );
+        let capture = [
+            CaptureMetric::Admitted,
+            CaptureMetric::Queued,
+            CaptureMetric::Retried,
+            CaptureMetric::Unavailable,
+            CaptureMetric::Lost,
+        ];
+        let labels: Vec<_> = capture.iter().map(|c| c.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "admitted",
+                "queued",
+                "retried",
+                "capture_unavailable",
+                "capture_lost"
+            ]
+        );
+        assert_eq!(Ack::parse(b"spooled"), Some(Ack::Spooled));
+        assert_eq!(Ack::parse(b"failed"), Some(Ack::Failed));
+        assert_eq!(Ack::parse(b"Spooled"), None);
     }
 }

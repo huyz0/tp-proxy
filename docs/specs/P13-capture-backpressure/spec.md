@@ -29,7 +29,7 @@ In:
   only after the bridge has answered the stream's headers (`200`). Until
   then the request waits. A refusal, reset or timeout before that point
   retries until `admit_timeout_ms` (default 5,000) has passed since the
-  request arrived, then the client gets `503 capture_unavailable` and
+  request was routed, then the client gets `503 capture_unavailable` and
   turbopuffer sees nothing.
 - **The body.** Every body byte forwarded upstream, after the rewrite, is
   also sent on the capture stream, in order. That covers captured routes
@@ -86,17 +86,17 @@ in the commit that adds its test.
   send 2 MiB captured writes for 20 s, when the run ends, then every write
   answered 2xx has a record, the bridge counts no gap, and Envoy's heap
   peak stays under `workers × max_unacked_bytes` plus 64 MiB.
-- P13-AC2: Given a captured write, when the client receives its 2xx,
+- **P13-AC2** Given a captured write, when the client receives its 2xx,
   then the bridge has already spooled its record.
-- P13-AC3: Given a stopped bridge, when a captured write arrives, then
+- **P13-AC3** Given a stopped bridge, when a captured write arrives, then
   it waits `admit_timeout_ms` and gets `503 capture_unavailable`, and
   turbopuffer receives nothing.
 - P13-AC4: Given a bridge restarted while writes arrive, when it is back
   within `admit_timeout_ms`, then every write gets a 2xx and has a record.
-- P13-AC5: Given a captured write turbopuffer refuses, when the 4xx
+- **P13-AC5** Given a captured write turbopuffer refuses, when the 4xx
   arrives, then the client gets it without waiting for the bridge, and no
   record is published.
-- P13-AC6: Given a bridge that fails after the upstream answered, when
+- **P13-AC6** Given a bridge that fails after the upstream answered, when
   the stream resets, then the client still gets the upstream's answer and
   the filter counts `capture_lost`.
 - P13-AC7: Given 1,000 sequential captured writes to one namespace,
@@ -105,7 +105,7 @@ in the commit that adds its test.
 - P13-AC8: Given a small captured write, when measured as P09-AC7 is,
   then capture adds at most `CAPTURE_ADDED_P50_US` at p50. ADR 0031 records
   the measured value, and raises the budget if the round trips need it.
-- P13-AC9: Given queries and other routes that are not captured, when
+- **P13-AC9** Given queries and other routes that are not captured, when
   measured, then they open no capture stream and their latency is
   unchanged.
 

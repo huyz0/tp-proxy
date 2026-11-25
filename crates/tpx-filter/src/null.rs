@@ -8,7 +8,7 @@
 use tpx_route::LocalReply;
 
 use crate::RequestHeaders;
-use crate::actions::{BodyPart, EnvoyActions, Metric, Resume};
+use crate::actions::{BodyPart, CaptureStream, EnvoyActions, Metric, Resume};
 
 /// One request header, name and value.
 type Pair = (Box<[u8]>, Box<[u8]>);
@@ -57,6 +57,18 @@ impl Resume for NoResume {
     fn resume(self: Box<Self>) {}
 }
 
+/// No capture streams: a measured route is never captured.
+impl CaptureStream for NullActions {
+    fn capture_start(&mut self, _: &str, _: &[(&str, &[u8])]) -> Option<u64> {
+        None
+    }
+    fn capture_body(&mut self, _: u64, _: BodyPart) -> u64 {
+        0
+    }
+    fn capture_trailers(&mut self, _: u64, _: u16) {}
+    fn capture_reset(&mut self, _: u64) {}
+}
+
 impl EnvoyActions for NullActions {
     fn request_headers(&self) -> RequestHeaders {
         RequestHeaders::from_pairs(self.request.iter().map(|(n, v)| (&n[..], &v[..])))
@@ -73,6 +85,7 @@ impl EnvoyActions for NullActions {
         self.replied = Some(reply.status);
     }
     fn continue_decoding(&mut self) {}
+    fn continue_encoding(&mut self) {}
     fn resumer(&mut self) -> Box<dyn Resume> {
         Box::new(NoResume)
     }
@@ -134,7 +147,12 @@ mod tests {
         a.set_filter_state("k", b"v");
         a.clear_route_cache();
         a.continue_decoding();
+        a.continue_encoding();
         a.resumer().resume();
+        assert_eq!(a.capture_start("b", &[]), None);
+        assert_eq!(a.capture_body(1, BodyPart::Received), 0);
+        a.capture_trailers(1, 200);
+        a.capture_reset(1);
         assert_eq!((a.response_status(), a.response_header("x")), (None, None));
         a.set_response_header("x", b"y");
         a.remove_response_header("x");

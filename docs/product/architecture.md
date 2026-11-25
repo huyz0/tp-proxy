@@ -215,6 +215,7 @@ All local replies use turbopuffer's error shape `{"status":"error","error":"<cod
 | body is not a JSON object | 400 | `invalid_body` |
 | physical namespace invalid (resolver bug) | 502 | `invalid_grant` |
 | list or metadata response the proxy cannot map back (ADR 0023) | 502 | `upstream_response_invalid` |
+| captured write the capture bridge cannot take within `admit_timeout_ms` (ADR 0031) | 503 | `capture_unavailable` |
 
 Upstream errors, including 429, pass through unchanged.
 

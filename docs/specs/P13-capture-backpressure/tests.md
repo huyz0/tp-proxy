@@ -22,8 +22,8 @@
   bytes never exceed the budget except for one oversized request alone,
   every admitted request is eventually released when acks come, and
   waiters are admitted in arrival order.
-- Bodyless captured requests (a namespace delete) send headers with
-  `end` and still wait for the ack.
+- Bodyless captured requests (a namespace delete) send no data, end with
+  the trailers like any other, and still wait for the ack.
 
 ## Tier 1 (tpx-bridge)
 

@@ -8,12 +8,15 @@ use envoy_proxy_dynamic_modules_rust_sdk::{
     EnvoyCounterVecId, EnvoyGaugeId, EnvoyHistogramId, EnvoyHttpFilter, EnvoyHttpFilterConfig,
 };
 use tpx_cache::CacheStats;
-use tpx_filter::{Metric, Outcome, route_label};
+use tpx_core::ErrorCode;
+use tpx_filter::{CaptureMetric, Metric, Outcome, route_label};
 
 /// Requests by route and outcome.
 pub const REQUESTS: &str = "tpx_requests_total";
 /// Local replies by error code.
 pub const LOCAL_REPLIES: &str = "tpx_local_replies_total";
+/// Captured requests' dealings with the bridge, by event (ADR 0031).
+pub const CAPTURE: &str = "tpx_capture_total";
 /// Time a stream waited on a resolve, in microseconds.
 pub const RESOLVER_LATENCY: &str = "tpx_resolver_latency_us";
 /// The cache counters, as gauges set from `CacheStats` at most once a second.
@@ -32,6 +35,7 @@ const EXPORT_EVERY_NANOS: u64 = 1_000_000_000;
 pub(crate) struct Metrics {
     requests: EnvoyCounterVecId,
     local_replies: EnvoyCounterVecId,
+    capture: EnvoyCounterVecId,
     resolver_latency: EnvoyHistogramId,
     cache: [EnvoyGaugeId; 7],
     /// When the cache gauges were last set, in `Clock::now` nanoseconds.
@@ -47,6 +51,7 @@ impl Metrics {
         Some(Self {
             requests: c.define_counter_vec(REQUESTS, &["route", "outcome"]).ok()?,
             local_replies: c.define_counter_vec(LOCAL_REPLIES, &["code"]).ok()?,
+            capture: c.define_counter_vec(CAPTURE, &["event"]).ok()?,
             resolver_latency: c.define_histogram(RESOLVER_LATENCY).ok()?,
             cache: gauges.try_into().ok()?,
             exported_at: AtomicU64::new(0),
@@ -67,6 +72,13 @@ impl Metrics {
             }
             Metric::BodyRefused(code) => {
                 let _ = envoy.increment_counter_vec(self.local_replies, &[code.as_str()], 1);
+            }
+            Metric::Capture(c) => {
+                let _ = envoy.increment_counter_vec(self.capture, &[c.as_str()], 1);
+                if c == CaptureMetric::Unavailable {
+                    let code = ErrorCode::CaptureUnavailable.as_str();
+                    let _ = envoy.increment_counter_vec(self.local_replies, &[code], 1);
+                }
             }
             Metric::ResolverLatency(d) => {
                 let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);

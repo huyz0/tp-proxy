@@ -64,6 +64,8 @@ impl Metrics {
                 }
             }
             Metric::BodyRefused(code) => bump(&self.local_replies, code.as_str()),
+            // ext_proc does not capture.
+            Metric::Capture(_) => {}
             Metric::ResolverLatency(d) => {
                 let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
                 let i = BUCKETS_US
