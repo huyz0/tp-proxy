@@ -201,6 +201,32 @@ pub enum CaptureEvent {
     Reset,
 }
 
+/// Reads the bridge's read reports out of a capture stream's response
+/// body: 8-byte little-endian totals, which Envoy may split anywhere.
+#[derive(Debug, Default)]
+pub struct ReadReports {
+    partial: [u8; 8],
+    len: usize,
+}
+
+impl ReadReports {
+    /// Take one response data chunk; the latest whole total in it, if any.
+    pub fn feed(&mut self, mut data: &[u8]) -> Option<u64> {
+        let mut last = None;
+        while !data.is_empty() {
+            let n = (8 - self.len).min(data.len());
+            self.partial[self.len..self.len + n].copy_from_slice(&data[..n]);
+            self.len += n;
+            data = &data[n..];
+            if self.len == 8 {
+                last = Some(u64::from_le_bytes(self.partial));
+                self.len = 0;
+            }
+        }
+        last
+    }
+}
+
 /// A capture stream as the filter drives it (ADR 0031). Implemented by
 /// the module over the SDK's `start_http_stream`, and by
 /// [`crate::fake::FakeActions`].
@@ -309,5 +335,26 @@ mod tests {
         assert_eq!(Ack::parse(b"spooled"), Some(Ack::Spooled));
         assert_eq!(Ack::parse(b"failed"), Some(Ack::Failed));
         assert_eq!(Ack::parse(b"Spooled"), None);
+    }
+
+    #[test]
+    fn read_reports_survive_any_split() {
+        let mut wire = Vec::new();
+        for n in [5u64, 70_000, 1 << 40] {
+            wire.extend_from_slice(&n.to_le_bytes());
+        }
+        for cut in 0..wire.len() {
+            let mut r = ReadReports::default();
+            let (a, b) = wire.split_at(cut);
+            let first = r.feed(a);
+            assert_eq!(r.feed(b), Some(1 << 40), "cut at {cut}");
+            let want = match cut / 8 {
+                0 => None,
+                1 => Some(5),
+                _ => Some(70_000),
+            };
+            assert_eq!(first, want, "cut at {cut}");
+        }
+        assert_eq!(ReadReports::default().feed(&[]), None);
     }
 }

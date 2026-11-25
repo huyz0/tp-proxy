@@ -26,7 +26,7 @@ mod wake;
 
 pub use actions::{
     Ack, BodyPart, BodyStatus, CacheResult, CaptureEvent, CaptureMetric, CaptureStream,
-    EnvoyActions, HeadersStatus, Metric, Outcome, Resume, Spawn, Task, route_label,
+    EnvoyActions, HeadersStatus, Metric, Outcome, ReadReports, Resume, Spawn, Task, route_label,
 };
 pub use capture::CAPTURE_HEADER;
 pub use config::{Capture, CaptureConfig, ConfigError, FilterConfig, PassThroughRule, Settings};

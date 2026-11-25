@@ -4,11 +4,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use envoy_proxy_dynamic_modules_rust_sdk::{
-    EnvoyHttpFilter, EnvoyHttpFilterConfig, HttpFilter, HttpFilterConfig, abi, envoy_log_error,
+    EnvoyBuffer, EnvoyHttpFilter, EnvoyHttpFilterConfig, HttpFilter, HttpFilterConfig, abi,
+    envoy_log_error,
 };
 use tpx_cache::{Cache, CacheConfig};
 use tpx_core::{Clock, SecretString, SystemClock};
-use tpx_filter::{BodyStatus, Brain, Filter, FilterConfig, HeadersStatus, Spawn, Task};
+use tpx_filter::{
+    Ack, BodyStatus, Brain, CaptureEvent, Filter, FilterConfig, HeadersStatus, ReadReports, Spawn,
+    Task,
+};
 use tpx_resolver::{GrpcResolver, ResolverConfig};
 
 use crate::actions::{Actions, EVENT_RESOLVED};
@@ -143,6 +147,8 @@ impl<EHF: EnvoyHttpFilter> HttpFilterConfig<EHF> for TpxConfig {
         Box::new(TpxFilter {
             filter: self.shared.brain.filter(),
             shared: Arc::clone(&self.shared),
+            reads: ReadReports::default(),
+            ack: None,
         })
     }
 }
@@ -150,6 +156,27 @@ impl<EHF: EnvoyHttpFilter> HttpFilterConfig<EHF> for TpxConfig {
 struct TpxFilter {
     filter: Filter<GrpcResolver>,
     shared: Arc<Shared>,
+    /// The capture stream's read reports, split anywhere by Envoy.
+    reads: ReadReports,
+    /// The capture stream's `x-tpx-ack`, delivered when it completes.
+    ack: Option<Ack>,
+}
+
+fn find<'a>(headers: &'a [(EnvoyBuffer, EnvoyBuffer)], name: &str) -> Option<&'a [u8]> {
+    headers
+        .iter()
+        .find(|(n, _)| n.as_slice() == name.as_bytes())
+        .map(|(_, v)| v.as_slice())
+}
+
+impl TpxFilter {
+    fn capture<EHF: EnvoyHttpFilter>(&mut self, envoy: &mut EHF, stream: u64, e: CaptureEvent) {
+        let mut a = Actions {
+            envoy,
+            metrics: &self.shared.metrics,
+        };
+        self.filter.on_capture(&mut a, stream, e);
+    }
 }
 
 const fn headers_status(s: HeadersStatus) -> ReqHeaders {
@@ -242,7 +269,68 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
         }
     }
 
+    fn on_http_stream_headers(
+        &mut self,
+        envoy: &mut EHF,
+        stream: u64,
+        headers: &[(EnvoyBuffer, EnvoyBuffer)],
+        _end_stream: bool,
+    ) {
+        let status = find(headers, ":status")
+            .and_then(|v| std::str::from_utf8(v).ok()?.parse().ok())
+            .unwrap_or(0);
+        self.reads = ReadReports::default();
+        self.ack = None;
+        self.capture(envoy, stream, CaptureEvent::Headers(status));
+    }
+
+    fn on_http_stream_data(
+        &mut self,
+        envoy: &mut EHF,
+        stream: u64,
+        data: &[EnvoyBuffer],
+        _end_stream: bool,
+    ) {
+        let mut last = None;
+        for d in data {
+            last = self.reads.feed(d.as_slice()).or(last);
+        }
+        if let Some(n) = last {
+            self.capture(envoy, stream, CaptureEvent::Read(n));
+        }
+    }
+
+    fn on_http_stream_trailers(
+        &mut self,
+        _envoy: &mut EHF,
+        _stream: u64,
+        trailers: &[(EnvoyBuffer, EnvoyBuffer)],
+    ) {
+        self.ack = find(trailers, "x-tpx-ack").and_then(Ack::parse);
+    }
+
+    fn on_http_stream_complete(&mut self, envoy: &mut EHF, stream: u64) {
+        let ack = self.ack.take();
+        self.capture(envoy, stream, CaptureEvent::Done { ack });
+    }
+
+    fn on_http_stream_reset(
+        &mut self,
+        envoy: &mut EHF,
+        stream: u64,
+        _reason: abi::envoy_dynamic_module_type_http_stream_reset_reason,
+    ) {
+        self.ack = None;
+        self.capture(envoy, stream, CaptureEvent::Reset);
+    }
+
     fn on_stream_complete(&mut self, envoy: &mut EHF) {
+        let mut a = Actions {
+            envoy,
+            metrics: &self.shared.metrics,
+        };
+        // A capture stream still open would outlive its request.
+        self.filter.on_stream_complete(&mut a);
         let s = &self.shared;
         s.metrics
             .export_cache(envoy, s.clock.now().as_nanos(), || s.brain.cache().stats());
