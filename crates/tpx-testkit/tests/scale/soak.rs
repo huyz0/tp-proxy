@@ -118,7 +118,7 @@ fn sampler(
         while Instant::now() < until {
             tick.tick().await;
             for (i, (_, r)) in containers.iter().enumerate() {
-                let b = memory(r).await;
+                let b = memory(r);
                 out[i].1.samples.push((start.elapsed(), b));
             }
         }

@@ -1,6 +1,6 @@
 //! Helpers for the `scale` Docker tier (P12): closed-loop load from many
 //! clients straight to a container's address, percentiles, container
-//! memory from `docker stats`, and the records the gate judges.
+//! anonymous memory from its cgroup, and the records the gate judges.
 
 #![allow(clippy::disallowed_methods)]
 // measuring real latency is the point
@@ -46,35 +46,38 @@ pub async fn direct(r: &Running, port: u16) -> String {
     format!("http://{ip}:{port}")
 }
 
-/// The container's memory use in bytes, as `docker stats` reports it
-/// (resident, without the page cache).
-pub async fn memory(container: &str) -> u64 {
-    let out = docker(&[
-        "stats",
-        "--no-stream",
-        "--format",
-        "{{.MemUsage}}",
-        container,
-    ])
-    .await;
-    parse_mem(out.split('/').next().unwrap().trim())
-        .unwrap_or_else(|| panic!("docker stats: {out:?}"))
+/// The container's anonymous memory in bytes, its heap and stacks, from
+/// its cgroup's `memory.stat`: `rss` on cgroup v1, `anon` on v2. Not
+/// `docker stats`, which on cgroup v1 also counts active page cache, so a
+/// bridge appending to its spool seemed to grow by every byte it wrote.
+pub fn memory(container: &str) -> u64 {
+    let paths = [
+        (
+            format!("/sys/fs/cgroup/memory/docker/{container}/memory.stat"),
+            "rss ",
+        ),
+        (
+            format!("/sys/fs/cgroup/system.slice/docker-{container}.scope/memory.stat"),
+            "anon ",
+        ),
+        (
+            format!("/sys/fs/cgroup/docker/{container}/memory.stat"),
+            "anon ",
+        ),
+    ];
+    for (path, key) in &paths {
+        if let Ok(stat) = std::fs::read_to_string(path) {
+            return anon_bytes(&stat, key).unwrap_or_else(|| panic!("{path}: no {key}"));
+        }
+    }
+    panic!("no cgroup memory.stat for container {container}");
 }
 
-/// `12.5MiB` and the like, in bytes.
-pub fn parse_mem(s: &str) -> Option<u64> {
-    let at = s.find(|c: char| c.is_ascii_alphabetic())?;
-    let (n, unit) = s.split_at(at);
-    let n: f64 = n.trim().parse().ok()?;
-    let mul = match unit {
-        "B" => 1.0,
-        "KiB" | "kB" => 1024.0,
-        "MiB" | "MB" => 1024.0 * 1024.0,
-        "GiB" | "GB" => 1024.0 * 1024.0 * 1024.0,
-        _ => return None,
-    };
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Some((n * mul) as u64)
+/// The value of `key` (with its trailing space) in a `memory.stat`.
+pub fn anon_bytes(stat: &str, key: &str) -> Option<u64> {
+    stat.lines()
+        .find_map(|l| l.strip_prefix(key))
+        .and_then(|v| v.trim().parse().ok())
 }
 
 /// The `p`th percentile of sorted samples, in microseconds.

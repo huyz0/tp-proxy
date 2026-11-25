@@ -1,8 +1,11 @@
 //! A map split into [`SHARDS`] locked shards, each bounded by entry count.
 //!
 //! Every slot has a deadline after which it is dead and a last-used time.
-//! Inserting into a full shard first drops the dead slots, then, if it is
-//! still full, evicts the least recently used one: eviction, never refusal.
+//! Inserting a new key sweeps the dead slots once the shard has grown an
+//! eighth past what was live at the last sweep, so a shard holds about its
+//! live slots whatever its capacity: tenants that come once and go do not
+//! pile up until it is full. A full shard that is still full after the
+//! sweep evicts the least recently used slot: eviction, never refusal.
 //! Eviction scans one shard, `capacity / SHARDS` slots, and happens only on a
 //! miss's insert, which already waited for the resolver.
 
@@ -67,14 +70,32 @@ pub(crate) struct Slot<V> {
     pub(crate) used_at: Timestamp,
 }
 
+/// The slack over the live slots before a sweep, so a shard with few
+/// slots does not sweep on every insert.
+const SWEEP_SLACK: usize = 2;
+
 /// One shard: a map and its bound.
 #[derive(Debug)]
 pub(crate) struct Shard<K, V> {
     map: HashMap<K, Slot<V>, PassThrough>,
     capacity: usize,
+    /// The size at which the next insert of a new key sweeps the dead
+    /// slots: an eighth over what was live at the last sweep, so a shard
+    /// holds about its live slots and a sweep's cost is spread over the
+    /// inserts before it.
+    sweep_at: usize,
 }
 
 impl<K: Prehashed, V> Shard<K, V> {
+    /// An empty shard holding at most `capacity` slots.
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            map: HashMap::with_hasher(PassThrough),
+            capacity,
+            sweep_at: SWEEP_SLACK,
+        }
+    }
+
     /// The live slot for `key`, marked used. A dead one is removed.
     pub(crate) fn get<Q>(&mut self, key: &Q, now: Timestamp) -> Option<&mut Slot<V>>
     where
@@ -95,9 +116,12 @@ impl<K: Prehashed, V> Shard<K, V> {
     /// evicted to make room (zero or one).
     pub(crate) fn insert(&mut self, key: K, value: V, dead_at: Timestamp, now: Timestamp) -> u64 {
         let mut evicted = 0;
-        if self.map.len() >= self.capacity && !self.map.contains_key(&key) {
+        let len = self.map.len();
+        if len >= self.sweep_at.min(self.capacity) && !self.map.contains_key(&key) {
             self.map.retain(|_, s| s.dead_at > now);
-            if self.map.len() >= self.capacity {
+            let live = self.map.len();
+            self.sweep_at = live + live / 8 + SWEEP_SLACK;
+            if live >= self.capacity {
                 let oldest = self
                     .map
                     .iter()
@@ -162,14 +186,7 @@ impl<K: Prehashed, V> Sharded<K, V> {
     #[must_use]
     pub(crate) fn new(capacity: usize) -> Self {
         let per = capacity.div_ceil(SHARDS).max(1);
-        let shards = (0..SHARDS)
-            .map(|_| {
-                Mutex::new(Shard {
-                    map: HashMap::with_hasher(PassThrough),
-                    capacity: per,
-                })
-            })
-            .collect();
+        let shards = (0..SHARDS).map(|_| Mutex::new(Shard::new(per))).collect();
         Self { shards }
     }
 
@@ -219,10 +236,27 @@ mod tests {
     }
 
     fn shard(cap: usize) -> Shard<K, &'static str> {
-        Shard {
-            map: HashMap::with_hasher(PassThrough),
-            capacity: cap,
+        Shard::new(cap)
+    }
+
+    /// Tenants that come once and go: dead slots are swept long before the
+    /// shard fills, so it holds about what is live, not its capacity; and
+    /// not on every insert, which would scan the shard each time.
+    #[test]
+    fn churn_keeps_a_shard_near_its_live_slots_not_its_capacity() {
+        const LIVE: u64 = 800;
+        let mut s = shard(10_000);
+        let mut most = 0;
+        for i in 0..20_000 {
+            s.insert(K(i), "x", t(i + LIVE), t(i));
+            most = most.max(s.len());
         }
+        let live = usize::try_from(LIVE).unwrap();
+        assert!(
+            most <= live + live / 8 + SWEEP_SLACK + 1,
+            "held {most} for {live} live"
+        );
+        assert!(most > live + live / 16, "swept too eagerly: at most {most}");
     }
 
     #[test]

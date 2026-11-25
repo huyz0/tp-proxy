@@ -72,8 +72,10 @@ Out:
   minutes; the record carries the seconds it ran and the gate refuses one
   shorter than `SOAK_SECONDS`. No run can loosen a threshold; a short run
   just does not count.
-- **Memory is the containers' resident set.** Sampled every 10 s from
-  `docker stats` for Envoy (and the ext_proc service and the bridge). The
+- **Memory is the containers' anonymous memory.** Sampled every 10 s from
+  each one's cgroup `memory.stat` (`rss`, or `anon` on cgroup v2) for
+  Envoy (and the ext_proc service and the bridge); page cache, such as the
+  bridge's spool, is not counted (ADR 0029, second amendment). The
   first sixth of the run is warm-up; growth is the last minute's mean over
   the first post-warm-up minute's.
 - **The outage is the resolver container stopped for 120 s**, a third of

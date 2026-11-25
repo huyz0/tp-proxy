@@ -47,8 +47,8 @@ generator, Docker, the mock and Envoy's one worker all compete:
 - **The soak is judged from its record.** The test takes
   `TPX_SOAK_SECONDS` (default 1,800) so a developer can run five minutes;
   the record carries the seconds it ran and the gate refuses one shorter
-  than `SOAK_SECONDS` (1,800). Memory is each container's usage from
-  `docker stats`, sampled every 10 s; the first sixth of the run is warm-up,
+  than `SOAK_SECONDS` (1,800). Memory is each container's anonymous memory
+  from its cgroup (see the second amendment), sampled every 10 s; the first sixth of the run is warm-up,
   growth is the last minute's mean over the minute after warm-up, and must
   be under `SOAK_MEMORY_GROWTH_PCT` (5%). The gate judges both backends'
   soaks.
@@ -97,3 +97,29 @@ with fewer than three attempts (`SWEEP_ATTEMPTS`) and an attempt with
 fewer than 1,000 requests on either leg (`SWEEP_MIN_SAMPLES`). The
 recorded runs hold about 4,200 to 10,600 per leg. Both tighten the
 criterion; no budget moved.
+
+## Amendment (memory is the heap, and the cache sweeps)
+
+The first full-length gate run failed the soak on memory: bridge +329%,
+Envoy +11%, ext_proc +83%. Two different causes, and neither is a budget
+change.
+
+- **The bridge was measured wrongly.** `docker stats` on cgroup v1
+  subtracts only inactive page cache. The bridge appends every record to
+  its spool, whose 64 MiB segment is still active page cache when read
+  back, so the bridge seemed to grow by every byte it wrote. Its cgroup's
+  `rss` stayed at 1.3 MB through a six-minute run while `active_file`
+  grew 1 MB every 45 s. Memory is now each container's anonymous memory
+  from its cgroup's `memory.stat` (`rss` on v1, `anon` on v2): the heap
+  and stacks, which is what a leak grows. Page cache is the kernel's to
+  reclaim.
+- **Envoy and ext_proc grew for real.** A shard of the cache dropped dead
+  slots only when it was full, and with 64 shards of about 1,560 slots a
+  new tenant a second never fills one. So every tenant the soak ever saw
+  stayed in memory, about 1.1 KB each. A bounded leak, but one bounded by
+  `capacity` (100,000 entries a map), not by what is live. A shard now
+  sweeps its dead slots when an insert finds it an eighth past what was
+  live at the last sweep (tpx-cache `shard.rs`, tested by
+  `churn_keeps_a_shard_near_its_live_slots_not_its_capacity`).
+
+The 5% budget, the warm-up and the windows are unchanged.
