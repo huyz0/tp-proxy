@@ -27,7 +27,7 @@ Equivalent: bit operations on disjoint bits.
 
 - `crates/tpx-core/src/capture/mod.rs: replace | with ^ in unhex` the high nibble is shifted clear of the low one, so `|` and `^` agree.
 - `crates/tpx-route/src/list.rs: replace | with ^ in is_prefix_key` the same nibble join.
-- `crates/tpx-json/src/lex.rs: replace | with ^ in find_structural` a byte cannot be both a quote and a bracket, so the lowest set bit, the only one read, is the same.
+- `crates/tpx-json/src/structural.rs: replace | with ^ in structural_lanes` a byte cannot be both a quote and a bracket, so the lowest set bit, the only one read, is the same.
 - `crates/tpx-json/src/lex.rs: replace | with ^ in find_quote_or_backslash` the same, for a quote and a backslash.
 - `crates/tpx-cache/src/fingerprint.rs: replace | with ^ in put_len` the low seven bits never carry the continuation bit being set.
 - `crates/tpx-cache/src/shard.rs: replace ^ with | in <impl Hasher for PassThroughHasher>::write` the state starts at zero and is folded once per key.

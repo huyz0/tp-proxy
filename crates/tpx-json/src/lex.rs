@@ -1,8 +1,10 @@
-//! Lexical pieces of the scanner: whitespace, the fast skip through nested
-//! values, the strict grammar of a top-level number or literal, and the
-//! container stack.
+//! Lexical pieces of the scanner: whitespace, strings, the strict grammar
+//! of a top-level number or literal, and the container stack. The search
+//! through nested values is in `structural`.
 
 use memchr::memchr2;
+
+use crate::structural::{ONES, word, zero_bytes};
 
 /// Deepest nesting a value may reach. `serde_json` refuses past 128, so every
 /// body it accepts is within this; turbopuffer is assumed to be at least as
@@ -12,52 +14,6 @@ pub const MAX_DEPTH: usize = 512;
 /// JSON's four whitespace bytes.
 pub(crate) const fn is_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
-}
-
-const ONES: u64 = 0x0101_0101_0101_0101;
-const HIGHS: u64 = 0x8080_8080_8080_8080;
-
-/// A mask with the high bit set in the first byte of `v` that is zero. Only
-/// the lowest set bit is exact; bits above it may be false.
-const fn zero_bytes(v: u64) -> u64 {
-    v.wrapping_sub(ONES) & !v & HIGHS
-}
-
-/// Whether `b` can matter inside a nested value: a quote or a bracket. Also
-/// true for `Y`, `_`, `y` and DEL, which share the brackets' bit pattern; the
-/// caller ignores those.
-const fn maybe_structural(b: u8) -> bool {
-    b == b'"' || b & 0xD9 == 0x59
-}
-
-/// Index of the first byte in `bytes` that may be structural inside a nested
-/// value (see [`maybe_structural`]). Eight bytes at a time: number-heavy
-/// rows hold one such byte every few hundred.
-pub(crate) fn find_structural(bytes: &[u8]) -> Option<usize> {
-    let mut words = bytes.chunks_exact(8);
-    let mut base = 0;
-    for w in &mut words {
-        let x = word(w);
-        let quotes = zero_bytes(x ^ (ONES * u64::from(b'"')));
-        let brackets = zero_bytes((x & (ONES * 0xD9)) ^ (ONES * 0x59));
-        let hits = quotes | brackets;
-        if hits != 0 {
-            return Some(base + (hits.trailing_zeros() / 8) as usize);
-        }
-        base += 8;
-    }
-    words
-        .remainder()
-        .iter()
-        .position(|&b| maybe_structural(b))
-        .map(|i| base + i)
-}
-
-/// The little-endian word at `w`, which is exactly eight bytes.
-fn word(w: &[u8]) -> u64 {
-    let mut arr = [0u8; 8];
-    arr.copy_from_slice(w);
-    u64::from_le_bytes(arr)
 }
 
 /// Index of the first `"` or `\` in `bytes`. Most strings in a write are
@@ -276,29 +232,6 @@ mod tests {
                         "{b} at {at} of {len}"
                     );
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn finds_quotes_and_brackets_at_every_position() {
-        for len in 0..40 {
-            for at in 0..len {
-                for b in *b"\"[]{}" {
-                    let mut v = vec![b'1'; len];
-                    v[at] = b;
-                    assert_eq!(find_structural(&v), Some(at), "{b} at {at} of {len}");
-                }
-            }
-            let v = b"0123456789.,-+eE :truefalsnul\t\r\n".repeat(2);
-            assert_eq!(find_structural(&v[..len.min(v.len())]), None);
-        }
-        for b in 0..=255u8 {
-            let structural = matches!(b, b'"' | b'[' | b']' | b'{' | b'}');
-            if structural {
-                assert!(maybe_structural(b));
-            } else if maybe_structural(b) {
-                assert!(matches!(b, b'Y' | b'_' | b'y' | 0x7F), "{b}");
             }
         }
     }

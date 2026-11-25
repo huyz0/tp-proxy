@@ -66,3 +66,10 @@ reports, and adds nothing to isolation.
 still, but then a key could be a number or a value could be missing, and the
 scanner would have to guess where keys are. Top-level members are few, so
 checking them strictly costs nothing measurable.
+
+## Amendment (P12.9)
+
+The skip is now a 32-byte block test past the first 32 bytes after the
+last quote or bracket, and still eight bytes at a time before it
+(`crates/tpx-json/src/structural.rs`). The decision is unchanged; the
+measurements are in `docs/product/perf/capacity.md`.

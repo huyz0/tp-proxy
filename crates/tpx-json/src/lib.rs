@@ -39,6 +39,7 @@ mod output;
 mod rules;
 mod scanner;
 mod source;
+mod structural;
 
 pub use error::ScanError;
 pub use lex::MAX_DEPTH;
