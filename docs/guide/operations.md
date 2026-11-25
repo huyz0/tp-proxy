@@ -75,3 +75,13 @@ TPUF_API_KEY=... TPUF_REGION=aws-us-east-1 cargo xtask smoke --real
 It runs the guide's config for that region unchanged, with the mock
 resolver granting a tenant without CMEK, and checks a write, a query, a
 scoped namespace list and a delete. It is not part of any gate.
+
+The suite does not cover CMEK, since it would need a real KMS key. One
+behaviour needs that check before CMEK tenants use branches: the proxy
+injects the tenant's `encryption` member into a `branch_from_namespace`
+write, and turbopuffer's docs say a branch inherits the source's key. If
+turbopuffer refuses the member there, the branch fails with its 400 and
+nothing is created, so the failure is safe but CMEK tenants cannot branch.
+The fix would be to stop injecting on branches. The member is inserted at
+the start of the body, before the streaming scanner can know a branch is
+coming, so that fix moves the insert to the end of the object.
