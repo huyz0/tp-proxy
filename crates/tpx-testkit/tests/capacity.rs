@@ -1,7 +1,8 @@
 //! The `capacity` Docker tier: how many requests a second the module
 //! serves on a set of CPUs, and how write latency grows with the body, up
-//! to bulk upserts of 50,000 rows. It measures and judges nothing; no gate
-//! runs it. `cargo xtask e2e capacity`, one test at a time.
+//! to bulk upserts of 50,000 rows. It measures, and judges only P13-AC1
+//! (a slow bridge slows writes and loses none); no gate runs it.
+//! `cargo xtask e2e capacity`, one test at a time.
 //!
 //! Envoy runs `TPX_CAPACITY_ENVOY_CPUS` (default `0-1`) with one worker
 //! per CPU. The mock, the resolver and this process, which generates the
@@ -11,7 +12,8 @@
 //! as it can. Envoy's CPU time comes from its cgroup, which gives the CPU
 //! cost of each request independent of what generated it.
 //!
-//! Records go to `target/perf/capacity-<n>cpu-{queries,writes,capture}.json`;
+//! Records go to
+//! `target/perf/capacity-<n>cpu-{queries,writes,capture,slow-bridge}.json`;
 //! docs/product/perf/capacity.md reads them.
 
 #![allow(clippy::disallowed_methods)]
@@ -212,6 +214,87 @@ async fn mixed_load_with_capture_is_recorded() {
         }));
     }
     record(&format!("{prefix}-capture.json"), &json!({"runs": runs}));
+}
+
+/// P13-AC1: 8 clients send 2 MiB captured writes for 20 s to a bridge held
+/// to a tenth of a CPU, so it spools more slowly than they send. Writes
+/// slow down instead of losing captures: every 2xx is published, the bridge
+/// counts no drop or gap, and Envoy's heap stays under its budget's bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "docker: cargo xtask e2e capacity"]
+async fn p13_ac1_a_slow_bridge_slows_writes_and_loses_none() {
+    const WRITERS: usize = 8;
+    const MAX_UNACKED_BYTES: u64 = 64 << 20;
+    let (s, prefix) = up_capturing("cap-p13-ac1", Some(json!({"join_timeout_ms": 5000}))).await;
+    let workers = count_cpus(&env_or("TPX_CAPACITY_ENVOY_CPUS", "0-1")) as u64;
+    let http = client();
+    let body = (1_000..)
+        .step_by(100)
+        .map(bulk)
+        .find(|b| b.len() >= 2 << 20)
+        .unwrap();
+    let [_, _, w] = targets(&s, "/v2/namespaces/ns", &body).await;
+    assert_eq!(send(&http, &w).await.0, 200, "a captured write");
+    let fast = blast(&http, WRITERS, &w, std::time::Instant::now() + WINDOW / 2).await;
+    // Everything so far published, the bridge is slowed for the run.
+    let published0 = wait_published(&s, fast.0.len() as u64 + 1).await;
+    let throttled = std::process::Command::new("docker")
+        .args(["update", "--cpus", "0.1", s.bridge().id()])
+        .status()
+        .unwrap();
+    assert!(throttled.success(), "docker update");
+    let base = s.envoy_allocated().await;
+    let until = std::time::Instant::now() + WINDOW * 2;
+    let ((ws, wbad), (_, envoy_peak)) = tokio::join!(
+        blast(&http, WRITERS, &w, until),
+        peak_memory(s.bridge().id(), &s.admin, until),
+    );
+    let published = wait_published(&s, published0 + ws.len() as u64).await;
+    let lost = losses(&s.bridge_metrics().await);
+    let bound = workers * MAX_UNACKED_BYTES + (64 << 20);
+    #[allow(clippy::cast_precision_loss)]
+    let rps = |n: usize, d: Duration| (n as f64 / d.as_secs_f64() * 10.0).round() / 10.0;
+    record(
+        &format!("{prefix}-slow-bridge.json"),
+        &json!({
+            "body_bytes": body.len(), "writers": WRITERS,
+            "unthrottled_rps": rps(fast.0.len(), WINDOW / 2),
+            "throttled": {"rps": rps(ws.len(), WINDOW * 2), "latency": summary(&ws), "failed": wbad},
+            "published": published - published0,
+            "envoy_allocated_bytes": {"before": base, "peak": envoy_peak, "bound": bound},
+            "bridge_losses": lost,
+        }),
+    );
+    // Fewer writes in 20 s throttled than in 5 s free: under a quarter of
+    // the rate, so the bridge, not the clients, set the pace.
+    assert!(
+        ws.len() < fast.0.len(),
+        "the throttled bridge slowed the writes: {} free, then {}",
+        fast.0.len(),
+        ws.len()
+    );
+    assert_eq!(wbad, 0, "no write was refused");
+    assert_eq!(
+        published - published0,
+        ws.len() as u64,
+        "every 2xx has a record"
+    );
+    assert!(lost.iter().all(|l| l.ends_with(" 0")), "{lost:?}");
+    assert!(envoy_peak < bound, "Envoy heap {envoy_peak} over {bound}");
+}
+
+/// The bridge's published total once it reaches `want`, or after a
+/// minute, whatever it is then.
+async fn wait_published(s: &Stack, want: u64) -> u64 {
+    let mut published = 0;
+    for _ in 0..120 {
+        published = s.bridge_total("tpx_bridge_published_total").await;
+        if published >= want {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    published
 }
 
 /// The bridge's drop and gap counters, as rendered.

@@ -28,8 +28,9 @@ pub const CACHE_MISS_ADDED_P50_US: u64 = 500;
 /// Added p50 for a 1 MiB CMEK write over the same write without CMEK, in microseconds.
 pub const CMEK_WRITE_ADDED_P50_US: u64 = 500;
 
-/// Write p50 with capture on versus off, in microseconds.
-pub const CAPTURE_ADDED_P50_US: u64 = 200;
+/// Write p50 with capture on versus off, in microseconds: the side stream's
+/// two round trips and the spool's fsync (ADR 0031, measured in P13.8).
+pub const CAPTURE_ADDED_P50_US: u64 = 2_000;
 
 /// Resolver calls for 1,000 concurrent cold requests for one tenant.
 pub const COLD_STORM_RESOLVER_CALLS: u64 = 1;

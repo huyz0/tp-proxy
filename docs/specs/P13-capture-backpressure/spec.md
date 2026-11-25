@@ -82,7 +82,7 @@ Out:
 Each criterion is declared, in the bold form `cargo xtask trace` reads,
 in the commit that adds its test.
 
-- P13-AC1: Given a bridge that publishes more slowly than 8 clients
+- **P13-AC1** Given a bridge that publishes more slowly than 8 clients
   send 2 MiB captured writes for 20 s, when the run ends, then every write
   answered 2xx has a record, the bridge counts no gap, and Envoy's heap
   peak stays under `workers × max_unacked_bytes` plus 64 MiB.
@@ -102,7 +102,7 @@ in the commit that adds its test.
 - **P13-AC7** Given 1,000 sequential captured writes to one namespace,
   alternating small and large bodies with namespace deletes, when consumed,
   then the records are in the order sent (P09-AC4 on the new path).
-- P13-AC8: Given a small captured write, when measured as P09-AC7 is,
+- **P13-AC8** Given a small captured write, when measured as P09-AC7 is,
   then capture adds at most `CAPTURE_ADDED_P50_US` at p50. ADR 0031 records
   the measured value, and raises the budget if the round trips need it.
 - **P13-AC9** Given queries and other routes that are not captured, when
@@ -128,5 +128,6 @@ in the commit that adds its test.
   before the upstream sees anything.
 - On the shared 4-vCPU host, capture added 218 to 230 µs at p50 to a
   1 KiB write: about 35 µs for the admission and the rest for the
-  acknowledgement. That is over the 200 µs budget. P13.8 measures the
-  production path and amends ADR 0031 with the number.
+  acknowledgement. That is over the 200 µs budget. On the production
+  path, with the join and the spool's fsync, P13.8 measured 1.4 to 1.5 ms,
+  and ADR 0031 raised the budget to 2,000 µs.

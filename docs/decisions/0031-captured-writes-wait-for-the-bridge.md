@@ -71,8 +71,8 @@ bridge, and the client's answer waits for it.
   round trips: the stream's headers before the request goes upstream, and
   the acknowledgement after the response. ADR 0011's "no added latency" no
   longer holds. P09-AC7 keeps judging capture's added p50 against
-  `CAPTURE_ADDED_P50_US`. If the measurement in P13 needs more than 200 µs,
-  this record is amended with the number and the budget raised.
+  `CAPTURE_ADDED_P50_US`, raised from 200 to 2,000 µs by the measurement
+  below.
 - **Envoy's memory is bounded by the budget.** It holds at most
   `workers × (max_unacked_bytes + stream_window_bytes)`, plus connection
   buffers. In the P13.2 spike, a 97 MiB write to a slow bridge held 13 MiB
@@ -86,6 +86,36 @@ bridge, and the client's answer waits for it.
 - **Order is simpler.** A client's next write starts after the previous
   one's record is spooled, so sequential writes are ordered whatever
   connection their streams use.
+
+## Measured (P13.8)
+
+On the shared 4-vCPU Docker host, P09-AC7 (1,000 paired 1 KiB writes, one
+client) measured capture's added p50 at 1,418, 1,461 and 1,517 µs over
+three runs: about 2.6 ms with capture against 1.2 ms without. The bridge
+timed its own half: from the upstream's status arriving to the `spooled`
+ack, 704 µs at p50, of which the spool's append and `fdatasync` on the
+Docker volume were 577 µs. Acknowledging without waiting for the spool,
+as an experiment, gave 744 µs. So the added p50 is about half the fsync
+that makes "spooled" mean durable, and half the two round trips through
+Envoy's side stream and the bridge's tasks.
+
+The spike's 218 to 230 µs had neither the join nor the spool behind it.
+`TCP_NODELAY` on the bridge's capture listener removed a 40 ms Nagle stall
+before these numbers were taken. Checkpointing the watermark at most every
+100 ms, to keep its fsyncs from holding the spool lock, was tried and
+dropped: it changed nothing measurable.
+
+`CAPTURE_ADDED_P50_US` is 2,000 µs: the measured value with room for this
+host's run-to-run spread. Faster disks lower it directly. What remains to
+try, each its own change: an fsync policy that trades a host crash's last
+batch for the fsync (a killed bridge loses nothing without it), a spool
+thread in place of `spawn_blocking`, and fewer hops between the join and
+the builder.
+
+P13-AC1 (the capacity tier, 8 clients of 2.1 MiB writes, the bridge held
+to 0.1 CPU): writes fell from 146.6 to 10.5 a second, none was refused,
+all 209 answered were published, the bridge counted no drop or gap, and
+Envoy's heap peaked at 25 MiB against a bound of 192 MiB.
 
 ## Alternatives rejected
 

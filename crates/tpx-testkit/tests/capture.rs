@@ -295,6 +295,8 @@ async fn p09_ac6_a_20_mib_write_is_claim_checked() {
 /// shares this host's cores, and the bridge and Redpanda working on the
 /// capturing leg's records is part of what it measures, but another test's
 /// load is not. Writes `target/perf/capture.json`.
+///
+/// P13-AC8: the same measurement on the capture-stream path (ADR 0031).
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e capture"]
 async fn p09_ac7_capture_adds_under_the_budget_to_a_write() {

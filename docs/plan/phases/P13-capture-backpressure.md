@@ -45,7 +45,8 @@ dropped captures:
 | P13.5 | Module: the SDK side stream wired to the filter |
 | P13.6 | Bootstrap: no mirror, the bridge cluster's limits, deploy config |
 | P13.7 | e2e: the capture tier on the new path, backpressure, refusal and restart |
-| P13.8 | Measure against main, docs, and the access-log join removed |
+| P13.8 | Measure AC1 and AC8, ADR 0031 amended with the numbers |
+| P13.9 | The access-log join and the mirror receiver removed, docs |
 
 ## Acceptance criteria
 
