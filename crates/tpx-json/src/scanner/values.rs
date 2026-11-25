@@ -4,8 +4,9 @@
 use super::{Scanner, State};
 use crate::ScanError;
 use crate::emit::Emit;
-use crate::lex::{Scalar, Step, find_structural, skip_string};
+use crate::lex::{Scalar, Step, skip_string};
 use crate::rules::SourceMap;
+use crate::structural::find_structural;
 
 impl<M: SourceMap> Scanner<M> {
     pub(super) fn scalar(
@@ -49,7 +50,10 @@ impl<M: SourceMap> Scanner<M> {
                 break;
             };
             i += k;
-            let b = chunk[i];
+            let Some(&b) = chunk.get(i) else {
+                i = chunk.len();
+                break;
+            };
             i += 1;
             match b {
                 b'"' => string = true,

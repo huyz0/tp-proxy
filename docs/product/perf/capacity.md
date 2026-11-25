@@ -7,6 +7,9 @@ crates/tpx-testkit/tests/capacity.rs) on 2026-11-25, on the module backend.
 No gate judges these numbers. They answer "how big a box", and they give a
 baseline to compare later changes against.
 
+The write tables were measured before the scan speedup; [After the scan
+speedup](#after-the-scan-speedup) has the curve since.
+
 ## How it is measured
 
 - **Envoy runs alone on its CPUs.** `TPX_CAPACITY_ENVOY_CPUS` (pinned with
@@ -94,7 +97,8 @@ On one CPU, the kernel's network work for a large body shares the core
 with the worker that scans it. With two or more CPUs, the large-body cost
 settles at about 0.4 to 0.6 ms per MiB.
 
-What the curve says:
+What the curve said before the scan speedup (the section after it has
+the numbers since):
 
 - **Up to about 10 rows (20 KiB), a write costs what a query does.** The
   added latency is tens of microseconds, and the rate is bounded by
@@ -116,10 +120,47 @@ What the curve says:
 
 ## What would move these numbers
 
-- A faster skip over numeric arrays in the scanner (tpx-json) would cut
-  the per-MiB cost on vector-heavy writes, which are most of the bytes in
-  a bulk upsert. Not done here: the scan already meets its P04
-  instruction budgets, and it would need its own measurement.
 - The ext_proc backend was not measured here. It costs a gRPC round trip
   per request and per body chunk (ADR 0029 and the P11 latency
   comparison), so expect it to do no better.
+
+## After the scan speedup
+
+The tables above were measured before this change. Afterwards, the scan
+searches for the next quote or bracket 32 bytes at a time, in safe code
+that the compiler turns into vector compares, once it is 32 bytes past
+the last one (`crates/tpx-json/src/structural.rs`). The scan of a bulk
+body, measured alone (`cargo run --release -p tpx-bench --example
+body_cost <rows>`, the best of 16 KiB, 64 KiB and 1 MiB chunks, each the
+best of five):
+
+| Body | Scan before | Scan after |
+|---|---|---|
+| 1.9 MiB (1,000 rows) | 0.4 ms (0.19 ms/MiB) | 0.3 ms (0.14 ms/MiB) |
+| 19 MiB (10,000 rows) | 5.5 ms (0.29 ms/MiB) | 2.6 ms (0.13 ms/MiB) |
+| 97 MiB (50,000 rows) | 48.4 ms (0.50 ms/MiB) | 23.5 ms (0.24 ms/MiB) |
+
+The 2-CPU capacity run again, on the same host, gives:
+
+| Rows | Added p50 before / after | Module CPU per request over Envoy alone, before / after |
+|---|---|---|
+| 1 | 37 / 58 µs | 25 / 21 µs |
+| 10 | 60 / 46 µs | 32 / 33 µs |
+| 100 | 180 / 171 µs | 97 / 60 µs |
+| 1,000 | 1.10 / 0.96 ms | 965 / 758 µs |
+| 10,000 | 5.4 / 3.6 ms | 5.7 / 3.1 ms |
+| 50,000 | 36 / 25 ms | 41 / 23 ms |
+
+Up to 10 rows the block search barely runs, and the differences are the
+shared host's: Envoy alone's own unloaded p50 moved by 30 to 90 µs between
+the two runs. From 1,000 rows up, the scan is now about 0.24 ms of CPU per
+MiB, about 4 GiB/s on one core, and the added latency about 0.2 to
+0.5 ms per MiB. On 4 CPUs, the 50,000-row ceiling rises from about 32 to
+about 36 writes a second, about 3.4 GiB/s.
+
+Instruction counts (`cargo xtask bench`, deterministic) fall from 4,308 to
+2,835 per KiB of vector rows, and on a 1 KiB write from 5,838 to 4,382. On
+string-heavy rows, where the next quote is always close and the block
+search never starts, they go from 12,051 to 12,010. The other cases move
+by under 30 instructions, from the change in code layout.
+
