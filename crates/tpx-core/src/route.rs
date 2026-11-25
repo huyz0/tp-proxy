@@ -35,11 +35,15 @@ pub enum Route {
     PollOperation,
     /// `GET /v1/namespaces`.
     List,
+    /// A request outside the table that matched an operator's
+    /// `pass_through` rule (ADR 0030): forwarded with its path unchanged,
+    /// under the tenant's grant. Never a namespace path.
+    PassThrough,
 }
 
 impl Route {
     /// Every route, in table order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Write,
         Self::AsyncCopy,
         Self::Query,
@@ -53,6 +57,7 @@ impl Route {
         Self::Recall,
         Self::PollOperation,
         Self::List,
+        Self::PassThrough,
     ];
 
     /// A stable `snake_case` name for headers, metrics and capture records.
@@ -72,6 +77,7 @@ impl Route {
             Self::Recall => "recall",
             Self::PollOperation => "poll_operation",
             Self::List => "list",
+            Self::PassThrough => "pass_through",
         }
     }
 
@@ -81,10 +87,11 @@ impl Route {
         Self::ALL.into_iter().find(|r| r.as_str() == s)
     }
 
-    /// True for every route but `List`, which names no namespace.
+    /// True for every route but `List` and `PassThrough`, which name no
+    /// namespace.
     #[must_use]
     pub const fn has_namespace(self) -> bool {
-        !matches!(self, Self::List)
+        !matches!(self, Self::List | Self::PassThrough)
     }
 
     /// Mutating routes, mirrored to the capture bridge.
@@ -153,6 +160,9 @@ mod tests {
             .collect();
         assert_eq!(mapped, [Route::GetMetadata, Route::List]);
         assert!(!Route::List.has_namespace());
+        assert!(!Route::PassThrough.has_namespace());
+        assert!(!Route::PassThrough.is_captured());
         assert!(Route::ALL[..12].iter().all(|r| r.has_namespace()));
+        assert!(!Route::ALL[12..].iter().any(|r| r.has_namespace()));
     }
 }

@@ -85,10 +85,11 @@ flowchart LR
 | `Recall` | `POST /v1/namespaces/{ns}/_debug/recall` | none | no |
 | `PollOperation` | `GET /v1/namespaces/{ns}/operations/{token}` | none | no |
 | `List` | `GET /v1/namespaces` | prefix forced, response mapped | no |
+| `PassThrough` | a `pass_through` rule in the filter config, never a namespace path (ADR 0030) | none, path unchanged | no |
 | anything else | | local 404 | no |
 
 `DeleteNamespace`, `PatchMetadata` and `Recall` can be disabled per tenant through
-grant permissions. `Export` is refused until it is in the spec.
+grant permissions, and `PassThrough` needs `allow_pass_through`. `Export` is refused until it is in the spec.
 
 ## Resolver contract (`proto/tpx/resolver/v1/resolver.proto`)
 
@@ -110,7 +111,7 @@ message Header { string name = 1; bytes value = 2; }
 
 message ResolveRequest {
   repeated Header headers = 1;        // all request headers, lowercased names
-  string logical_namespace = 2;       // empty for List
+  string logical_namespace = 2;       // empty for List and PASS_THROUGH
   Route route = 3;
   string request_id = 4;              // x-request-id, for correlation only
 }
@@ -125,7 +126,7 @@ message ResolveResponse {
 
 message Grant {
   string physical_namespace = 1;      // must match [A-Za-z0-9-_.]{1,128}
-  string list_prefix = 2;             // tenant's physical prefix, for List; must not be a prefix of
+  string list_prefix = 2;             // tenant's physical prefix, for List and PASS_THROUGH (required for both); must not be a prefix of
                                       // another tenant's (end it with a delimiter, e.g. t_acme__)
   string region = 3;                  // selects the Envoy cluster
   Credential upstream = 4;
@@ -154,6 +155,7 @@ message Permissions {
   bool allow_patch_metadata = 2;
   bool allow_copy_and_branch = 3;
   bool allow_recall = 4;
+  bool allow_pass_through = 5;       // ADR 0030
 }
 
 enum Route { ROUTE_UNSPECIFIED = 0; WRITE = 1; QUERY = 2; /* ...one per row of the route table */ }

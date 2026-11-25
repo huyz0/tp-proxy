@@ -10,10 +10,11 @@ use tokio::sync::oneshot;
 use tpx_cache::{Cache, CachedGrant, Lookup};
 use tpx_core::{Clock, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, Timestamp};
 use tpx_json::Rules;
-use tpx_route::{Classified, classify, local_reply};
+use tpx_route::{Classified, local_reply};
 
 use crate::actions::{BodyPart, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
 use crate::body::{Body, Step};
+use crate::classified::classified;
 use crate::sources::Sources;
 use crate::{RequestHeaders, Settings};
 
@@ -230,10 +231,6 @@ pub(crate) fn apply(
     }
 }
 
-fn classified(headers: &RequestHeaders) -> Option<Classified<'_>> {
-    classify(headers.get_str(":method")?, headers.get_str(":path")?)
-}
-
 impl<R: Resolver + 'static> Filter<R> {
     /// Whether the stream is waiting on a resolve.
     #[must_use]
@@ -295,7 +292,7 @@ impl<R: Resolver + 'static> Filter<R> {
         }
         self.ended = end_of_stream;
         let headers = a.request_headers();
-        let Some(c) = classified(&headers) else {
+        let Some(c) = classified(&headers, &self.brain.settings.pass_through) else {
             return self.reply(a, None, ErrorCode::RouteNotSupported);
         };
         if c.route.scans_body() {
@@ -355,7 +352,7 @@ impl<R: Resolver + 'static> Filter<R> {
         };
         let elapsed = self.brain.clock.now().saturating_since(started);
         a.metric(Metric::ResolverLatency(elapsed));
-        let Some(c) = classified(&headers) else {
+        let Some(c) = classified(&headers, &self.brain.settings.pass_through) else {
             self.reply(a, None, ErrorCode::RouteNotSupported);
             return;
         };

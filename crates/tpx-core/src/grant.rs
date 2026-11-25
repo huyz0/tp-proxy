@@ -110,6 +110,8 @@ pub struct Permissions {
     pub allow_copy_and_branch: bool,
     /// `POST /v1/namespaces/{ns}/_debug/recall`.
     pub allow_recall: bool,
+    /// A request that matched an operator's `pass_through` rule (ADR 0030).
+    pub allow_pass_through: bool,
 }
 
 impl Permissions {
@@ -119,6 +121,7 @@ impl Permissions {
         allow_patch_metadata: true,
         allow_copy_and_branch: true,
         allow_recall: true,
+        allow_pass_through: true,
     };
 
     /// Whether `route` may proceed on its method and path alone. Routes no
@@ -130,6 +133,7 @@ impl Permissions {
             Route::PatchMetadata => self.allow_patch_metadata,
             Route::AsyncCopy => self.allow_copy_and_branch,
             Route::Recall => self.allow_recall,
+            Route::PassThrough => self.allow_pass_through,
             Route::Write
             | Route::Query
             | Route::ExplainQuery
@@ -219,6 +223,7 @@ mod tests {
             Route::PatchMetadata,
             Route::AsyncCopy,
             Route::Recall,
+            Route::PassThrough,
         ];
         for r in Route::ALL {
             assert_eq!(none.permits(r), !governed.contains(&r), "{r}");

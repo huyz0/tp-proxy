@@ -185,6 +185,7 @@ fn decode_grant(
             allow_patch_metadata: p.allow_patch_metadata,
             allow_copy_and_branch: p.allow_copy_and_branch,
             allow_recall: p.allow_recall,
+            allow_pass_through: p.allow_pass_through,
         },
         ttl: secs(g.ttl_seconds),
     };
@@ -267,6 +268,7 @@ pub fn encode_response(r: &Resolved) -> proto::ResolveResponse {
                 allow_patch_metadata: g.permissions.allow_patch_metadata,
                 allow_copy_and_branch: g.permissions.allow_copy_and_branch,
                 allow_recall: g.permissions.allow_recall,
+                allow_pass_through: g.permissions.allow_pass_through,
             }),
             ttl_seconds: whole_secs(g.ttl),
         }),
@@ -311,6 +313,7 @@ pub const fn route_to_proto(route: Route) -> proto::Route {
         Route::Recall => P::Recall,
         Route::PollOperation => P::PollOperation,
         Route::List => P::List,
+        Route::PassThrough => P::PassThrough,
     }
 }
 

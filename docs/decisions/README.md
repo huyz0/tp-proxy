@@ -35,3 +35,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0027](0027-the-capture-record-and-producer-seam-live-in-tpx-core.md) | The capture record and the producer seam live in `tpx-core` |
 | [0028](0028-durability-level-2-and-record-encryption-wait.md) | Durability level 2 and record encryption wait for a real need |
 | [0029](0029-the-sweep-is-judged-below-saturation-and-the-soak-by-its-record.md) | The concurrency sweep is judged below saturation, request-interleaved, best of three; the soak by its record |
+| [0030](0030-pass-through-paths-are-operator-rules-under-the-tenant-grant.md) | Pass-through paths are operator rules, served under the tenant's grant, never on a namespace path |

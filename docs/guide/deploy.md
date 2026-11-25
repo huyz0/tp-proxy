@@ -105,3 +105,39 @@ JSON. Every field has a default.
 | `context_field` | `encryption_context` | The name of the encryption context field inside the injected encryption member (ADR 0008), until turbopuffer publishes its own |
 | `decision_header` | false | Add `x-tpx-decision` (route, cache result, region) to responses, for debugging |
 | `runtime_threads` | 1 | Threads in the module's resolver runtime |
+| `pass_through` | `[]` | Requests outside the route table to forward with their path unchanged instead of answering 404; see below |
+
+### Pass-through paths
+
+By default the proxy answers any request outside its route table with 404
+`route_not_supported` and sends nothing upstream. `pass_through` lists the
+ones to forward instead, each a method and a path: an exact path, or a
+prefix ending in `/*` that matches one or more further segments.
+
+```json
+{"pass_through": [
+  {"method": "GET", "path": "/v1/example"},
+  {"method": "POST", "path": "/v1/example/*"}
+]}
+```
+
+A matched request is resolved like a list request (the resolver sees route
+`PASS_THROUGH` and no namespace) and needs `allow_pass_through` in the
+tenant's grant, or it is 403. It goes to the grant's region with the
+grant's turbopuffer key and its path unchanged. The client's credential
+headers and any `x-tpx-*` header are removed as on every route. Nothing is
+scanned, injected, mapped or captured (ADR 0030).
+
+A rule can never match a namespace path: a rule whose first or second
+segment is `namespaces` (in any case) fails the config load, and such a
+request never matches, even under `/*`. A path segment may hold only
+`A-Za-z0-9._~-`, so paths that need decoding (`%`), carry `;`, `:` or a
+backslash, `.` or `..` segments, empty segments or a trailing slash never
+match either. The query string and the body are forwarded unread: a
+namespace named there is not checked against the tenant, so never allow an
+endpoint that takes one.
+
+Before adding a rule, check what the call reaches. It runs with the
+tenant's turbopuffer key, so if tenants share a key or an organisation, an
+account-level call such as API keys or billing shows every tenant's data.
+A mutating call is not captured to Kafka, so replay cannot repeat it.

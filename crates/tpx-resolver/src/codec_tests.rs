@@ -28,6 +28,7 @@ fn full() -> proto::ResolveResponse {
                 allow_patch_metadata: false,
                 allow_copy_and_branch: true,
                 allow_recall: false,
+                allow_pass_through: true,
             }),
             ttl_seconds: 60,
         }),
@@ -66,6 +67,7 @@ fn a_full_answer_decodes_into_core_types() {
     assert_eq!(kms.encryption_context()["tenant"], "acme");
     assert!(g.permissions.allow_delete_namespace && g.permissions.allow_copy_and_branch);
     assert!(!g.permissions.allow_patch_metadata && !g.permissions.allow_recall);
+    assert!(g.permissions.allow_pass_through);
     assert_eq!(g.ttl, Duration::from_mins(1));
 }
 
@@ -228,6 +230,12 @@ fn grants_that_cannot_serve_the_route_are_rejected() {
             "no prefix on list",
             |r| grant_mut(r).list_prefix.clear(),
             Route::List,
+            MissingListPrefix,
+        ),
+        (
+            "no prefix on pass-through",
+            |r| grant_mut(r).list_prefix.clear(),
+            Route::PassThrough,
             MissingListPrefix,
         ),
         (
