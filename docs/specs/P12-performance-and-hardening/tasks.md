@@ -14,6 +14,7 @@ One task, one commit, every commit green.
 | P12.8 | Carried-over hardening: replayer stop deadline, non-blocking commit, bridge Kafka errors | done |
 | P12.9 | Follow-up after the merge: the write scan skips numbers a block at a time | done |
 | P12.10 | Follow-up: the capture bridge streams large bodies to the claim-check store | done |
+| P12.11 | Follow-up: a cached query hit allocates nothing, its buffers reused per worker | done |
 
 The spec and test plan land with P12.8, the first commit; each criterion
 is declared with its test, and ADR 0029 lands with P12.1 from its

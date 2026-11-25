@@ -53,8 +53,9 @@ pub const SOAK_MEMORY_GROWTH_PCT: f64 = 5.0;
 /// routed (`filter_query_hit`). Set in P07 (ADR 0025); only goes down.
 pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = Some(11_800);
 /// Heap allocations for the same hit, held by `tpx-filter/tests/alloc.rs`,
-/// whose own constant a test here keeps equal. Set in P07 (ADR 0025).
-pub const QUERY_HIT_ALLOCATIONS: Option<u64> = Some(3);
+/// whose own constant a test here keeps equal. Set in P07, lowered to 0 in
+/// P12.11 (ADR 0025).
+pub const QUERY_HIT_ALLOCATIONS: Option<u64> = Some(0);
 /// Write scan instructions per KiB of number-heavy rows, the steady state of a
 /// large write (`scan_vectors_per_kib`). Set in P04 (ADR 0022).
 pub const WRITE_SCAN_INSTRUCTIONS_PER_KIB: Option<u64> = Some(4_600);

@@ -21,7 +21,7 @@ static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 /// The budget: `QUERY_HIT_ALLOCATIONS` in `xtask/src/budgets.rs`, which a
 /// test there holds equal to this.
-const QUERY_HIT_ALLOCATIONS: usize = 3;
+const QUERY_HIT_ALLOCATIONS: usize = 0;
 
 const HEADERS: &[(&str, &str)] = &[
     (":method", "POST"),
@@ -87,8 +87,11 @@ fn p07_ac8_a_hit_allocates_within_its_budget() {
         .min()
         .unwrap();
     eprintln!("p07_ac8: {total} allocations in 1,000 hits");
+    // `<=` against a budget of 0 is `==`, but stays right if it ever rises.
+    #[allow(clippy::absurd_extreme_comparisons)]
+    let within = total <= QUERY_HIT_ALLOCATIONS * 1_000;
     assert!(
-        total <= QUERY_HIT_ALLOCATIONS * 1_000,
+        within,
         "{total} allocations in 1,000 hits, budget {QUERY_HIT_ALLOCATIONS} each"
     );
 }

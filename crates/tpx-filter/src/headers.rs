@@ -2,16 +2,20 @@
 //!
 //! Envoy's header views are only valid inside one callback, and the
 //! decision needs them across the pause of a cache miss. So the glue copies
-//! the map once, into one byte buffer and one span table (two allocations
-//! however many headers), and every phase reads that copy.
+//! the map once, into one byte buffer and one span table, and every phase
+//! reads that copy. Both buffers come from a per-worker free list and go
+//! back to it when the request ends, so a warm worker allocates none.
 
+use std::cell::RefCell;
 use std::fmt;
 
 use tpx_cache::HeaderSource;
 use tpx_core::{Header, SecretBytes};
 
+use crate::pool::Pool;
+
 #[derive(Debug, Clone, Copy)]
-struct Span {
+pub(crate) struct Span {
     name: (u32, u32),
     value: (u32, u32),
 }
@@ -19,10 +23,58 @@ struct Span {
 /// Every request header, in Envoy's order, names lowercased.
 ///
 /// `Debug` prints the names only: values include credentials.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct RequestHeaders {
     bytes: Vec<u8>,
     spans: Vec<Span>,
+}
+
+thread_local! {
+    static FREE_BYTES: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    static FREE_SPANS: RefCell<Vec<Vec<Span>>> = const { RefCell::new(Vec::new()) };
+}
+/// The buffers of dropped copies, reused by the next request on the same
+/// worker (see [`crate::pool`]).
+static BYTES: Pool<u8> = Pool::new(&FREE_BYTES);
+static SPANS: Pool<Span> = Pool::new(&FREE_SPANS);
+
+impl Drop for RequestHeaders {
+    fn drop(&mut self) {
+        scrub(&mut self.bytes);
+        BYTES.give(std::mem::take(&mut self.bytes));
+        SPANS.give(std::mem::take(&mut self.spans));
+    }
+}
+
+/// The copy holds the client's credential: zero it before the buffer is
+/// reused or freed, so neither the next request on this worker nor the
+/// allocator sees it. A copy only appends, so every byte it wrote is below
+/// `len`; `black_box` keeps the writes when the buffer is freed next. One
+/// `memset`, where `zeroize`'s byte-at-a-time volatile writes cost about
+/// 250 instructions a hit.
+fn scrub(bytes: &mut Vec<u8>) {
+    bytes.fill(0);
+    std::hint::black_box(bytes.as_slice());
+    bytes.clear();
+    #[cfg(test)]
+    SCRUBBED.with(|n| n.set(n.get() + 1));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many header copies this thread has wiped, so a test sees the
+    /// wipe run on drop.
+    static SCRUBBED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Clone for RequestHeaders {
+    /// A copy in buffers from the same free lists.
+    fn clone(&self) -> Self {
+        let mut c = Self::with_capacity(self.spans.len(), self.bytes.len());
+        c.bytes.extend_from_slice(&self.bytes);
+        c.spans.extend_from_slice(&self.spans);
+        c
+    }
 }
 
 impl RequestHeaders {
@@ -30,8 +82,8 @@ impl RequestHeaders {
     #[must_use]
     pub fn with_capacity(headers: usize, bytes: usize) -> Self {
         Self {
-            bytes: Vec::with_capacity(bytes),
-            spans: Vec::with_capacity(headers),
+            bytes: BYTES.take(bytes),
+            spans: SPANS.take(headers),
         }
     }
 
@@ -150,6 +202,36 @@ impl fmt::Debug for RequestHeaders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dropped_copy_is_wiped_and_its_buffer_reused_empty() {
+        let h = RequestHeaders::from_pairs([(&b"authorization"[..], &b"Bearer secret"[..])]);
+        let held = h.bytes.as_ptr();
+        let before = SCRUBBED.with(std::cell::Cell::get);
+        drop(h);
+        assert_eq!(SCRUBBED.with(std::cell::Cell::get), before + 1);
+        let next = BYTES.take(1);
+        assert_eq!(next.as_ptr(), held, "the wiped buffer is the one reused");
+        assert!(next.is_empty());
+    }
+
+    #[test]
+    fn scrubbing_empties_the_buffer() {
+        let mut v = b"Bearer secret".to_vec();
+        scrub(&mut v);
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    fn a_clone_reads_the_same_and_is_wiped_too() {
+        let h = sample();
+        let c = h.clone();
+        assert!(h.iter().eq(c.iter()));
+        assert!(h.iter().next().is_some());
+        let before = SCRUBBED.with(std::cell::Cell::get);
+        drop((h, c));
+        assert_eq!(SCRUBBED.with(std::cell::Cell::get), before + 2);
+    }
 
     fn holds(v: &SecretBytes, want: &[u8]) -> bool {
         v.expose() == want
