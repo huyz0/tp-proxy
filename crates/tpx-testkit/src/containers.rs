@@ -319,6 +319,9 @@ pub fn create_args(service: &Service, network: &str) -> Vec<String> {
     for n in &service.dns_names {
         args.extend(["--network-alias".into(), n.clone()]);
     }
+    if let Some(c) = &service.cpuset {
+        args.extend(["--cpuset-cpus".into(), c.clone()]);
+    }
     for (k, v) in &service.env {
         args.extend(["-e".into(), format!("{k}={v}")]);
     }

@@ -2790,6 +2790,7 @@ dependencies = [
 name = "tpx-testkit"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "reqwest",
  "serde_json",
  "sha2",

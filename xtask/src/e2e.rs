@@ -23,6 +23,8 @@ pub struct Tier {
     pub test: &'static str,
     /// Extra libtest arguments after `--ignored`.
     pub libtest: &'static [&'static str],
+    /// Build the test in release: its own speed is what is measured.
+    pub release: bool,
 }
 
 /// Every tier, in the order `xtask e2e` runs them.
@@ -33,6 +35,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "mocks",
         libtest: &[],
+        release: false,
     },
     Tier {
         name: "read",
@@ -40,6 +43,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "read",
         libtest: &[],
+        release: false,
     },
     Tier {
         name: "perf",
@@ -49,6 +53,7 @@ pub const TIERS: &[Tier] = &[
         // Its tests measure latency: run side by side on a shared host they
         // load each other's measurements.
         libtest: &["--test-threads=1"],
+        release: false,
     },
     Tier {
         name: "write",
@@ -56,6 +61,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "write",
         libtest: &[],
+        release: false,
     },
     Tier {
         name: "isolation",
@@ -63,6 +69,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "isolation",
         libtest: &[],
+        release: false,
     },
     Tier {
         name: "extproc",
@@ -70,6 +77,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "extproc",
         libtest: &[],
+        release: false,
     },
     Tier {
         name: "capture",
@@ -77,6 +85,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "capture",
         libtest: &[],
+        release: false,
     },
     // P12: the sweep, the cold-start storm and the soak. Each measures, so
     // one at a time.
@@ -86,6 +95,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "scale",
         libtest: &["--test-threads=1"],
+        release: false,
     },
     Tier {
         name: "replay",
@@ -100,6 +110,7 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "replay",
         libtest: &[],
+        release: false,
     },
     // P12-AC5: the Envoy configs the user guide links, served unchanged.
     Tier {
@@ -108,6 +119,18 @@ pub const TIERS: &[Tier] = &[
         package: "tpx-testkit",
         test: "docs",
         libtest: &[],
+        release: false,
+    },
+    // How many requests a second the module serves on a set of CPUs, and
+    // write latency by body size. Measures and judges nothing: no gate
+    // runs it. One test at a time.
+    Tier {
+        name: "capacity",
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        package: "tpx-testkit",
+        test: "capacity",
+        libtest: &["--test-threads=1"],
+        release: true,
     },
 ];
 
@@ -257,17 +280,13 @@ pub fn run(args: &[&str], env: &Env<'_>) -> Outcome {
     })?;
     let mut proved = 0;
     for tier in tiers {
-        let base = [
-            "test",
-            "-p",
-            tier.package,
-            "--test",
-            tier.test,
-            "--",
-            "--ignored",
-        ];
+        let mut base = vec!["test"];
+        if tier.release {
+            base.push("--release");
+        }
+        base.extend(["-p", tier.package, "--test", tier.test, "--", "--ignored"]);
         if prove {
-            let mut list = base.to_vec();
+            let mut list = base.clone();
             list.extend(["--list", "prove_"]);
             let n = listed(&(env.list)(&list, backend.env())?);
             if n == 0 {
@@ -281,7 +300,7 @@ pub fn run(args: &[&str], env: &Env<'_>) -> Outcome {
                 (env.image)(backend.image(image))?;
             }
         }
-        let mut args = base.to_vec();
+        let mut args = base.clone();
         args.extend_from_slice(tier.libtest);
         if prove {
             args.push("prove_");

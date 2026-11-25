@@ -126,6 +126,9 @@ async fn handle(State(mock): State<Arc<Mock>>, req: Request) -> Response {
     if let Some(r) = route.as_ref().filter(|r| r.is_control()) {
         return control(&mock, r);
     }
+    if mock.config.sink && route.is_some() {
+        return sink();
+    }
     let mut rec = Recorded::new(&parts, &bytes);
     if !mock.config.latency.is_zero() {
         mock.delay(mock.config.latency).await;
@@ -144,6 +147,19 @@ async fn handle(State(mock): State<Arc<Mock>>, req: Request) -> Response {
     rec.status = response.status().as_u16();
     lock(&mock.recorded).push(rec);
     response
+}
+
+/// The answer to every turbopuffer route in sink mode: what a write
+/// answers, with an empty result set for a query.
+fn sink() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )],
+        r#"{"status":"OK","rows":[]}"#,
+    )
+        .into_response()
 }
 
 fn control(mock: &Mock, route: &Route) -> Response {

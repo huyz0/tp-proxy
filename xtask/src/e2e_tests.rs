@@ -55,6 +55,12 @@ fn a_tier_builds_its_images_then_runs_its_ignored_tests() {
         Some("cargo test -p tpx-testkit --test perf -- --ignored --test-threads=1"),
         "latency tests run one at a time"
     );
+    run(&["capacity", "--no-build"], &env).unwrap();
+    assert_eq!(
+        log.borrow().last().map(String::as_str),
+        Some("cargo test --release -p tpx-testkit --test capacity -- --ignored --test-threads=1"),
+        "the load generator is built optimised"
+    );
     log.borrow_mut().clear();
     run(&["mocks"], &env).unwrap();
     assert_eq!(
@@ -119,7 +125,7 @@ fn failures_and_unknown_tiers_are_reported() {
     assert!(
         err.contains("unknown tier `nope`")
             && err.contains(
-                "mocks, read, perf, write, isolation, extproc, capture, scale, replay, docs"
+                "mocks, read, perf, write, isolation, extproc, capture, scale, replay, docs, capacity"
             ),
         "{err}"
     );

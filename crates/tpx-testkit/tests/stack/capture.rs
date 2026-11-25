@@ -32,7 +32,7 @@ pub async fn up_capturing(test: &str, bridge_config: Value) -> Stack {
         false,
         false,
         Some(bridge_config),
-        &[],
+        &super::Tuning::default(),
     )
     .await
 }

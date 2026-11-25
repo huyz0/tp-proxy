@@ -53,6 +53,9 @@ pub struct Service {
     /// that refuse requests without one (minifugu). Off by default: Redpanda's
     /// admin API answers 400 to an unexpected credential.
     pub ready_bearer: bool,
+    /// The CPUs it may run on (`--cpuset-cpus`, such as `0-1`); any by
+    /// default. Capacity runs keep the proxy and its load apart with it.
+    pub cpuset: Option<String>,
 }
 
 impl Service {
@@ -71,6 +74,7 @@ impl Service {
             ready,
             ready_within: Duration::from_secs(30),
             ready_bearer: false,
+            cpuset: None,
         }
     }
 
