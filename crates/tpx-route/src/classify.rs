@@ -183,11 +183,15 @@ pub(crate) mod tests {
         }
         let poll = classify("GET", "/v1/namespaces/orders/operations/tpuf-abc123").unwrap();
         assert_eq!(poll.operation, Some("tpuf-abc123"));
+        // Every route but `PassThrough`, which comes from operator rules
+        // (ADR 0030), never from the table.
         assert!(
             Route::ALL
                 .iter()
+                .filter(|r| **r != Route::PassThrough)
                 .all(|r| TABLE.iter().any(|(_, _, t)| t == r))
         );
+        assert!(TABLE.iter().all(|(_, _, t)| *t != Route::PassThrough));
     }
 
     #[test]

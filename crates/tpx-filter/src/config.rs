@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use tpx_core::SecretString;
+use tpx_route::{PassThrough, PatternError};
 
 /// The filter config as written in `filter_config`. Every field has a
 /// default; an unknown field is an error, so a typo fails at load.
@@ -34,6 +35,22 @@ pub struct FilterConfig {
     pub decision_header: bool,
     /// Threads in the module's Tokio runtime.
     pub runtime_threads: usize,
+    /// Requests outside the route table that are forwarded with their path
+    /// unchanged, under the tenant's grant, instead of answered 404
+    /// (ADR 0030). Empty, the default, refuses them all. A rule may never
+    /// name a namespace path.
+    pub pass_through: Vec<PassThroughRule>,
+}
+
+/// One `pass_through` entry: a method and a path pattern, either an exact
+/// path or a prefix ending in `/*`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PassThroughRule {
+    /// The HTTP method, uppercase.
+    pub method: String,
+    /// `/v1/billing`, or `/v1/billing/*` for one or more further segments.
+    pub path: String,
 }
 
 impl Default for FilterConfig {
@@ -48,6 +65,7 @@ impl Default for FilterConfig {
             context_field: "encryption_context".into(),
             decision_header: false,
             runtime_threads: 1,
+            pass_through: Vec::new(),
         }
     }
 }
@@ -61,6 +79,9 @@ pub enum ConfigError {
     /// A field out of range.
     #[error("filter config: {0}")]
     Invalid(&'static str),
+    /// A `pass_through` rule that is malformed or names a namespace path.
+    #[error("filter config: {0}")]
+    PassThrough(#[from] PatternError),
 }
 
 /// Lowercase token characters: what an HTTP/2 header name may hold.
@@ -84,7 +105,8 @@ impl FilterConfig {
     ///
     /// [`ConfigError`] for bad JSON, an unknown field, a zero deadline,
     /// capacity, TTL cap or thread count, a credential header that is not a
-    /// lowercase header name, or a context field the member cannot hold.
+    /// lowercase header name, a context field the member cannot hold, or a
+    /// `pass_through` rule that is malformed or names a namespace path.
     pub fn parse(bytes: &[u8]) -> Result<Self, ConfigError> {
         let config: Self = if bytes.iter().all(u8::is_ascii_whitespace) {
             Self::default()
@@ -117,7 +139,16 @@ impl FilterConfig {
                 "context_field must be ASCII letters, digits or `_`, and not `mode` or `key_name`",
             ));
         }
+        config.pass_through_table()?;
         Ok(config)
+    }
+
+    fn pass_through_table(&self) -> Result<PassThrough, PatternError> {
+        PassThrough::new(
+            self.pass_through
+                .iter()
+                .map(|r| (r.method.as_str(), r.path.as_str())),
+        )
     }
 
     /// The resolve deadline.
@@ -147,6 +178,9 @@ impl FilterConfig {
             credentials,
             decision_header: self.decision_header,
             context_field: self.context_field.as_str().into(),
+            // `parse` checked the rules; a config built another way that
+            // fails them passes nothing through.
+            pass_through: self.pass_through_table().unwrap_or_default(),
         }
     }
 }
@@ -163,6 +197,8 @@ pub struct Settings {
     pub decision_header: bool,
     /// The encryption context field name, checked at load.
     pub context_field: Box<str>,
+    /// The `pass_through` rules, checked at load (ADR 0030).
+    pub pass_through: PassThrough,
 }
 
 #[cfg(test)]
@@ -186,6 +222,7 @@ mod tests {
         assert_eq!(c.runtime_threads, 1);
         let s = c.settings(HashMap::new());
         assert_eq!(&*s.context_field, "encryption_context");
+        assert!(s.pass_through.is_empty());
         let c = FilterConfig::parse(br#"{"context_field":"Context_2"}"#).unwrap();
         assert_eq!(&*c.settings(HashMap::new()).context_field, "Context_2");
     }
@@ -206,6 +243,25 @@ mod tests {
     }
 
     #[test]
+    fn pass_through_rules_parse_into_the_settings() {
+        let c = FilterConfig::parse(
+            br#"{"pass_through":[{"method":"GET","path":"/v1/billing"},{"method":"POST","path":"/v1/example/*"}]}"#,
+        )
+        .unwrap();
+        let s = c.settings(HashMap::new());
+        assert!(s.pass_through.matches("GET", "/v1/billing?m=11"));
+        assert!(s.pass_through.matches("POST", "/v1/example/k1"));
+        assert!(!s.pass_through.matches("GET", "/v1/example/k1"));
+        // A config that skipped `parse` passes nothing through.
+        let mut raw = FilterConfig::default();
+        raw.pass_through.push(PassThroughRule {
+            method: "GET".into(),
+            path: "/v1/namespaces/*".into(),
+        });
+        assert!(raw.settings(HashMap::new()).pass_through.is_empty());
+    }
+
+    #[test]
     fn bad_configs_are_refused_by_name() {
         let bad: &[(&[u8], &str)] = &[
             (b"{", "filter config"),
@@ -222,6 +278,22 @@ mod tests {
             (br#"{"context_field":"mode"}"#, "context_field"),
             (br#"{"context_field":"a\"b"}"#, "context_field"),
             (br#"{"context_field":"a-b"}"#, "context_field"),
+            (
+                br#"{"pass_through":[{"method":"GET","path":"/v1/namespaces/*"}]}"#,
+                "names a namespace path",
+            ),
+            (
+                br#"{"pass_through":[{"method":"get","path":"/v1/billing"}]}"#,
+                "uppercase HTTP method",
+            ),
+            (
+                br#"{"pass_through":[{"method":"GET","path":"/v1/../x"}]}"#,
+                "must start with",
+            ),
+            (
+                br#"{"pass_through":[{"method":"GET","path":"/v1/x","region":"b"}]}"#,
+                "unknown field",
+            ),
         ];
         for (input, want) in bad {
             let err = FilterConfig::parse(input).unwrap_err().to_string();

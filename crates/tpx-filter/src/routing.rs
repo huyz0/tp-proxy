@@ -32,7 +32,7 @@ impl<R: Resolver + 'static> Filter<R> {
         let rewritten = rewrite(headers, route, g, &mut new_path.0);
         let physical = match rewritten {
             Rewritten::Namespace(p) => Some(p),
-            Rewritten::List => None,
+            Rewritten::List | Rewritten::PassThrough => None,
             Rewritten::Refused => {
                 return self.reply(a, Some(route), ErrorCode::InvalidGrant);
             }
@@ -82,10 +82,12 @@ impl<R: Resolver + 'static> Filter<R> {
 }
 
 /// What [`rewrite`] wrote: a path on one physical namespace, the list
-/// path, or nothing because the grant cannot serve the request.
+/// path, a pass-through path unchanged, or nothing because the grant cannot
+/// serve the request.
 enum Rewritten<'g> {
     Namespace(&'g tpx_core::PhysicalNamespace),
     List,
+    PassThrough,
     Refused,
 }
 
@@ -97,6 +99,12 @@ fn rewrite<'g>(
     out: &mut String,
 ) -> Rewritten<'g> {
     let path = headers.get_str(":path").unwrap_or_default();
+    if route == Route::PassThrough {
+        // Forwarded as sent (ADR 0030); it matched a rule and named no
+        // namespace.
+        out.push_str(path);
+        return Rewritten::PassThrough;
+    }
     if route == Route::List {
         let Some(p) = g
             .list_prefix()

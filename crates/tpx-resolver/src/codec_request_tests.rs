@@ -21,6 +21,7 @@ fn route_numbers_are_frozen_and_round_trip() {
         (Route::Recall, 11),
         (Route::PollOperation, 12),
         (Route::List, 13),
+        (Route::PassThrough, 14),
     ];
     assert_eq!(want.len(), Route::ALL.len());
     for (route, n) in want {
@@ -28,7 +29,7 @@ fn route_numbers_are_frozen_and_round_trip() {
         assert_eq!(route_from_proto(n), Some(route));
     }
     assert_eq!(route_from_proto(0), None);
-    assert_eq!(route_from_proto(14), None);
+    assert_eq!(route_from_proto(15), None);
     assert_eq!(route_from_proto(-1), None);
 }
 

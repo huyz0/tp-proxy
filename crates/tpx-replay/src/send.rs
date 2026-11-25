@@ -78,7 +78,8 @@ pub fn route_request(route: Route, target: &LogicalNamespace) -> Option<(&'stati
         | Route::HintCacheWarm
         | Route::Recall
         | Route::PollOperation
-        | Route::List => return None,
+        | Route::List
+        | Route::PassThrough => return None,
     })
 }
 

@@ -24,7 +24,8 @@ request id for your logs. You answer with:
   the credential's expiry.
 - `grant`:
   - `physical_namespace`: the real namespace, `[A-Za-z0-9-_.]{1,128}`.
-  - `list_prefix`: the tenant's physical prefix for list requests. End it with
+  - `list_prefix`: the tenant's physical prefix for list requests, required
+    in any answer with no namespace (list and pass-through). End it with
     a delimiter (`t_acme__`) so that no tenant's prefix is a prefix of
     another's.
   - `region`: which Envoy cluster to send to, such as `aws-us-east-1`.
@@ -34,7 +35,9 @@ request id for your logs. You answer with:
   - `kms`: provider (`AWS` or `GCP`), key name, and an optional encryption
     context map. Leave it absent and no encryption fields are injected.
   - `permissions`: the risky routes, all off by default (delete namespace,
-    patch metadata, copy and branch, recall).
+    patch metadata, copy and branch, recall, and `allow_pass_through` for
+    the operator's `pass_through` paths, which arrive with route
+    `PASS_THROUGH` and no namespace, like list).
   - `ttl_seconds`: how long the grant may be cached, capped by
     `cache_ttl_cap_secs`.
 
