@@ -145,7 +145,7 @@ pub async fn saturate(
 }
 
 /// A bulk upsert of `rows` rows, each an id, a 128-dimension vector and
-/// three attributes: about 1.2 KiB a row, the shape of a real turbopuffer
+/// three attributes: about 2 KiB a row of JSON, the shape of a real turbopuffer
 /// write.
 pub fn bulk(rows: usize) -> bytes::Bytes {
     let rows: Vec<Value> = (0..rows)

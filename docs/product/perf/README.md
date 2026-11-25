@@ -10,6 +10,11 @@ the load generator, Docker, the mock turbopuffer and Envoy's single worker
 at once. A quiet host gives lower absolute numbers; what matters is the
 difference between the legs, which share the host request by request.
 
+## Capacity
+
+Requests a second on a given number of CPUs, and write latency from one
+row to 50,000: see [capacity.md](capacity.md).
+
 ## Concurrency sweep
 
 See [sweep.md](sweep.md).
