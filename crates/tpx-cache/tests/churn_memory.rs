@@ -48,10 +48,15 @@ fn a_new_tenant_a_second_for_an_hour_holds_steady() {
         }
     }
     // Tenants live 6 minutes (a 60 s grant, then the 5-minute stale
-    // window), so by minute 10 the cache holds its steady state.
-    let (first, last) = (held[0], held[held.len() - 1]);
+    // window), so by minute 10 the cache holds its steady state. Each shard
+    // sweeps its dead slots when it grows past its live ones, so what it
+    // holds is a sawtooth, and one sample can land at a trough: the end is
+    // compared with the highest sample of the first half hour, not with
+    // one sample. A cache that kept growing would still pass that peak.
+    let steady = held[..3].iter().copied().max().unwrap();
+    let last = held[held.len() - 1];
     assert!(
-        (last - first) * 100 < first * 15,
+        (last - steady) * 100 < steady * 15,
         "net bytes held every 10 min: {held:?}"
     );
 }

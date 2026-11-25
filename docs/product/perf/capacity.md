@@ -164,3 +164,39 @@ string-heavy rows, where the next quote is always close and the block
 search never starts, they go from 12,051 to 12,010. The other cases move
 by under 30 instructions, from the change in code layout.
 
+
+## With capture on, under concurrent large writes
+
+`mixed_load_with_capture_is_recorded` runs with the capture bridge on,
+on the same 2-CPU split. For 20 s, 32 clients send cache-hit queries while
+a few clients send captured bulk writes back to back. Envoy's heap is read
+from its admin `/memory` and the bridge's from its cgroup, every 100 ms. The
+record is `target/perf/capacity-2cpu-capture.json`.
+
+Before and after the bridge started streaming large bodies to the
+claim-check store (P12.10, ADR 0011's amendment):
+
+| Writes | Query p99 | Write p99 | Writes/s | Bridge peak | Envoy heap peak | Writes lost |
+|---|---|---|---|---|---|---|
+| 2 MiB, 8 writers, before | 54.8 ms | 81.5 ms | 205 | 1,417 MiB | 1,916 MiB | 14 (overflow) |
+| 2 MiB, 8 writers, after | 52.3 ms | 82.8 ms | 212 | 22 MiB | 1,945 MiB | 0 |
+| 19 MiB, 4 writers, before | 28.5 ms | 448 ms | 15.6 | 223 MiB | 82 MiB | 0 |
+| 19 MiB, 4 writers, after | 18.9 ms | 409 ms | 14.4 | 17 MiB | 77 MiB | 0 |
+| 97 MiB, 2 writers, before | 13.0 ms | 1,627 ms | 2.0 | 266 MiB | 48 MiB | 0 |
+| 97 MiB, 2 writers, after | 11.9 ms | 1,217 ms | 2.3 | 17 MiB | 46 MiB | 0 |
+
+The bridge now holds at most about 22 MiB, whatever the body size. It
+used to hold every body whole until its outcome arrived, and at 2 MiB times
+200 writes a second that reached the 1 GiB pending bound and dropped 14
+successful writes as gaps. Query and write latency and the write rate are
+the same or better, within the noise of a shared host: the bridge's work
+moved from one task to each mirror's own stream.
+
+Envoy's heap is a separate problem, and this change does not touch it. At
+2 MiB times 8 writers, the host is saturated: about 400 MiB/s of writes,
+and as much again mirrored. Envoy's heap then grows to about 1.9 GB.
+Without capture, the same Envoy streams a 256 MiB write in 1.2 MB of heap
+(P08-AC6), so the growth is the mirror. Envoy holds mirrored data that the
+bridge has not read yet, with no bound. Bounding it is a change to Envoy's
+configuration for the bridge cluster, and is left for its own measured
+change.

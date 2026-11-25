@@ -253,6 +253,32 @@ async fn a_large_body_is_claim_checked() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_large_body_of_a_failed_write_is_deleted_from_the_store() {
+    use sha2::Digest as _;
+    let r = rig();
+    let body: &'static [u8] = &[b'y'; 100];
+    let url = format!(
+        "s3://caps/t_acme__orders/{}",
+        crate::claim::hex(&sha2::Sha256::digest(body))
+    );
+    let _ = r.bridge.mirrors.handle(mirror("f", "orders", body)).await;
+    // Streamed in before the outcome is known.
+    assert_eq!(r.claims.get(&url).await.unwrap(), body);
+    r.bridge
+        .access_logs
+        .take(&log(vec![entry("f", 500)]))
+        .await
+        .unwrap();
+    for _ in 0..1_000 {
+        if r.claims.get(&url).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the failed write's body is still stored");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_success_without_mirror_is_a_gap() {
     let r = rig();
     r.bridge

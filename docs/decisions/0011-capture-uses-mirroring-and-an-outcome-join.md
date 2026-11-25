@@ -23,3 +23,29 @@ Envoy mirrors mutating routes to a capture bridge sidecar, and sends its gRPC ac
 **Produce from the module.** One component fewer. Rejected because it puts a Kafka client on the worker and cannot know the outcome until the response, by which time it must buffer the body.
 
 **Capture from turbopuffer's side.** No proxy involvement. Rejected because turbopuffer offers no change stream.
+
+## Amendment (P12.10): large bodies stream to the store
+
+The bridge used to read a mirrored body whole into memory before the join
+decided what to do with it. A 100 MB write held 100 to 128 MB in the bridge
+until its outcome arrived, and `max_pending_bytes` (1 GiB) was the only
+bound on that across all writes.
+
+A body now stays in memory only while it is within `inline_cap_bytes`.
+From the frame that takes it over the cap, the mirror receiver streams it
+to the claim-check store as a multipart upload. It uses 5 MiB parts with at
+most two uploading at once, so one write holds about 15 MiB whatever its
+size. A slow store slows the mirror's own stream, not the client's write.
+The upload's name while in progress is
+`<prefix><physical-ns>/partial/<hex request id>-<n>`. Once the whole body
+is in and hashed, it is renamed to the content name `<prefix><physical-ns>/<sha256>`,
+the same name as before, so a record is unchanged.
+
+Because the outcome is not known while the body streams, a body that gets
+no record is written and then deleted. This covers a failed write, an
+aborted mirror, or a table overflow (`Emit::Discard`). If the store fails
+mid-body, the mirror is dropped as `claim_failed`, which counts as a gap
+when the write succeeded. An upload that is cut off (the bridge stops, or
+Envoy resets the mirror) can leave a `partial/` object or an unfinished
+multipart upload. On S3 or GCS, give the bucket a lifecycle rule that
+expires `partial/` objects and aborts unfinished uploads after a day.

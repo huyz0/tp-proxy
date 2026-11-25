@@ -14,7 +14,8 @@ use hyper::{HeaderMap, Request, Response, StatusCode};
 use tokio::sync::{mpsc, oneshot};
 use tpx_core::{LogicalNamespace, PhysicalNamespace, Region, Route, TenantId};
 
-use crate::join::{DropReason, MirrorHead, MirrorId};
+use crate::claim::{ClaimStore, Upload};
+use crate::join::{DropReason, MirrorHead, MirrorId, Payload};
 use crate::metrics::Metrics;
 use crate::pipeline::Event;
 
@@ -70,6 +71,11 @@ pub struct Mirrors {
     pub events: mpsc::Sender<Event>,
     /// A body over this is refused.
     pub max_body_bytes: usize,
+    /// A body over this streams to `claims` as it arrives, rather than
+    /// being held.
+    pub inline_cap_bytes: usize,
+    /// Where large bodies go.
+    pub claims: ClaimStore,
     /// Counters.
     pub metrics: Arc<Metrics>,
 }
@@ -128,7 +134,7 @@ impl Mirrors {
         let this = self.clone();
         async move {
             match started {
-                Ok(rx) => this.read(rx, req.into_body()).await,
+                Ok((rx, at)) => this.read(rx, at, req.into_body()).await,
                 Err(status) => reply(status),
             }
         }
@@ -138,15 +144,19 @@ impl Mirrors {
         &self,
         method: &str,
         headers: &HeaderMap,
-    ) -> Result<oneshot::Receiver<Option<MirrorId>>, StatusCode> {
+    ) -> Result<(oneshot::Receiver<Option<MirrorId>>, StoreAt), StatusCode> {
         let Ok(head) = head(method, headers) else {
             self.metrics
                 .inc("tpx_bridge_dropped_total", &[("reason", "invalid_mirror")]);
             return Err(StatusCode::BAD_REQUEST);
         };
         let (tx, rx) = oneshot::channel();
+        let at = StoreAt {
+            physical: head.physical.clone(),
+            tag: head.request_id.clone(),
+        };
         match self.events.try_send(Event::Started { head, reply: tx }) {
-            Ok(()) => Ok(rx),
+            Ok(()) => Ok((rx, at)),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics
                     .inc("tpx_bridge_dropped_total", &[("reason", "overflow")]);
@@ -159,6 +169,7 @@ impl Mirrors {
     async fn read<B>(
         &self,
         rx: oneshot::Receiver<Option<MirrorId>>,
+        at: StoreAt,
         mut body: B,
     ) -> Response<http_body_util::Empty<Bytes>>
     where
@@ -171,39 +182,42 @@ impl Mirrors {
             id,
             events: self.events.clone(),
         };
-        let mut buf = BytesMut::new();
-        let mut too_large = false;
+        let mut sink = Sink::Held(BytesMut::new());
+        let (mut seen, mut too_large) = (0usize, false);
         while let Some(frame) = body.frame().await {
             let Ok(frame) = frame else {
+                sink.abort().await;
                 return reply(StatusCode::BAD_REQUEST);
             };
             if let Ok(data) = frame.into_data() {
-                if buf.len() + data.len() > self.max_body_bytes {
+                if seen + data.len() > self.max_body_bytes {
                     too_large = true;
                     break;
                 }
+                seen += data.len();
                 // Overflowed in the join: keep reading, hold nothing.
                 if pending.id.is_some() {
-                    buf.extend_from_slice(&data);
+                    sink = self.take(sink, data, &at).await;
                 }
             }
         }
+        let event = if too_large {
+            sink.abort().await;
+            Err(DropReason::BodyTooLarge)
+        } else {
+            sink.finish().await
+        };
         // Take a slot first and the id only then, with no wait between: a
         // handler dropped while waiting for room still holds the id, and
         // its guard tells the join the mirror broke off.
         if pending.id.is_some()
             && let Ok(permit) = self.events.reserve().await
         {
-            let event = if too_large {
-                pending.finish(|id| Event::Aborted {
-                    id,
-                    reason: DropReason::BodyTooLarge,
-                })
-            } else {
-                let body = buf.freeze();
-                pending.finish(|id| Event::Body { id, body })
+            let ev = match event {
+                Ok(body) => pending.finish(|id| Event::Body { id, body }),
+                Err(reason) => pending.finish(|id| Event::Aborted { id, reason }),
             };
-            if let Some(ev) = event {
+            if let Some(ev) = ev {
                 permit.send(ev);
             }
         }
@@ -212,6 +226,74 @@ impl Mirrors {
         } else {
             StatusCode::OK
         })
+    }
+
+    /// Add `data` to the body: held while the body is within the inline
+    /// cap, streamed to the store from the frame that takes it over.
+    async fn take(&self, sink: Sink, data: Bytes, at: &StoreAt) -> Sink {
+        match sink {
+            Sink::Held(mut buf) if buf.len() + data.len() <= self.inline_cap_bytes => {
+                buf.extend_from_slice(&data);
+                Sink::Held(buf)
+            }
+            Sink::Held(buf) => {
+                let Ok(mut up) = self.claims.begin(&at.physical, &at.tag).await else {
+                    return Sink::Failed;
+                };
+                for part in [buf.freeze(), data] {
+                    if up.write(part).await.is_err() {
+                        up.abort().await;
+                        return Sink::Failed;
+                    }
+                }
+                Sink::Streaming(Box::new(up))
+            }
+            Sink::Streaming(mut up) => {
+                if up.write(data).await.is_err() {
+                    (*up).abort().await;
+                    return Sink::Failed;
+                }
+                Sink::Streaming(up)
+            }
+            Sink::Failed => Sink::Failed,
+        }
+    }
+}
+
+/// Where a streamed body goes: its namespace, and the request id that
+/// names the upload while it is in progress.
+struct StoreAt {
+    physical: PhysicalNamespace,
+    tag: String,
+}
+
+/// A mirror's body as it arrives.
+enum Sink {
+    /// Within the inline cap so far.
+    Held(BytesMut),
+    /// Over it: streaming to the claim-check store.
+    Streaming(Box<Upload>),
+    /// The store failed; the rest is read and dropped.
+    Failed,
+}
+
+impl Sink {
+    async fn finish(self) -> Result<Payload, DropReason> {
+        match self {
+            Self::Held(buf) => Ok(Payload::Inline(buf.freeze())),
+            Self::Streaming(up) => (*up)
+                .finish()
+                .await
+                .map(Payload::Stored)
+                .map_err(|_| DropReason::ClaimFailed),
+            Self::Failed => Err(DropReason::ClaimFailed),
+        }
+    }
+
+    async fn abort(self) {
+        if let Self::Streaming(up) = self {
+            (*up).abort().await;
+        }
     }
 }
 

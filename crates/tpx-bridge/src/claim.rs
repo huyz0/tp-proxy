@@ -5,10 +5,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 use object_store::path::Path as ObjectPath;
-use object_store::{ObjectStore, ObjectStoreExt as _, PutPayload};
+use object_store::{ObjectStore, ObjectStoreExt as _, PutPayload, WriteMultipart};
 use sha2::{Digest as _, Sha256};
 use tpx_core::PhysicalNamespace;
 use tpx_core::capture::ClaimCheck;
@@ -134,7 +135,7 @@ impl ClaimStore {
         body: Bytes,
     ) -> Result<ClaimCheck, ClaimError> {
         let sha256: [u8; 32] = Sha256::digest(&body).into();
-        let name = format!("{}{}/{}", self.prefix, physical.as_str(), hex(&sha256));
+        let name = self.named(physical, &sha256);
         self.store
             .put(
                 &ObjectPath::from(name.as_str()),
@@ -145,6 +146,55 @@ impl ClaimStore {
             url: format!("{}{name}", self.base),
             sha256,
         })
+    }
+
+    /// Start streaming a body for a record of `physical` into the store.
+    /// `tag` names the upload while it is in progress (the request id), so
+    /// two bridges writing one bucket never share an upload.
+    ///
+    /// # Errors
+    ///
+    /// The store refused to start the upload.
+    pub async fn begin(
+        &self,
+        physical: &PhysicalNamespace,
+        tag: &str,
+    ) -> Result<Upload, ClaimError> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let staging = ObjectPath::from(format!(
+            "{}{}/partial/{}-{n}",
+            self.prefix,
+            physical.as_str(),
+            hex(tag.as_bytes())
+        ));
+        let upload = self.store.put_multipart(&staging).await?;
+        Ok(Upload {
+            store: self.clone(),
+            physical: physical.clone(),
+            staging,
+            writer: WriteMultipart::new_with_chunk_size(upload, PART_BYTES),
+            hash: Sha256::new(),
+        })
+    }
+
+    /// Delete an object this store wrote, for a body that will have no
+    /// record.
+    ///
+    /// # Errors
+    ///
+    /// A URL of another store, or the store failed.
+    pub async fn delete(&self, claim: &ClaimCheck) -> Result<(), ClaimError> {
+        let name = claim
+            .url
+            .strip_prefix(&self.base)
+            .ok_or(ClaimError::ForeignUrl)?;
+        self.store.delete(&ObjectPath::from(name)).await?;
+        Ok(())
+    }
+
+    fn named(&self, physical: &PhysicalNamespace, sha256: &[u8; 32]) -> String {
+        format!("{}{}/{}", self.prefix, physical.as_str(), hex(sha256))
     }
 
     /// Read back an object this store wrote.
@@ -160,6 +210,74 @@ impl ClaimStore {
             .await?
             .bytes()
             .await?)
+    }
+}
+
+/// The size of each part of a streamed upload: S3's smallest part. A
+/// streamed body holds at most [`PARTS_IN_FLIGHT`] parts and the one being
+/// filled, whatever its size.
+pub const PART_BYTES: usize = 5 << 20;
+
+/// Parts of one streamed body uploading at once.
+pub const PARTS_IN_FLIGHT: usize = 2;
+
+/// A body on its way into the store. It is written under a staging name
+/// while it streams, and renamed to its content name, `<sha256>`, once the
+/// whole body is in and hashed.
+pub struct Upload {
+    store: ClaimStore,
+    physical: PhysicalNamespace,
+    staging: ObjectPath,
+    writer: WriteMultipart,
+    hash: Sha256,
+}
+
+impl std::fmt::Debug for Upload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Upload")
+            .field("staging", &self.staging)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Upload {
+    /// Append `data`, waiting while [`PARTS_IN_FLIGHT`] parts are still
+    /// uploading, so a slow store slows the mirror rather than filling
+    /// memory.
+    ///
+    /// # Errors
+    ///
+    /// A part failed to upload.
+    pub async fn write(&mut self, data: Bytes) -> Result<(), ClaimError> {
+        self.hash.update(&data);
+        self.writer.put(data);
+        self.writer.wait_for_capacity(PARTS_IN_FLIGHT).await?;
+        Ok(())
+    }
+
+    /// Complete the upload and name it by its content.
+    ///
+    /// # Errors
+    ///
+    /// The upload or the rename failed; the staging object is then left
+    /// for the store's lifecycle rule (ADR 0011).
+    pub async fn finish(self) -> Result<ClaimCheck, ClaimError> {
+        let sha256: [u8; 32] = self.hash.finalize().into();
+        self.writer.finish().await?;
+        let name = self.store.named(&self.physical, &sha256);
+        self.store
+            .store
+            .rename(&self.staging, &ObjectPath::from(name.as_str()))
+            .await?;
+        Ok(ClaimCheck {
+            url: format!("{}{name}", self.store.base),
+            sha256,
+        })
+    }
+
+    /// Give the upload up, deleting what was written.
+    pub async fn abort(self) {
+        let _ = self.writer.abort().await;
     }
 }
 
@@ -220,5 +338,33 @@ mod tests {
         if let Ok(g) = gcs {
             assert_eq!(g.base, "gs://caps/");
         }
+    }
+
+    #[tokio::test]
+    async fn a_streamed_body_is_named_by_content_and_can_be_deleted() {
+        let s = ClaimStore::with_store(Arc::new(InMemory::new()), "s3://b/".into(), "cap/");
+        let mut up = s.begin(&ns(), "req-1").await.unwrap();
+        assert!(format!("{up:?}").contains("partial"));
+        for part in [&b"{\"a\":"[..], &b"1}"[..]] {
+            up.write(Bytes::copy_from_slice(part)).await.unwrap();
+        }
+        let claim = up.finish().await.unwrap();
+        let want: [u8; 32] = Sha256::digest(b"{\"a\":1}").into();
+        assert_eq!(claim.sha256, want);
+        assert_eq!(
+            claim.url,
+            format!("s3://b/cap/t_acme__orders/{}", hex(&want))
+        );
+        assert_eq!(&s.get(&claim.url).await.unwrap()[..], b"{\"a\":1}");
+        s.delete(&claim).await.unwrap();
+        assert!(s.get(&claim.url).await.is_err());
+        let foreign = ClaimCheck {
+            url: "gs://other/x".into(),
+            sha256: want,
+        };
+        assert!(matches!(
+            s.delete(&foreign).await,
+            Err(ClaimError::ForeignUrl)
+        ));
     }
 }

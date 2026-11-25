@@ -20,11 +20,10 @@ mod types;
 
 use std::collections::{HashMap, VecDeque};
 
-use bytes::Bytes;
 use tpx_core::capture::DeadLetterReason;
 use tpx_core::{PhysicalNamespace, Route, Timestamp};
 
-pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome};
+pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome, Payload};
 
 /// A pending mirror's handle, from [`Join::mirror_started`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,7 +40,7 @@ impl MirrorId {
 #[derive(Debug)]
 struct Entry {
     head: MirrorHead,
-    body: Option<Bytes>,
+    body: Option<Payload>,
     aborted: Option<DropReason>,
     status: Option<u16>,
     /// When the headers arrived: a body that never completes is given up
@@ -156,15 +155,18 @@ impl Join {
     }
 
     /// A mirror's whole body arrived.
-    pub fn mirror_body(&mut self, id: MirrorId, body: Bytes, now: Timestamp) {
-        let over = self.bytes.saturating_add(body.len()) > self.limits.max_pending_bytes;
+    pub fn mirror_body(&mut self, id: MirrorId, body: impl Into<Payload>, now: Timestamp) {
+        let body = body.into();
+        let over = self.bytes.saturating_add(body.held()) > self.limits.max_pending_bytes;
         let Some(e) = self.entries.get_mut(&id.0) else {
+            discard(&mut self.out, Some(body));
             return;
         };
         if over {
             e.aborted = Some(DropReason::Overflow);
+            discard(&mut self.out, Some(body));
         } else {
-            self.bytes += body.len();
+            self.bytes += body.held();
             e.body = Some(body);
             e.complete_at = Some(now);
         }
@@ -284,6 +286,7 @@ impl Join {
                         route: Some(e.head.route),
                     });
                 }
+                discard(&mut self.out, e.body.clone());
                 Some(Emit::Dropped {
                     route: e.head.route,
                     reason,
@@ -304,6 +307,7 @@ impl Join {
                         body: e.body.clone().unwrap_or_default(),
                     }
                 } else {
+                    discard(&mut self.out, e.body.clone());
                     Emit::Dropped {
                         route: e.head.route,
                         reason: DropReason::Status,
@@ -329,7 +333,7 @@ impl Join {
             q.pop_front();
         }
         if let Some(e) = self.entries.remove(&id) {
-            self.bytes -= e.body.as_ref().map_or(0, Bytes::len);
+            self.bytes -= e.body.as_ref().map_or(0, Payload::held);
             if let Some(ids) = self.by_request.get_mut(&e.head.request_id) {
                 ids.retain(|i| *i != id);
                 if ids.is_empty() {
@@ -337,6 +341,13 @@ impl Join {
                 }
             }
         }
+    }
+}
+
+/// A stored body that will have no record is deleted from the store.
+fn discard(out: &mut Vec<Emit>, body: Option<Payload>) {
+    if let Some(Payload::Stored(claim)) = body {
+        out.push(Emit::Discard { claim });
     }
 }
 

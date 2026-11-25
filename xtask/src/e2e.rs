@@ -126,7 +126,7 @@ pub const TIERS: &[Tier] = &[
     // runs it. One test at a time.
     Tier {
         name: "capacity",
-        images: &["module", "mock-resolver", "minifugu", "mock-tpuf"],
+        images: &["module", "mock-resolver", "minifugu", "mock-tpuf", "bridge"],
         package: "tpx-testkit",
         test: "capacity",
         libtest: &["--test-threads=1"],
