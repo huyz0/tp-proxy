@@ -1,6 +1,7 @@
 //! Applying a grant to the request: permission, rewrite, credential, the
 //! proxy's headers and, on a scanned route, the body scanner.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use tpx_cache::CachedGrant;
@@ -10,6 +11,7 @@ use tpx_route::Classified;
 use crate::RequestHeaders;
 use crate::actions::{CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome};
 use crate::filter::{CREDENTIAL_STATE, Filter, Routed, State, apply};
+use crate::pool::Pool;
 
 impl<R: Resolver + 'static> Filter<R> {
     /// Apply `grant` to the request and continue, or reply.
@@ -26,19 +28,14 @@ impl<R: Resolver + 'static> Filter<R> {
         if !g.permissions.permits(route) {
             return self.reply(a, Some(route), ErrorCode::OperationNotPermitted);
         }
-        let path = headers.get_str(":path").unwrap_or_default();
-        let rewritten = if route == Route::List {
-            g.list_prefix()
-                .ok()
-                .and_then(|p| tpx_route::rewrite_list_path(path, p))
-                .map(|p| (p, None))
-        } else {
-            g.physical_for(route).ok().and_then(|phys| {
-                tpx_route::rewrite_path(route, path, phys).map(|p| (p, Some(phys)))
-            })
-        };
-        let Some((new_path, physical)) = rewritten else {
-            return self.reply(a, Some(route), ErrorCode::InvalidGrant);
+        let mut new_path = PooledPath::take();
+        let rewritten = rewrite(headers, route, g, &mut new_path.0);
+        let physical = match rewritten {
+            Rewritten::Namespace(p) => Some(p),
+            Rewritten::List => None,
+            Rewritten::Refused => {
+                return self.reply(a, Some(route), ErrorCode::InvalidGrant);
+            }
         };
         let brain = Arc::clone(&self.brain);
         let key = match &g.upstream {
@@ -68,7 +65,7 @@ impl<R: Resolver + 'static> Filter<R> {
             a.remove_request_header("content-length");
             brain.body(headers, &grant, route)
         });
-        apply(a, headers, &new_path, &grant, c, physical);
+        apply(a, headers, &new_path.0, &grant, c, physical);
         a.clear_route_cache();
         a.metric(Metric::Request {
             route: Some(route),
@@ -82,5 +79,62 @@ impl<R: Resolver + 'static> Filter<R> {
             body,
         });
         HeadersStatus::Continue
+    }
+}
+
+/// What [`rewrite`] wrote: a path on one physical namespace, the list
+/// path, or nothing because the grant cannot serve the request.
+enum Rewritten<'g> {
+    Namespace(&'g tpx_core::PhysicalNamespace),
+    List,
+    Refused,
+}
+
+/// Write the rewritten `:path` into `out`.
+fn rewrite<'g>(
+    headers: &RequestHeaders,
+    route: Route,
+    g: &'g tpx_core::Grant,
+    out: &mut String,
+) -> Rewritten<'g> {
+    let path = headers.get_str(":path").unwrap_or_default();
+    if route == Route::List {
+        let Some(p) = g
+            .list_prefix()
+            .ok()
+            .and_then(|prefix| tpx_route::rewrite_list_path(path, prefix))
+        else {
+            return Rewritten::Refused;
+        };
+        out.push_str(&p);
+        return Rewritten::List;
+    }
+    match g.physical_for(route) {
+        Ok(phys) if tpx_route::rewrite_path_into(route, path, phys, out) => {
+            Rewritten::Namespace(phys)
+        }
+        _ => Rewritten::Refused,
+    }
+}
+
+thread_local! {
+    static FREE_PATHS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+static PATHS: Pool<u8> = Pool::new(&FREE_PATHS);
+
+/// The rewritten `:path`, in a buffer from the worker's free list that goes
+/// back to it once the header is set.
+struct PooledPath(String);
+
+impl PooledPath {
+    fn take() -> Self {
+        // An empty buffer is valid UTF-8 whatever its capacity.
+        Self(String::from_utf8(PATHS.take(64)).unwrap_or_default())
+    }
+}
+
+impl Drop for PooledPath {
+    fn drop(&mut self) {
+        PATHS.give(std::mem::take(&mut self.0).into_bytes());
     }
 }

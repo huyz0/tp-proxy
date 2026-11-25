@@ -1,6 +1,7 @@
 //! Replace the namespace segment of a classified path with the physical
-//! namespace. One allocation, sized up front; the query string is copied
-//! byte for byte.
+//! namespace, the query string copied byte for byte: into a new string
+//! sized up front (`rewrite_path`), or into a caller's buffer, which
+//! allocates only when it is too small (`rewrite_path_into`).
 
 use tpx_core::{PhysicalNamespace, Route};
 
@@ -14,6 +15,37 @@ const NS_START: usize = "/v2/namespaces/".len();
 /// guard, not a second classifier.
 #[must_use]
 pub fn rewrite_path(route: Route, path: &str, physical: &PhysicalNamespace) -> Option<String> {
+    let (head, tail) = split(route, path)?;
+    let phys = physical.as_str();
+    let mut out = String::with_capacity(head.len() + phys.len() + tail.len());
+    out.push_str(head);
+    out.push_str(phys);
+    out.push_str(tail);
+    Some(out)
+}
+
+/// [`rewrite_path`] into `out`, which is cleared first, so a caller can
+/// reuse one buffer. `false`, with `out` empty, where `rewrite_path` gives
+/// `None`.
+pub fn rewrite_path_into(
+    route: Route,
+    path: &str,
+    physical: &PhysicalNamespace,
+    out: &mut String,
+) -> bool {
+    out.clear();
+    let Some((head, tail)) = split(route, path) else {
+        return false;
+    };
+    out.push_str(head);
+    out.push_str(physical.as_str());
+    out.push_str(tail);
+    true
+}
+
+/// The path around its namespace segment: `/v2/namespaces/` and what follows
+/// the segment.
+fn split(route: Route, path: &str) -> Option<(&str, &str)> {
     if !route.has_namespace() {
         return None;
     }
@@ -26,13 +58,7 @@ pub fn rewrite_path(route: Route, path: &str, physical: &PhysicalNamespace) -> O
     if end == 0 {
         return None;
     }
-    let tail = &rest[end..];
-    let phys = physical.as_str();
-    let mut out = String::with_capacity(NS_START + phys.len() + tail.len());
-    out.push_str(head);
-    out.push_str(phys);
-    out.push_str(tail);
-    Some(out)
+    Some((head, &rest[end..]))
 }
 
 #[cfg(test)]
@@ -131,5 +157,28 @@ mod tests {
                 crate::classify::split_query(&path).1
             );
         }
+    }
+
+    #[test]
+    fn rewriting_into_a_buffer_agrees_and_clears_it_first() {
+        let p = phys("t_acme__orders");
+        let mut out = String::from("left over");
+        assert!(rewrite_path_into(
+            Route::Query,
+            "/v2/namespaces/orders/query?x=1",
+            &p,
+            &mut out
+        ));
+        assert_eq!(out, "/v2/namespaces/t_acme__orders/query?x=1");
+        assert!(!rewrite_path_into(
+            Route::List,
+            "/v1/namespaces",
+            &p,
+            &mut out
+        ));
+        assert!(out.is_empty());
+        out.push('x');
+        assert!(!rewrite_path_into(Route::Query, "/v3/x", &p, &mut out));
+        assert!(out.is_empty());
     }
 }

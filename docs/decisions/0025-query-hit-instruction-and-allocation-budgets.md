@@ -73,3 +73,47 @@ count and add instructions that the module never runs.
 **Budget the net count (hit minus fixture).** Rejected because the gate
 compares single recorded cases. The fixture case is recorded next to the
 hit so that a reader can subtract it.
+
+## Amendment (P12.11): the hit allocates nothing
+
+`QUERY_HIT_ALLOCATIONS` goes from 3 to 0, the new measurement exactly.
+
+The three allocations were the request header copy (two buffers) and the
+rewritten `:path`. Each now comes from a free list that belongs to the
+thread (`tpx-filter/src/pool.rs`): a `thread_local` `Vec` behind a
+`RefCell`, with no lock and no atomic. In the module, Envoy runs each
+filter on one worker for its whole life, so a buffer goes back to the list
+it came from. Under ext_proc, a stream's state can be dropped on another
+tokio worker, and its buffers then join that thread's lists. That is still
+correct and still bounded. A buffer goes back when the request's headers are
+dropped. The header bytes are zeroed first, because they hold the client's
+credential, and a test sees the wipe run. The wipe is one `memset` kept
+by `black_box`. `zeroize`'s byte-at-a-time volatile writes cost about 250
+instructions a hit.
+
+Each list keeps at most 64 buffers, and none over 16 KiB. A kept buffer is
+not shrunk and lives as long as its thread, so a thread holds at most
+3 MiB (three lists of 1 MiB). With real headers of a few KiB it holds
+far less. A larger header copy is freed and does not stay on the worker.
+`tpx_route::rewrite_path_into` writes a namespace route's rewrite into the
+reused buffer. A list route's rewrite (`rewrite_list_path`) still allocates
+its own string, which no budgeted hit takes.
+
+The first hit on a worker still allocates, as before. The allocation test
+takes the least of five rounds of 1,000 hits, so it counts a warm worker.
+
+Measured on the 2-CPU capacity split, two runs each of main and of this
+change, cache-hit queries at saturation:
+
+| Clients | main, requests/s | P12.11, requests/s | main p99 | P12.11 p99 |
+|---|---|---|---|---|
+| 16 | 19,304 / 17,986 | 18,860 / 17,672 | 1.9 / 2.3 ms | 2.1 / 2.0 ms |
+| 64 | 22,461 / 18,603 | 22,672 / 22,590 | 6.1 / 8.0 ms | 5.7 / 6.0 ms |
+| 256 | 22,228 / 20,568 | 22,035 / 22,395 | 20.7 / 22.1 ms | 20.4 / 24.6 ms |
+
+Envoy alone varied by up to 15% between the same runs. The differences are
+within that noise, and neither throughput nor p99 moved in one direction.
+The mixed run (32 query clients and captured bulk writes) also matched
+main: query p99 was 53.5 against 51.8 ms with 2 MiB writes, 22.7 against
+24.9 ms with 19 MiB writes, and 12.6 against 14.3 ms with 97 MiB writes.
+`filter_query_hit` went from 10,740 to 10,698 instructions, including the wipe.

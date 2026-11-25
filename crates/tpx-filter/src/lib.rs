@@ -15,6 +15,7 @@ pub mod fake;
 mod filter;
 mod headers;
 pub mod null;
+mod pool;
 mod response;
 mod routing;
 mod sources;
