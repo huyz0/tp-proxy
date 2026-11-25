@@ -48,61 +48,60 @@ fn the_module_bootstrap_routes_each_region_and_injects_only_upstream() {
 }
 
 #[test]
-fn capture_mirrors_captured_routes_and_logs_them_to_the_bridge() {
+fn capture_adds_the_filter_block_and_the_bridge_cluster() {
     let y = module_bootstrap(&ModuleBootstrap {
         listen_port: 10000,
         plain: None,
         regions: &local("mf:8787"),
-        filter_config: "{}",
+        filter_config: r#"{"decision_header":true}"#,
         capture: Some(Capture {
-            mirror: "bridge:9090",
-            access_log: "bridge:9091",
+            bridge: "bridge:9090",
+            filter: r#"{"admit_timeout_ms":800,"cluster":"elsewhere"}"#,
             compare_port: Some(10002),
         }),
     })
     .unwrap();
-    // The mirrored route comes first and needs x-tpx-route; the plain one
-    // still serves everything else.
-    let mirrored = y.find("present_match: true }] }").unwrap();
-    let plain = y
-        .find("exact: local } }] }\n                route: { cluster: tpuf_local")
-        .unwrap();
-    assert!(mirrored < plain, "{y}");
+    assert!(
+        y.contains(r#"value: '{"capture":{"admit_timeout_ms":800,"cluster":"tpx_bridge"},"decision_header":true}'"#),
+        "{y}"
+    );
     assert_eq!(
-        y.matches("request_mirror_policies").count(),
+        y.matches(r#""capture""#).count(),
         1,
         "not on the compare listener"
     );
-    assert!(y.contains("- cluster: tpx_bridge\n"));
-    assert_eq!(y.matches("envoy.access_loggers.http_grpc").count(), 1);
+    assert!(y.contains("- name: tpx_nocapture") && y.contains("port_value: 10002"));
+    assert!(!y.contains("request_mirror_policies") && !y.contains("access_log"));
     assert_eq!(
         y.matches("- remove: x-request-id").count(),
         1,
-        "a client never picks the id the bridge joins by"
+        "a client never picks the id the bridge dedupes by"
     );
-    assert!(y.contains("header_filter: { header: { name: x-tpx-route, present_match: true } }"));
-    for h in LOGGED_HEADERS {
-        assert!(y.contains(&format!("                - {h}\n")), "{h}");
-    }
+    let bridge = &y[y.find("- name: tpx_bridge\n").unwrap()..];
     assert!(
-        !y.contains("- authorization"),
-        "never log a credential header"
+        bridge.contains("http2_protocol_options: {}"),
+        "a worker's capture streams share one connection"
     );
-    assert!(y.contains("- name: tpx_nocapture") && y.contains("port_value: 10002"));
-    assert!(y.contains("- name: tpx_bridge_als"));
-    let als = &y[y.find("- name: tpx_bridge_als").unwrap()..];
-    assert!(als.contains("http2_protocol_options: {}"));
-    let mirror =
-        &y[y.find("- name: tpx_bridge\n").unwrap()..y.find("- name: tpx_bridge_als").unwrap()];
+    assert!(bridge.contains("max_requests: 65536"));
     assert!(
-        mirror.contains("http2_protocol_options: {}"),
-        "one stream per mirror on one connection keeps their order"
-    );
-    assert!(
-        !als.contains("FILTER_STATE"),
+        !bridge.contains("FILTER_STATE"),
         "the bridge never gets the credential"
     );
     assert_eq!(y.matches("FILTER_STATE(tpx.credential:PLAIN)").count(), 1);
+    for bad in ["[]", "{"] {
+        let e = module_bootstrap(&ModuleBootstrap {
+            listen_port: 1,
+            plain: None,
+            regions: &local("m:1"),
+            filter_config: "{}",
+            capture: Some(Capture {
+                bridge: "b:1",
+                filter: bad,
+                compare_port: None,
+            }),
+        });
+        assert!(e.is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -130,9 +129,9 @@ fn bad_module_bootstraps_are_refused() {
 fn deploy_module_yaml_is_the_generated_one() {
     let y = deploy_bootstrap().unwrap();
     assert_eq!(y.matches("UpstreamTlsContext").count(), 2);
-    // Two turbopuffer regions and the bridge's two clusters.
-    assert_eq!(y.matches("http2_protocol_options").count(), 4);
-    assert_eq!(y.matches("request_mirror_policies").count(), 2);
+    // Two turbopuffer regions and the bridge.
+    assert_eq!(y.matches("http2_protocol_options").count(), 3);
+    assert!(y.contains(r#""capture":{"cluster":"tpx_bridge"}"#));
     assert!(y.contains("socket_address: { address: 127.0.0.1, port_value: 9090 }"));
     // Every TLS cluster verifies the peer: the tenants' keys go to it.
     assert_eq!(y.matches(TRUSTED_CA).count(), 2);

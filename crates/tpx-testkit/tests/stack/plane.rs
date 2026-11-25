@@ -41,8 +41,8 @@ pub async fn envoy_for(
 }
 
 /// The Envoy service for `backend`, and the ext_proc service it needs,
-/// already started. With `mirror` (the bridge's `host:9090`, its access log
-/// on 9091), the module captures.
+/// already started. With `mirror` (the bridge's `host:9090`), the module
+/// captures on streams to it (ADR 0031).
 async fn data_plane(
     backend: Backend,
     net: &Network,
@@ -51,7 +51,6 @@ async fn data_plane(
     plain_to: Option<(u16, &str)>,
     mirror: Option<&str>,
 ) -> (tpx_testkit::Service, Option<Running>) {
-    let als = mirror.map(|m| m.replace(":9090", ":9091"));
     match backend {
         Backend::Module => {
             let bootstrap = module_bootstrap(&ModuleBootstrap {
@@ -59,9 +58,9 @@ async fn data_plane(
                 plain: plain_to,
                 regions,
                 filter_config: config,
-                capture: mirror.zip(als.as_deref()).map(|(m, a)| Capture {
-                    mirror: m,
-                    access_log: a,
+                capture: mirror.map(|m| Capture {
+                    bridge: m,
+                    filter: "{}",
                     compare_port: Some(NOCAPTURE_PORT),
                 }),
             })

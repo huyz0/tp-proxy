@@ -4,8 +4,8 @@
 
 use std::fmt::Write as _;
 
-pub use crate::module_capture::{Capture, LOGGED_HEADERS};
-use crate::module_capture::{access_log, bridge_clusters, region_route};
+pub use crate::module_capture::{BRIDGE_CLUSTER, Capture};
+use crate::module_capture::{bridge_cluster, capturing_config, early_header_mutation};
 use crate::services::ENVOY_ADMIN_PORT;
 
 /// One region's turbopuffer cluster, `tpuf_<name>`, chosen when the grant's
@@ -34,7 +34,7 @@ pub struct ModuleBootstrap<'a> {
     pub regions: &'a [RegionCluster<'a>],
     /// The filter config JSON (`tpx_filter::FilterConfig`), one line.
     pub filter_config: &'a str,
-    /// Capture to the bridge (P09): mirrors and the access log.
+    /// Capture on streams to the bridge (ADR 0031).
     pub capture: Option<Capture<'a>>,
 }
 
@@ -211,7 +211,7 @@ fn module_listener(
                 '@type': type.googleapis.com/google.protobuf.StringValue
                 value: '{config}'
 {router}",
-        log = if log { access_log() } else { String::new() },
+        log = if log { early_header_mutation() } else { "" },
         router = router(),
     )
 }
@@ -231,7 +231,13 @@ pub(crate) fn region_routes(regions: &[RegionCluster<'_>]) -> Result<(String, St
         if !region_valid(r.name) {
             return Err(format!("region {:?} is not a valid cluster suffix", r.name));
         }
-        routes.push_str(&region_route(r.name, false));
+        let n = r.name;
+        let _ = write!(
+            routes,
+            "              - match: {{ prefix: /, headers: [{{ name: x-tpx-cluster, string_match: {{ exact: {n} }} }}] }}
+                route: {{ cluster: tpuf_{n}, timeout: 0s }}
+"
+        );
         clusters.push_str(&cluster(
             &format!("tpuf_{}", r.name),
             r.upstream,
@@ -245,33 +251,29 @@ pub(crate) fn region_routes(regions: &[RegionCluster<'_>]) -> Result<(String, St
 /// The module bootstrap: one listener with the `tpx` filter and a
 /// header-matched route per region, a catch-all 502 for a region with no
 /// cluster, and one cluster per region carrying the credential filter.
-/// With [`Capture`], each region first gets a route for captured requests
-/// that mirrors them to the bridge, and the listener sends its access log
-/// for those requests to the bridge; no access log lists a credential
-/// header (ADR 0018).
+/// With [`Capture`], the filter config gains its `capture` block and the
+/// bridge its cluster: the filter streams each captured request to the
+/// bridge itself (ADR 0031), without the credential (ADR 0012).
 ///
 /// # Errors
 ///
 /// An upstream that is not `host:port`, a region name outside
 /// `[A-Za-z0-9-_.]`, or no region.
 pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
-    let (plain_routes, mut clusters) = region_routes(b.regions)?;
+    let (routes, mut clusters) = region_routes(b.regions)?;
     let capture = b.capture.as_ref();
-    let mut routes = String::new();
-    if capture.is_some() {
-        for r in b.regions {
-            routes.push_str(&region_route(r.name, true));
-        }
-    }
-    routes.push_str(&plain_routes);
-    let config = b.filter_config.replace('\'', "''");
+    let quoted = |c: &str| c.replace('\'', "''");
+    let config = match capture {
+        Some(c) => capturing_config(b.filter_config, c)?,
+        None => b.filter_config.to_owned(),
+    };
     let body = NO_REGION_BODY.replace('\'', "''");
     let mut out = admin();
     out.push_str(&module_listener(
         "tpx",
         b.listen_port,
         &routes,
-        &config,
+        &quoted(&config),
         &body,
         capture.is_some(),
     ));
@@ -279,8 +281,8 @@ pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
         out.push_str(&module_listener(
             "tpx_nocapture",
             port,
-            &plain_routes,
-            &config,
+            &routes,
+            &quoted(b.filter_config),
             &body,
             false,
         ));
@@ -290,17 +292,18 @@ pub fn module_bootstrap(b: &ModuleBootstrap<'_>) -> Result<String, String> {
         clusters.push_str(&cluster("plain", upstream, None, false)?);
     }
     if let Some(c) = capture {
-        clusters.push_str(&bridge_clusters(c)?);
+        clusters.push_str(&bridge_cluster(c)?);
     }
     out.push_str("  clusters:\n");
     out.push_str(&clusters);
     Ok(out)
 }
 
-/// Where the bridge sidecar listens in the deploy bootstrap.
+/// Where the bridge sidecar listens in the deploy bootstrap, and the
+/// filter's capture defaults (ADR 0031).
 pub const DEPLOY_CAPTURE: Capture<'static> = Capture {
-    mirror: "127.0.0.1:9090",
-    access_log: "127.0.0.1:9091",
+    bridge: "127.0.0.1:9090",
+    filter: "{}",
     compare_port: None,
 };
 
@@ -335,10 +338,10 @@ pub const DEPLOY_HEADER: &str = "\
 # tpx.credential filter state and only each turbopuffer cluster's upstream
 # header_mutation filter turns it into authorization (ADR 0018). Mount the
 # key named by each secret_ref at the path credential_files gives, and the
-# resolver's socket at /run/tpx. Captured routes (the filter sets
-# x-tpx-route on them) are mirrored to the capture bridge sidecar, which also
-# receives their access log entries; neither carries a credential (ADR 0012,
-# 0018). Add a region: one RegionCluster.
+# resolver's socket at /run/tpx. The filter streams each captured write to
+# the capture bridge sidecar and holds the client until the bridge has
+# spooled its record (ADR 0031); the stream never carries a credential
+# (ADR 0012, 0018). Add a region: one RegionCluster.
 ";
 
 /// `deploy/envoy/module.yaml`'s bootstrap.

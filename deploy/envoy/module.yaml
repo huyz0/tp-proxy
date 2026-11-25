@@ -9,10 +9,10 @@
 # tpx.credential filter state and only each turbopuffer cluster's upstream
 # header_mutation filter turns it into authorization (ADR 0018). Mount the
 # key named by each secret_ref at the path credential_files gives, and the
-# resolver's socket at /run/tpx. Captured routes (the filter sets
-# x-tpx-route on them) are mirrored to the capture bridge sidecar, which also
-# receives their access log entries; neither carries a credential (ADR 0012,
-# 0018). Add a region: one RegionCluster.
+# resolver's socket at /run/tpx. The filter streams each captured write to
+# the capture bridge sidecar and holds the client until the bridge has
+# spooled its record (ADR 0031); the stream never carries a credential
+# (ADR 0012, 0018). Add a region: one RegionCluster.
 admin:
   address:
     socket_address: { address: 0.0.0.0, port_value: 9901 }
@@ -33,42 +33,11 @@ static_resources:
               '@type': type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
               mutations:
               - remove: x-request-id
-          access_log:
-          - name: envoy.access_loggers.http_grpc
-            filter:
-              header_filter: { header: { name: x-tpx-route, present_match: true } }
-            typed_config:
-              '@type': type.googleapis.com/envoy.extensions.access_loggers.grpc.v3.HttpGrpcAccessLogConfig
-              common_config:
-                log_name: tpx
-                transport_api_version: V3
-                grpc_service: { envoy_grpc: { cluster_name: tpx_bridge_als } }
-                buffer_flush_interval: 0.05s
-              additional_request_headers_to_log:
-                - x-tpx-tenant
-                - x-tpx-logical-ns
-                - x-tpx-physical-ns
-                - x-tpx-cluster
-                - x-tpx-route
           route_config:
             virtual_hosts:
             - name: tpuf
               domains: ['*']
               routes:
-              - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: gcp-us-central1 } }, { name: x-tpx-route, present_match: true }] }
-                route:
-                  cluster: tpuf_gcp-us-central1
-                  timeout: 0s
-                  request_mirror_policies:
-                  - cluster: tpx_bridge
-                    runtime_fraction: { default_value: { numerator: 100 } }
-              - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: aws-us-east-1 } }, { name: x-tpx-route, present_match: true }] }
-                route:
-                  cluster: tpuf_aws-us-east-1
-                  timeout: 0s
-                  request_mirror_policies:
-                  - cluster: tpx_bridge
-                    runtime_fraction: { default_value: { numerator: 100 } }
               - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: gcp-us-central1 } }] }
                 route: { cluster: tpuf_gcp-us-central1, timeout: 0s }
               - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: aws-us-east-1 } }] }
@@ -83,7 +52,7 @@ static_resources:
               filter_name: tpx
               filter_config:
                 '@type': type.googleapis.com/google.protobuf.StringValue
-                value: '{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":50,"credential_files":{"tpuf-prod":"/etc/tpx/keys/tpuf-prod"}}'
+                value: '{"capture":{"cluster":"tpx_bridge"},"credential_files":{"tpuf-prod":"/etc/tpx/keys/tpuf-prod"},"resolver_deadline_ms":50,"resolver_socket":"/run/tpx/resolver.sock"}'
           - name: envoy.filters.http.router
             typed_config:
               '@type': type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
@@ -176,17 +145,8 @@ static_resources:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         '@type': type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
         explicit_http_config: { http2_protocol_options: {} }
-  - name: tpx_bridge_als
-    type: STRICT_DNS
-    connect_timeout: 1s
-    load_assignment:
-      cluster_name: tpx_bridge_als
-      endpoints:
-      - lb_endpoints:
-        - endpoint:
-            address:
-              socket_address: { address: 127.0.0.1, port_value: 9091 }
-    typed_extension_protocol_options:
-      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
-        '@type': type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
-        explicit_http_config: { http2_protocol_options: {} }
+    circuit_breakers:
+      thresholds:
+      - max_connections: 1024
+        max_pending_requests: 65536
+        max_requests: 65536
