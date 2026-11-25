@@ -7,12 +7,16 @@
 //! - [`claim`]: bodies over the inline cap go to object storage.
 //! - [`spool`]: joined records on disk until Kafka acknowledges them.
 //! - [`kafka`]: the `rdkafka` producer.
+//! - [`capture`]: capture streams, which the filter holds its client on
+//!   until [`acks`] says the record is spooled (ADR 0031).
 //! - [`mirror`] and [`als`]: the receivers; [`pipeline`] and [`server`]:
 //!   the tasks and listeners; [`config`] and [`metrics`].
 //!
 //! Every piece that keeps time takes a [`tpx_core::Clock`].
 
+pub mod acks;
 pub mod als;
+pub mod capture;
 pub mod claim;
 pub mod config;
 pub mod join;

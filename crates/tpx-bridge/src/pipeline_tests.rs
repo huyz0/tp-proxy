@@ -368,3 +368,28 @@ fn entries_without_an_id_or_a_captured_route_are_read_carefully() {
     };
     assert!(crate::als::outcomes(&empty).is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_capture_stream_is_acked_once_its_record_is_spooled() {
+    use crate::capture::{ACK, CAPTURE, STATUS};
+    use http_body_util::BodyExt as _;
+    use hyper::body::Frame;
+    let r = rig();
+    let t = [(
+        hyper::header::HeaderName::from_static(STATUS),
+        "200".parse().unwrap(),
+    )]
+    .into_iter()
+    .collect();
+    let frames = [Frame::data(Bytes::from_static(b"{}")), Frame::trailers(t)];
+    let body = futures_util::stream::iter(frames.map(Ok::<_, std::convert::Infallible>));
+    let (mut parts, _) = mirror("c", "orders", b"").into_parts();
+    parts.headers.insert(CAPTURE, "1".parse().unwrap());
+    let req = Request::from_parts(parts, http_body_util::StreamBody::new(body));
+    let answer = r.bridge.mirrors.handle(req).await.into_body();
+    let trailers = answer.collect().await.unwrap().trailers().cloned();
+    assert_eq!(trailers.unwrap()[ACK], "spooled");
+    assert_eq!(r.bridge.shared.acks.waiting(), 0);
+    r.until("the record", |r| r.ids(Topic::Mutations) == ["c"])
+        .await;
+}

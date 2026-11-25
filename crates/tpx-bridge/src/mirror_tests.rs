@@ -84,6 +84,8 @@ fn mirrors_with(max: usize, room: usize) -> (Mirrors, mpsc::Receiver<Event>) {
             inline_cap_bytes: max,
             claims: memory_claims(),
             metrics: Arc::new(Metrics::default()),
+            acks: Acks::default(),
+            ack_timeout: Duration::from_secs(5),
         },
         rx,
     )

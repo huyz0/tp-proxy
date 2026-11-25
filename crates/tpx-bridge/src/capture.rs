@@ -1,0 +1,131 @@
+//! Capture streams (ADR 0031): the filter sends a captured write here
+//! itself and holds its client until the record is spooled.
+//!
+//! A capture stream is a mirror with `x-tpx-capture: 1`. It is answered
+//! as soon as the join has a place for it, before its body is read, so
+//! the filter can forward the write knowing the bridge has it. While the
+//! body is read, the answer's body reports the bytes read so far, which
+//! the filter uses as a window. The upstream's status arrives as the
+//! request's trailer `x-tpx-status`, in place of the access log. For a
+//! 2xx, the answer ends with the trailer `x-tpx-ack`: `spooled` once the
+//! record is in the spool, `failed` when it never will be.
+
+use bytes::Bytes;
+use http_body_util::{BodyExt as _, StreamBody};
+use hyper::body::{Body, Frame};
+use hyper::{HeaderMap, Response, StatusCode};
+use tokio::sync::{mpsc, oneshot};
+use tokio_stream::StreamExt as _;
+use tokio_stream::wrappers::ReceiverStream;
+
+use crate::acks::Ack;
+use crate::join::{MirrorId, Outcome};
+use crate::mirror::{MirrorBody, Mirrors, Pending, StoreAt, reply};
+use crate::pipeline::Event;
+
+/// Marks a capture stream.
+pub const CAPTURE: &str = "x-tpx-capture";
+/// The request trailer carrying the upstream's status.
+pub const STATUS: &str = "x-tpx-status";
+/// The answer's trailer: `spooled` or `failed`.
+pub const ACK: &str = "x-tpx-ack";
+/// Body bytes between read reports, at most.
+pub const REPORT_EVERY: usize = 64 << 10;
+
+/// Whether `h` marks a capture stream.
+#[must_use]
+pub fn is_capture(h: &HeaderMap) -> bool {
+    h.get(CAPTURE).is_some_and(|v| v.as_bytes() == b"1")
+}
+
+/// A read report: the body bytes read so far, 8 bytes little-endian.
+#[must_use]
+pub fn report(read: usize) -> Frame<Bytes> {
+    Frame::data(Bytes::copy_from_slice(&(read as u64).to_le_bytes()))
+}
+
+fn status(trailers: Option<&HeaderMap>) -> Option<u16> {
+    trailers?.get(STATUS)?.to_str().ok()?.parse().ok()
+}
+
+fn ack(a: Ack) -> Frame<Bytes> {
+    let mut t = HeaderMap::new();
+    t.insert(ACK, hyper::header::HeaderValue::from_static(a.as_str()));
+    Frame::trailers(t)
+}
+
+impl Mirrors {
+    /// Answer a capture stream: 503 when the join has no place for it,
+    /// else 200 at once and the body read behind it.
+    pub(crate) async fn capture<B>(
+        self,
+        rx: oneshot::Receiver<Option<MirrorId>>,
+        at: StoreAt,
+        body: B,
+    ) -> Response<MirrorBody>
+    where
+        B: Body<Data = Bytes> + Unpin + Send + 'static,
+        B::Error: Send,
+    {
+        let Ok(Some(id)) = rx.await else {
+            return reply(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        let (tx, frames) = mpsc::channel(16);
+        tokio::spawn(async move { self.capture_body(id, at, body, tx).await });
+        let frames = ReceiverStream::new(frames).map(Ok::<_, std::convert::Infallible>);
+        Response::new(StreamBody::new(frames).boxed())
+    }
+
+    async fn capture_body<B>(
+        &self,
+        id: MirrorId,
+        at: StoreAt,
+        mut body: B,
+        tx: mpsc::Sender<Frame<Bytes>>,
+    ) where
+        B: Body<Data = Bytes> + Unpin,
+    {
+        let mut pending = Pending {
+            id: Some(id),
+            events: self.events.clone(),
+        };
+        // A body that broke off: the guard tells the join, and the stream
+        // ends without an answer.
+        let Some(read) = self.read_body(&pending, &at, &mut body, Some(&tx)).await else {
+            return;
+        };
+        let failed = read.body.is_err();
+        let status = status(read.trailers.as_ref());
+        self.deliver(&mut pending, read.body).await;
+        let Some(status) = status else {
+            // No outcome: the join dead-letters it once its timeout passes.
+            return;
+        };
+        let succeeded = (200..300).contains(&status);
+        if succeeded && failed {
+            let _ = tx.send(ack(Ack::Failed)).await;
+        }
+        let wait = (succeeded && !failed).then(|| self.acks.wait(&at.tag));
+        let outcome = Outcome {
+            request_id: at.tag.clone(),
+            status,
+            route: Some(at.route),
+        };
+        if self.events.send(Event::Outcome(outcome)).await.is_err() {
+            self.acks.forget(&at.tag);
+            return;
+        }
+        let Some(wait) = wait else { return };
+        let answer = if let Ok(Ok(a)) = tokio::time::timeout(self.ack_timeout, wait).await {
+            a
+        } else {
+            self.acks.forget(&at.tag);
+            Ack::Failed
+        };
+        let _ = tx.send(ack(answer)).await;
+    }
+}
+
+#[cfg(test)]
+#[path = "capture_tests.rs"]
+mod tests;
