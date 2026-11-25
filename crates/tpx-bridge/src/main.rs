@@ -1,4 +1,4 @@
-//! `tpx-bridge --config <file>`: the capture bridge (ADR 0011). See
+//! `tpx-bridge --config <file>`: the capture bridge (ADRs 0011, 0031). See
 //! `docs/specs/P09-capture-bridge/contracts.md` for the config file.
 
 use std::process::ExitCode;
@@ -11,7 +11,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tpx_bridge::claim::ClaimStore;
 use tpx_bridge::config::Config;
 use tpx_bridge::kafka::KafkaProducer;
-use tpx_bridge::server::{Bridge, serve_access_logs, serve_admin, serve_mirrors};
+use tpx_bridge::server::{Bridge, serve_admin, serve_mirrors};
 use tpx_core::SystemClock;
 
 fn config_path(args: &[String]) -> Result<&str, String> {
@@ -48,22 +48,20 @@ async fn run(args: &[String]) -> Result<(), String> {
             Ok(s)
         })
     });
-    let logs = bind(config.access_log_listen).await?;
     let admin = bind(config.admin_listen).await?;
     eprintln!(
-        "tpx-bridge: mirrors on {}, access log on {}, admin on {}",
-        config.mirror_listen, config.access_log_listen, config.admin_listen
+        "tpx-bridge: capture streams on {}, admin on {}",
+        config.mirror_listen, config.admin_listen
     );
-    tokio::spawn(serve_mirrors(mirrors, bridge.mirrors.clone()));
     tokio::spawn(serve_admin(admin, Arc::clone(&bridge.shared.metrics)));
-    let r = tokio::select! {
-        r = serve_access_logs(logs, bridge.access_logs.clone()) => r.map_err(|e| e.to_string()),
-        () = stop() => Ok(()),
-    };
+    tokio::select! {
+        () = serve_mirrors(mirrors, bridge.mirrors.clone()) => {}
+        () = stop() => {}
+    }
     // Whatever is still in flight stays in the spool and is sent again after
     // a restart; this only saves the duplicates a clean stop would cause.
     producer.flush(FLUSH_ON_STOP);
-    r
+    Ok(())
 }
 
 /// How long a stop waits for Kafka to acknowledge what is in flight.

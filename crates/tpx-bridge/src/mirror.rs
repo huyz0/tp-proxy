@@ -1,10 +1,12 @@
-//! The mirror receiver: Envoy's shadow copy of each captured request.
+//! The receiver: the filter's copy of each captured request, sent on a
+//! capture stream (ADR 0031) and answered as [`crate::capture`] describes.
+//! A request without `x-tpx-capture: 1`, such as a mirror from an Envoy
+//! still configured for ADR 0011, is refused: nothing would tell the bridge
+//! its outcome.
 //!
 //! Only the headers named here are read, and only into typed fields, so
 //! `authorization`, any configured credential header and every other header
-//! the mirror carries are dropped on receipt (ADR 0012's second guard). A
-//! mirror's answer is immediate and empty, and Envoy ignores it; a capture
-//! stream's is in [`crate::capture`].
+//! the request carries are dropped on receipt (ADR 0012's second guard).
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -23,7 +25,7 @@ use crate::join::{DropReason, MirrorHead, MirrorId, Payload};
 use crate::metrics::Metrics;
 use crate::pipeline::Event;
 
-/// Envoy's request id, shared with the access log entry.
+/// Envoy's request id, which the bridge dedupes records by.
 pub const REQUEST_ID: &str = "x-request-id";
 /// `tpx_filter::TENANT_HEADER`.
 pub const TENANT: &str = "x-tpx-tenant";
@@ -137,20 +139,26 @@ impl Mirrors {
     /// too far behind to take it at once refuses it (503, `overflow`)
     /// rather than wait and lose the order.
     ///
-    /// A request carrying `x-tpx-capture: 1` is a capture stream (ADR
-    /// 0031): see [`crate::capture`].
+    /// Only a request carrying `x-tpx-capture: 1` is taken; any other is
+    /// 400 and counted as `not_a_capture_stream`.
     pub fn handle<B>(&self, req: Request<B>) -> impl Future<Output = Response<MirrorBody>> + use<B>
     where
         B: Body<Data = Bytes> + Unpin + Send + 'static,
         B::Error: Send,
     {
-        let capture = crate::capture::is_capture(req.headers());
-        let started = self.begin(req.method().as_str(), req.headers());
+        let started = if crate::capture::is_capture(req.headers()) {
+            self.begin(req.method().as_str(), req.headers())
+        } else {
+            self.metrics.inc(
+                "tpx_bridge_dropped_total",
+                &[("reason", "not_a_capture_stream")],
+            );
+            Err(StatusCode::BAD_REQUEST)
+        };
         let this = self.clone();
         async move {
             match started {
-                Ok((rx, at)) if capture => this.capture(rx, at, req.into_body()).await,
-                Ok((rx, at)) => this.read(rx, at, req.into_body()).await,
+                Ok((rx, at)) => this.capture(rx, at, req.into_body()).await,
                 Err(status) => reply(status),
             }
         }
@@ -183,44 +191,15 @@ impl Mirrors {
         }
     }
 
-    async fn read<B>(
-        &self,
-        rx: oneshot::Receiver<Option<MirrorId>>,
-        at: StoreAt,
-        mut body: B,
-    ) -> Response<MirrorBody>
-    where
-        B: Body<Data = Bytes> + Unpin,
-    {
-        let Ok(id) = rx.await else {
-            return reply(StatusCode::SERVICE_UNAVAILABLE);
-        };
-        let mut pending = Pending {
-            id,
-            events: self.events.clone(),
-        };
-        let Some(read) = self.read_body(&pending, &at, &mut body, None).await else {
-            return reply(StatusCode::BAD_REQUEST);
-        };
-        let too_large = read.too_large;
-        self.deliver(&mut pending, read.body).await;
-        reply(if too_large {
-            StatusCode::PAYLOAD_TOO_LARGE
-        } else {
-            StatusCode::OK
-        })
-    }
-
     /// Read a body to its end: held, or streamed to the store over the
-    /// inline cap. With `progress`, report the bytes read so far at least
+    /// inline cap. Report the bytes read so far on `progress` at least
     /// every [`crate::capture::REPORT_EVERY`] bytes and once at the end.
     /// `None` when the body broke off; what was streamed is given up.
     pub(crate) async fn read_body<B>(
         &self,
-        pending: &Pending,
         at: &StoreAt,
         body: &mut B,
-        progress: Option<&mpsc::Sender<Frame<Bytes>>>,
+        progress: &mpsc::Sender<Frame<Bytes>>,
     ) -> Option<BodyRead>
     where
         B: Body<Data = Bytes> + Unpin,
@@ -235,34 +214,24 @@ impl Mirrors {
             };
             match frame.into_data() {
                 Ok(data) => {
-                    if !too_large && seen + data.len() > self.max_body_bytes {
-                        too_large = true;
-                        // A capture stream reads on to its outcome and
-                        // keeps reporting, so the filter is not stalled.
-                        if progress.is_none() {
-                            break;
-                        }
-                    }
+                    // Over the limit, the stream reads on to its outcome and
+                    // keeps reporting, so the filter is not stalled.
+                    too_large |= seen + data.len() > self.max_body_bytes;
                     seen += data.len();
-                    // Overflowed in the join: keep reading, hold nothing.
-                    if pending.id.is_some() && !too_large {
+                    if !too_large {
                         sink = self.take(sink, data, at).await;
                     }
-                    if let Some(p) = progress
-                        && seen - reported >= crate::capture::REPORT_EVERY
-                    {
+                    if seen - reported >= crate::capture::REPORT_EVERY {
                         reported = seen;
-                        let _ = p.send(crate::capture::report(seen)).await;
+                        let _ = progress.send(crate::capture::report(seen)).await;
                     }
                 }
                 Err(frame) => trailers = frame.into_trailers().ok(),
             }
         }
         // Once at the end, even of an empty body.
-        if let Some(p) = progress
-            && (seen != reported || seen == 0)
-        {
-            let _ = p.send(crate::capture::report(seen)).await;
+        if seen != reported || seen == 0 {
+            let _ = progress.send(crate::capture::report(seen)).await;
         }
         let body = if too_large {
             sink.abort().await;
@@ -270,11 +239,7 @@ impl Mirrors {
         } else {
             sink.finish().await
         };
-        Some(BodyRead {
-            body,
-            too_large,
-            trailers,
-        })
+        Some(BodyRead { body, trailers })
     }
 
     /// Tell the join how the body ended.
@@ -331,8 +296,6 @@ impl Mirrors {
 pub(crate) struct BodyRead {
     /// What the join gets.
     pub(crate) body: Result<Payload, DropReason>,
-    /// Over `max_body_bytes`.
-    pub(crate) too_large: bool,
     /// The request's trailers, if it had any.
     pub(crate) trailers: Option<HeaderMap>,
 }

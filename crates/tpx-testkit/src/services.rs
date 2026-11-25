@@ -327,7 +327,7 @@ pub const BRIDGE_CONFIG_PATH: &str = "/bridge.json";
 pub const BRIDGE_ADMIN_PORT: u16 = 9092;
 
 /// The capture bridge (`cargo xtask images bridge`), alias `bridge`, taking
-/// mirrors on 9090 and the access log on 9091, reading `config` (the JSON
+/// capture streams on 9090, reading `config` (the JSON
 /// file of `docs/specs/P09-capture-bridge/contracts.md`), with its spool
 /// and claim checks in the network's `bridge` volume so a killed bridge
 /// finds them when started again. Ready when admin `/ready` answers.

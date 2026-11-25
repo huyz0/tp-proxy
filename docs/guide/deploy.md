@@ -52,22 +52,20 @@ docker run -p 10000:10000 -p 9901:9901 \
 ## Several regions and capture
 
 [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) adds a second
-region (`gcp-us-central1`) and mirrors mutations to a `tpx-bridge` sidecar
-on `127.0.0.1:9090`, with Envoy's access log on 9091 telling the bridge how
-each one ended. To add a region, add a cluster named `tpuf_<region>` and two routes before
-the catch-all, as each existing region has: one matching both
-`x-tpx-cluster: <region>` and the presence of `x-tpx-route` (the filter
-sets it on mutations), which carries the mirror policy and goes with the other mirrored
-routes, and a plain one matching `x-tpx-cluster: <region>` alone, after
-them. With only the plain route the
-region works but its mutations are never captured. The file is generated
-from `DEPLOY_REGIONS` in `crates/tpx-testkit/src/module_yaml.rs`; adding a
-region there and regenerating keeps the routes in step.
+region (`gcp-us-central1`) and captures mutations to a `tpx-bridge` sidecar
+on `127.0.0.1:9090`: the filter's `capture` block names the `tpx_bridge`
+cluster, and the filter streams each mutation there itself (ADR 0031;
+[capture.md](capture.md)). The listener also drops any client
+`x-request-id` before Envoy assigns one, since the bridge dedupes records
+by it. To add a region, add a cluster named `tpuf_<region>` and a route
+matching `x-tpx-cluster: <region>` before the catch-all. The file is
+generated from `DEPLOY_REGIONS` in `crates/tpx-testkit/src/module_yaml.rs`;
+adding a region there and regenerating keeps the routes in step.
 
-If you do not run the bridge, remove the mirror policy and the access log
-from this file, or use the one-region file as your base. A mirror to a
-missing bridge does not fail requests, but it costs a connection attempt
-per mutation.
+If you do not run the bridge, remove the `capture` block from the filter
+config, or use the one-region file as your base. With the block and no
+bridge, every mutation fails with `503 capture_unavailable` after
+`admit_timeout_ms`.
 
 ## The ext_proc backend
 
@@ -106,6 +104,7 @@ JSON. Every field has a default.
 | `decision_header` | false | Add `x-tpx-decision` (route, cache result, region) to responses, for debugging |
 | `runtime_threads` | 1 | Threads in the module's resolver runtime |
 | `pass_through` | `[]` | Requests outside the route table to forward with their path unchanged instead of answering 404; see below |
+| `capture` | absent | Capture mutations to the bridge; its fields are in [capture.md](capture.md). The ext_proc backend refuses it |
 
 ### Pass-through paths
 

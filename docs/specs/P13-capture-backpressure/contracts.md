@@ -114,5 +114,9 @@ and refuses a config with a `capture` block.
 `MIRROR_STREAMS: u32 = 1024`, the HTTP/2 streams one connection may carry.
 `Mirrors::handle` answers a stream carrying `x-tpx-capture: 1` with
 streaming response headers at once, and builds its record from the
-trailer's status. A stream without it is read as a P09 mirror until
-P13.8 removes that path.
+trailer's status. Since P13.9 a request without it is refused `400` and
+counted as `tpx_bridge_dropped_total{reason="not_a_capture_stream"}`: an
+Envoy still mirroring as in P09 is visible rather than silently
+dead-lettered. The access-log service, its listener and the config's
+`access_log_listen` are gone; a config that still sets it is refused at
+start, which is the point: the Envoy beside it needs P13's bootstrap too.

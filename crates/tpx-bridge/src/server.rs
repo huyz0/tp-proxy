@@ -1,4 +1,4 @@
-//! Wiring: the spool, the tasks, and the three listeners. Each `serve_*`
+//! Wiring: the spool, the tasks, and the two listeners. Each `serve_*`
 //! takes a stream of connections, so the binary passes listener streams
 //! and tier 1 tests pass in-memory duplex streams.
 
@@ -14,12 +14,10 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
-use tonic::transport::server::Connected;
 use tpx_core::Clock;
 use tpx_core::capture::Producer;
 
 use crate::acks::Acks;
-use crate::als::AccessLogs;
 use crate::claim::ClaimStore;
 use crate::config::Config;
 use crate::metrics::Metrics;
@@ -35,8 +33,6 @@ pub const EVENTS: usize = 4_096;
 pub struct Bridge {
     /// The receivers' side.
     pub mirrors: Mirrors,
-    /// The access-log service.
-    pub access_logs: AccessLogs,
     /// What the tasks share.
     pub shared: Shared,
     /// The join, builder and sender tasks.
@@ -87,7 +83,7 @@ impl Bridge {
         ];
         Ok(Self {
             mirrors: Mirrors {
-                events: events.clone(),
+                events,
                 max_body_bytes: config.max_body_bytes,
                 inline_cap_bytes: config.inline_cap_bytes,
                 claims,
@@ -97,7 +93,6 @@ impl Bridge {
                 // waits a little longer than that for the spool.
                 ack_timeout: config.limits().timeout * 2,
             },
-            access_logs: AccessLogs { events, metrics },
             shared,
             tasks,
         })
@@ -163,22 +158,4 @@ where
                 .await;
         });
     }
-}
-
-/// Serve the access-log gRPC service until `incoming` ends.
-///
-/// # Errors
-///
-/// The gRPC server failed.
-pub async fn serve_access_logs<S, Io>(incoming: S, svc: AccessLogs) -> io::Result<()>
-where
-    S: Stream<Item = io::Result<Io>> + Send + 'static,
-    Io: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
-    Io::ConnectInfo: Clone + Send + Sync + 'static,
-{
-    tonic::transport::Server::builder()
-        .add_service(svc.server())
-        .serve_with_incoming(incoming)
-        .await
-        .map_err(io::Error::other)
 }

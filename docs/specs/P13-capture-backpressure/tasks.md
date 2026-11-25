@@ -12,4 +12,4 @@ One task, one commit, every commit green.
 | P13.6 | Bootstrap: mirror policies removed, the bridge cluster's limits, the filter's `capture` config, deploy config regenerated | done |
 | P13.7 | e2e: the capture tier on the new path, AC2 to AC7 | done |
 | P13.8 | Measure AC1 (capacity tier, slow bridge) and AC8 (added latency), ADR 0031 amended with the numbers and the budget | done |
-| P13.9 | The bridge's access-log join and the mirror receiver removed, docs on the capture-stream path | todo |
+| P13.9 | The bridge's access-log join and the mirror receiver removed, docs on the capture-stream path | done |

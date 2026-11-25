@@ -19,6 +19,7 @@ fn headers() -> HeaderMap {
         ("content-type", "application/json"),
         ("authorization", "Bearer tpuf-upstream-key-7f3a"),
         ("x-api-key", "client-token-91c2"),
+        (crate::capture::CAPTURE, "1"),
     ] {
         h.insert(k, HeaderValue::from_static(v));
     }
@@ -99,6 +100,14 @@ fn request<B>(body: B) -> Request<B> {
     r
 }
 
+/// The answer's status, its body read in the background as Envoy would,
+/// so read reports never fill the stream.
+fn drained(r: Response<MirrorBody>) -> StatusCode {
+    let status = r.status();
+    tokio::spawn(r.into_body().collect());
+    status
+}
+
 /// Answer `Started` with `id` and return the next event.
 async fn joined(rx: &mut mpsc::Receiver<Event>, id: Option<MirrorId>) -> Option<Event> {
     match rx.recv().await {
@@ -114,7 +123,8 @@ async fn joined(rx: &mut mpsc::Receiver<Event>, id: Option<MirrorId>) -> Option<
 #[tokio::test]
 async fn a_whole_body_goes_to_the_join_and_the_answer_is_200() {
     let (m, mut rx) = mirrors(1 << 20);
-    let task = tokio::spawn(async move { m.handle(request(Full::new(Bytes::from("{}")))).await });
+    let task =
+        tokio::spawn(async move { drained(m.handle(request(Full::new(Bytes::from("{}")))).await) });
     match joined(&mut rx, Some(MirrorId::for_test(7))).await {
         Some(Event::Body { id, body }) => {
             assert_eq!(id, MirrorId::for_test(7));
@@ -122,27 +132,22 @@ async fn a_whole_body_goes_to_the_join_and_the_answer_is_200() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(task.await.unwrap().status(), StatusCode::OK);
+    assert_eq!(task.await.unwrap(), StatusCode::OK);
 }
 
 #[tokio::test]
 async fn a_body_over_the_limit_is_refused() {
     let (m, mut rx) = mirrors(3);
     let task =
-        tokio::spawn(async move { m.handle(request(Full::new(Bytes::from("12345")))).await });
+        tokio::spawn(
+            async move { drained(m.handle(request(Full::new(Bytes::from("12345")))).await) },
+        );
     match joined(&mut rx, Some(MirrorId::for_test(1))).await {
         Some(Event::Aborted { reason, .. }) => assert_eq!(reason, DropReason::BodyTooLarge),
         other => panic!("{other:?}"),
     }
-    assert_eq!(task.await.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
-}
-
-#[tokio::test]
-async fn a_full_join_still_reads_the_body_and_holds_nothing() {
-    let (m, mut rx) = mirrors(1 << 20);
-    let task = tokio::spawn(async move { m.handle(request(Full::new(Bytes::from("{}")))).await });
-    assert!(joined(&mut rx, None).await.is_none());
-    assert_eq!(task.await.unwrap().status(), StatusCode::OK);
+    // Answered before the body: the refusal is the join's.
+    assert_eq!(task.await.unwrap(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -153,7 +158,7 @@ async fn a_broken_body_tells_the_join() {
         Err(io::Error::other("reset")),
     ];
     let body = StreamBody::new(futures_util::stream::iter(frames));
-    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    let task = tokio::spawn(async move { drained(m.handle(request(body)).await) });
     match joined(&mut rx, Some(MirrorId::for_test(2))).await {
         Some(Event::Aborted { id, reason }) => {
             assert_eq!(
@@ -163,7 +168,7 @@ async fn a_broken_body_tells_the_join() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(task.await.unwrap().status(), StatusCode::BAD_REQUEST);
+    assert_eq!(task.await.unwrap(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -181,6 +186,25 @@ async fn an_invalid_mirror_is_400_and_counted() {
     );
 }
 
+/// An ADR 0011 mirror has no outcome coming: it is refused, not joined.
+#[tokio::test]
+async fn a_request_that_is_not_a_capture_stream_is_400_and_counted() {
+    let (m, mut rx) = mirrors(1 << 20);
+    let metrics = Arc::clone(&m.metrics);
+    let mut r = request(Full::new(Bytes::from("{}")));
+    r.headers_mut().remove(crate::capture::CAPTURE);
+    assert_eq!(m.handle(r).await.status(), StatusCode::BAD_REQUEST);
+    drop(m);
+    assert!(rx.recv().await.is_none());
+    assert_eq!(
+        metrics.get(
+            "tpx_bridge_dropped_total",
+            &[("reason", "not_a_capture_stream")]
+        ),
+        1
+    );
+}
+
 #[tokio::test]
 async fn a_closed_join_is_503() {
     let (m, rx) = mirrors(1 << 20);
@@ -190,14 +214,13 @@ async fn a_closed_join_is_503() {
     // The join answers nothing: also 503.
     let (m, mut rx) = mirrors(1 << 20);
     let task =
-        tokio::spawn(async move { m.handle(request(Full::<Bytes>::new(Bytes::new()))).await });
+        tokio::spawn(
+            async move { drained(m.handle(request(Full::<Bytes>::new(Bytes::new()))).await) },
+        );
     if let Some(Event::Started { reply, .. }) = rx.recv().await {
         drop(reply);
     }
-    assert_eq!(
-        task.await.unwrap().status(),
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    assert_eq!(task.await.unwrap(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 /// P09-AC4, tier 1: a mirror takes its place when `handle` is called, so the
@@ -227,7 +250,7 @@ async fn mirrors_join_in_the_order_they_are_handled_not_polled() {
         }
     }
     for p in polled {
-        assert_eq!(p.await.unwrap().status(), StatusCode::OK);
+        assert_eq!(p.await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
 
@@ -287,7 +310,7 @@ async fn a_body_over_the_inline_cap_streams_to_the_store_under_its_content_name(
     let (m, mut rx) = streaming(1 << 10, claims.clone());
     // Several parts, so the upload runs while frames still arrive.
     let (whole, body) = frames(24, 1 << 20);
-    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    let task = tokio::spawn(async move { drained(m.handle(request(body)).await) });
     let Some(Event::Body { body, .. }) = joined(&mut rx, Some(MirrorId::for_test(3))).await else {
         panic!("expected a body");
     };
@@ -301,14 +324,14 @@ async fn a_body_over_the_inline_cap_streams_to_the_store_under_its_content_name(
         format!("mem://c/t_acme__orders/{}", crate::claim::hex(&sha))
     );
     assert_eq!(claims.get(&claim.url).await.unwrap(), whole);
-    assert_eq!(task.await.unwrap().status(), StatusCode::OK);
+    assert_eq!(task.await.unwrap(), StatusCode::OK);
 }
 
 #[tokio::test]
 async fn a_body_at_the_inline_cap_is_held() {
     let (m, mut rx) = streaming(8, memory_claims());
     let (whole, body) = frames(2, 4);
-    tokio::spawn(async move { m.handle(request(body)).await });
+    tokio::spawn(async move { drained(m.handle(request(body)).await) });
     match joined(&mut rx, Some(MirrorId::for_test(4))).await {
         Some(Event::Body { body, .. }) => assert_eq!(body, Payload::Inline(whole.into())),
         other => panic!("{other:?}"),
@@ -322,12 +345,12 @@ async fn a_streamed_body_over_the_limit_is_refused_and_its_upload_given_up() {
     let (mut m, mut rx) = streaming(4, claims);
     m.max_body_bytes = 64;
     let (_, body) = frames(10, 16);
-    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    let task = tokio::spawn(async move { drained(m.handle(request(body)).await) });
     match joined(&mut rx, Some(MirrorId::for_test(5))).await {
         Some(Event::Aborted { reason, .. }) => assert_eq!(reason, DropReason::BodyTooLarge),
         other => panic!("{other:?}"),
     }
-    assert_eq!(task.await.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(task.await.unwrap(), StatusCode::OK);
     let listed: Vec<_> =
         futures_util::StreamExt::collect(object_store::ObjectStore::list(&*store, None)).await;
     assert!(listed.is_empty(), "{listed:?}");
@@ -344,10 +367,10 @@ async fn a_store_that_fails_mid_body_drops_the_mirror_as_claim_failed() {
     .unwrap();
     let (m, mut rx) = streaming(4, claims);
     let (_, body) = frames(4, 16);
-    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    let task = tokio::spawn(async move { drained(m.handle(request(body)).await) });
     match joined(&mut rx, Some(MirrorId::for_test(6))).await {
         Some(Event::Aborted { reason, .. }) => assert_eq!(reason, DropReason::ClaimFailed),
         other => panic!("{other:?}"),
     }
-    assert_eq!(task.await.unwrap().status(), StatusCode::OK);
+    assert_eq!(task.await.unwrap(), StatusCode::OK);
 }

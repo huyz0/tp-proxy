@@ -92,7 +92,7 @@ impl Mirrors {
         };
         // A body that broke off: the guard tells the join, and the stream
         // ends without an answer.
-        let Some(read) = self.read_body(&pending, &at, &mut body, Some(&tx)).await else {
+        let Some(read) = self.read_body(&at, &mut body, &tx).await else {
             return;
         };
         let failed = read.body.is_err();

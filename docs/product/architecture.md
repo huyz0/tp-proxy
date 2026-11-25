@@ -17,8 +17,7 @@ flowchart LR
   end
   envoy -->|cache miss only, gRPC over UDS| resolver
   envoy -->|rewritten request, HTTPS| tpuf[(turbopuffer region)]
-  envoy -.->|mirror of mutating routes| bridge
-  envoy -.->|gRPC access log: request id + status| bridge
+  envoy <-->|capture stream per mutation: body, status, spooled ack| bridge
   bridge --> kafka[(Kafka)]
   bridge -.->|bodies over the inline cap| objstore[(object storage)]
   tpuf -->|CMEK calls| kms[(tenant KMS key)]
@@ -31,7 +30,7 @@ flowchart LR
 | `tpx` dynamic module | inside Envoy | route classification, cache lookup, namespace rewrite, credential swap, region selection, CMEK injection, copy/branch authorization, list and metadata name mapping |
 | ext_proc service | sidecar (optional) | the same brain over gRPC, for crash isolation |
 | resolver sidecar | sidecar, user-provided | headers to tenant, grant and `key_headers`; reference mock in this repo |
-| capture bridge | sidecar | receives mirrors and access logs, joins on request id, spools to disk, produces to Kafka |
+| capture bridge | sidecar | receives a capture stream per mutation, spools its record to disk before acknowledging it, produces to Kafka |
 | replayer | separate deployment | consumes Kafka, retargets, re-sends through the proxy |
 
 ## Request flow in the module
@@ -54,9 +53,12 @@ flowchart LR
    (ADR 0018). Set
    `x-tpx-cluster: <region>` and clear the route cache so Envoy picks the
    region cluster. Set `x-tpx-tenant`, `x-tpx-logical-ns` and `x-tpx-physical-ns`
-   for the access log and the mirror (never secrets), and on captured routes
-   `x-tpx-route`, which the region routes match to add the mirror policy
-   (P09).
+   for the access log and the capture stream (never secrets), and on
+   captured routes `x-tpx-route`. On a captured route with `capture`
+   configured, open a capture stream to the bridge and hold the request
+   until the bridge takes it, within the worker's unacknowledged-bytes
+   budget; past `admit_timeout_ms`, answer 503 `capture_unavailable`
+   (ADR 0031).
 4. **Request body** (write routes only). Feed chunks through the incremental
    scanner (P04): inject the encryption object before the first token after the opening brace if
    the grant has a key; refuse a client `encryption` key; rewrite
@@ -64,8 +66,13 @@ flowchart LR
    `source_api_key`. Chunks pass through as they are scanned. A violation found
    mid-stream resets the upstream request and sends a local 400 if the response
    has not started. Because injection changes the length, the module removes
-   `content-length`; the turbopuffer cluster speaks HTTP/2.
-5. **Response.** Pass through untouched, except list (strip the tenant prefix from
+   `content-length`; the turbopuffer cluster speaks HTTP/2. On a captured
+   route each chunk, as forwarded, also goes on the capture stream, and
+   the body is held while more than `stream_window_bytes` of it is unread
+   by the bridge.
+5. **Response.** On a captured route, send the upstream status as the
+   capture stream's trailers and hold a 2xx until the bridge acknowledges
+   the record as spooled. Bodies pass through untouched, except list (strip the tenant prefix from
    each `id`, drop ids outside it) and metadata (map the name back), which are
    small and buffered.
 

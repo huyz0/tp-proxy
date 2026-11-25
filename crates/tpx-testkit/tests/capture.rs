@@ -160,7 +160,7 @@ async fn p09_ac3_no_record_holds_a_credential() {
     );
     for (name, log, marker) in [
         ("envoy", &brain, "starting main dispatch loop"),
-        ("bridge", &bridge, "tpx-bridge: mirrors on"),
+        ("bridge", &bridge, "tpx-bridge: capture streams on"),
         ("resolver", &resolver, "tpx-mock-resolver: resolving on"),
     ] {
         assert!(
@@ -352,31 +352,26 @@ async fn p09_ac7_capture_adds_under_the_budget_to_a_write() {
     std::fs::write(format!("{dir}/capture.json"), text).unwrap();
 }
 
-/// P09-AC8: a mirror whose outcome never arrives goes to the dead-letter
-/// topic as `no_outcome` once the join timeout passes.
+/// P09-AC8: a capture stream whose outcome never arrives goes to the
+/// dead-letter topic as `no_outcome` once the join timeout passes. A P09
+/// mirror, which nothing would give an outcome, is refused (P13.9).
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e capture"]
 async fn p09_ac8_a_mirror_without_outcome_is_dead_lettered() {
     let (s, _slot) = capturing("cap-ac8").await;
     let phys = physical("lost");
-    // A mirror straight to the bridge: Envoy never logs an outcome for it.
-    let r = reqwest::Client::new()
-        .post(format!(
-            "{}/v2/namespaces/{phys}",
-            s.bridge().url().await.unwrap()
-        ))
-        .header("x-request-id", "orphan-1")
-        .header("x-tpx-tenant", TENANT)
-        .header("x-tpx-logical-ns", "lost")
-        .header("x-tpx-physical-ns", &phys)
-        .header("x-tpx-cluster", "b")
-        .header("x-tpx-route", "write")
-        .header("content-type", "application/json")
-        .body(r#"{"upsert_rows":[{"id":1}]}"#)
-        .send()
-        .await
-        .unwrap();
+    let bridge = s.bridge().url().await.unwrap();
+    let send = |capture: bool| {
+        let r = reqwest::Client::new()
+            .post(format!("{bridge}/v2/namespaces/{phys}"))
+            .header("x-tpx-capture", if capture { "1" } else { "0" });
+        orphan(r, &phys)
+    };
+    assert_eq!(send(false).send().await.unwrap().status(), 400);
+    // Straight to the bridge, with no trailers: no status ever comes.
+    let r = send(true).send().await.unwrap();
     assert_eq!(r.status(), 200);
+    drop(r.bytes().await);
     let got = s.wait_records(DLQ, &phys, 1).await;
     let m = got[0].decode().meta;
     assert_eq!(m.dead_letter, Some(DeadLetterReason::NoOutcome));
@@ -384,4 +379,16 @@ async fn p09_ac8_a_mirror_without_outcome_is_dead_lettered() {
     s.wait_metric("tpx_bridge_dead_letters_total{reason=\"no_outcome\"}", 1)
         .await;
     assert!(s.records(TOPIC).await.iter().all(|r| r.key != phys));
+}
+
+/// The identity headers of the orphaned write `p09_ac8` sends.
+fn orphan(r: reqwest::RequestBuilder, phys: &str) -> reqwest::RequestBuilder {
+    r.header("x-request-id", "orphan-1")
+        .header("x-tpx-tenant", TENANT)
+        .header("x-tpx-logical-ns", "lost")
+        .header("x-tpx-physical-ns", phys)
+        .header("x-tpx-cluster", "b")
+        .header("x-tpx-route", "write")
+        .header("content-type", "application/json")
+        .body(r#"{"upsert_rows":[{"id":1}]}"#)
 }

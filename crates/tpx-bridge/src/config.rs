@@ -45,10 +45,8 @@ pub enum ClaimFile {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Envoy's mirrors (HTTP/1.1 or HTTP/2).
+    /// The filter's capture streams (HTTP/2).
     pub mirror_listen: SocketAddr,
-    /// Envoy's gRPC access log.
-    pub access_log_listen: SocketAddr,
     /// `/metrics` and `/ready`.
     pub admin_listen: SocketAddr,
     /// The spool directory.
@@ -86,7 +84,6 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             mirror_listen: SocketAddr::from(([0, 0, 0, 0], 9090)),
-            access_log_listen: SocketAddr::from(([0, 0, 0, 0], 9091)),
             admin_listen: SocketAddr::from(([0, 0, 0, 0], 9092)),
             spool_dir: "/var/lib/tpx-bridge/spool".into(),
             brokers: "localhost:9092".into(),
