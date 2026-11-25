@@ -98,6 +98,13 @@ impl Bridge {
     }
 }
 
+/// HTTP/2 streams one mirror connection may carry at once: Envoy's default
+/// limit on a cluster's requests in flight. Below it, each Envoy worker
+/// would open a second connection to the bridge under load, and a mirror
+/// waiting for that connection could be overtaken by a later one on the
+/// first (hyper's default is 200; P09-AC4, P12.14).
+pub const MIRROR_STREAMS: u32 = 1024;
+
 /// Serve mirrors, HTTP/1.1 or HTTP/2, on every connection `incoming` yields.
 pub async fn serve_mirrors<S, Io>(mut incoming: S, mirrors: Mirrors)
 where
@@ -113,9 +120,9 @@ where
                 let answer = mirrors.handle(req);
                 async move { Ok::<_, Infallible>(answer.await) }
             });
-            let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
-                .serve_connection(TokioIo::new(io), svc)
-                .await;
+            let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+            builder.http2().max_concurrent_streams(MIRROR_STREAMS);
+            let _ = builder.serve_connection(TokioIo::new(io), svc).await;
         });
     }
 }

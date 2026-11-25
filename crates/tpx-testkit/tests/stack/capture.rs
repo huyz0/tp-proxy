@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, SemaphorePermit};
+use tpx_core::Route;
 use tpx_core::capture::CaptureRecord;
 use tpx_testkit::containers::wait_until;
 use tpx_testkit::services::{BRIDGE_ADMIN_PORT, bridge, redpanda};
@@ -99,6 +100,58 @@ pub fn ids(records: &[Raw]) -> Vec<u64> {
             v["upsert_rows"][0]["id"].as_u64().unwrap()
         })
         .collect()
+}
+
+/// Each record as `write <first row's id>`, or its route for the others.
+pub fn labels(records: &[Raw]) -> Vec<String> {
+    records
+        .iter()
+        .map(|r| match r.decode().meta.route {
+            Route::Write => {
+                let v: Value = serde_json::from_str(&r.value).unwrap();
+                format!("write {}", v["upsert_rows"][0]["id"])
+            }
+            route => route.as_str().to_owned(),
+        })
+        .collect()
+}
+
+/// Send a write's mirror for `logical` straight to the bridge, as Envoy
+/// would, with `request_id`; Envoy logs no outcome for it. Its status.
+pub async fn orphan_mirror(s: &Stack, logical: &str, request_id: &str) -> u16 {
+    let phys = physical(logical);
+    let r = reqwest::Client::new()
+        .post(format!(
+            "{}/v2/namespaces/{phys}",
+            s.bridge().url().await.unwrap()
+        ))
+        .header("x-request-id", request_id)
+        .header("x-tpx-tenant", TENANT)
+        .header("x-tpx-logical-ns", logical)
+        .header("x-tpx-physical-ns", &phys)
+        .header("x-tpx-cluster", "b")
+        .header("x-tpx-route", "write")
+        .header("content-type", "application/json")
+        .body(r#"{"upsert_rows":[{"id":1}]}"#)
+        .send()
+        .await
+        .unwrap();
+    r.status().as_u16()
+}
+
+/// The file at `path` inside the bridge's container.
+pub fn bridge_file(s: &Stack, path: &str) -> Vec<u8> {
+    let addr = s.bridge().internal_addr();
+    let container = addr.split(':').next().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("object");
+    let cp = std::process::Command::new("docker")
+        .args(["cp", &format!("{container}:{path}")])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(cp.success());
+    std::fs::read(&out).unwrap()
 }
 
 /// A record as Kafka holds it, before decoding.

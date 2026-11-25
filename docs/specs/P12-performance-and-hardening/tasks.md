@@ -17,6 +17,7 @@ One task, one commit, every commit green.
 | P12.11 | Follow-up: a cached query hit allocates nothing, its buffers reused per worker | done |
 | P12.12 | Follow-up: a write on a hit allocates once, its scanner state and CMEK member reused per worker | done |
 | P12.13 | Follow-up: operator pass-through paths, forwarded under the tenant grant, never a namespace path (ADR 0030) | done |
+| P12.14 | Follow-up: Envoy holds at most 40 large mirrors (over 256 KiB) at a time, dropping and counting past that | done |
 
 The spec and test plan land with P12.8, the first commit; each criterion
 is declared with its test, and ADR 0029 lands with P12.1 from its

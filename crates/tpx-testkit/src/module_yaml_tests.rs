@@ -1,4 +1,5 @@
 use super::*;
+use crate::module_capture::{LARGE_MIRRORS_IN_FLIGHT, LARGE_MIRRORS_PENDING};
 
 fn local(upstream: &str) -> [RegionCluster<'_>; 1] {
     [RegionCluster {
@@ -47,6 +48,38 @@ fn the_module_bootstrap_routes_each_region_and_injects_only_upstream() {
     assert!(y.contains("http_protocol_options: {}") && !y.contains("UpstreamTlsContext"));
 }
 
+/// P12.14: a body the filter marks large is mirrored, first, to a cluster
+/// of its own, and only that cluster limits mirrors in flight.
+#[test]
+fn large_bodies_mirror_to_a_cluster_that_limits_them_in_flight() {
+    let y = module_bootstrap(&ModuleBootstrap {
+        listen_port: 10000,
+        plain: None,
+        regions: &local("mf:8787"),
+        filter_config: "{}",
+        capture: Some(Capture {
+            mirror: "bridge:9090",
+            access_log: "bridge:9091",
+            compare_port: None,
+        }),
+    })
+    .unwrap();
+    let large = y
+        .find("present_match: true }, { name: x-tpx-mirror, string_match: { exact: large } }] }")
+        .unwrap();
+    let mirrored = y.find("present_match: true }] }").unwrap();
+    assert!(large < mirrored, "{y}");
+    assert!(y.contains("- cluster: tpx_bridge_large\n"));
+    // P12.14: only the large-body cluster limits mirrors in flight.
+    let breakers = "  - name: tpx_bridge_large\n    type: STRICT_DNS";
+    let at = y.find(breakers).unwrap();
+    let limit = format!(
+        "max_requests: {LARGE_MIRRORS_IN_FLIGHT}, max_pending_requests: {LARGE_MIRRORS_PENDING}"
+    );
+    assert!(y[at..].find(&limit).unwrap() < y[at..].find("  - name: tpx_bridge_als").unwrap());
+    assert_eq!(y.matches("circuit_breakers").count(), 1);
+}
+
 #[test]
 fn capture_mirrors_captured_routes_and_logs_them_to_the_bridge() {
     let y = module_bootstrap(&ModuleBootstrap {
@@ -61,7 +94,7 @@ fn capture_mirrors_captured_routes_and_logs_them_to_the_bridge() {
         }),
     })
     .unwrap();
-    // The mirrored route comes first and needs x-tpx-route; the plain one
+    // The mirrored routes come first and need x-tpx-route; the plain one
     // still serves everything else.
     let mirrored = y.find("present_match: true }] }").unwrap();
     let plain = y
@@ -70,7 +103,7 @@ fn capture_mirrors_captured_routes_and_logs_them_to_the_bridge() {
     assert!(mirrored < plain, "{y}");
     assert_eq!(
         y.matches("request_mirror_policies").count(),
-        1,
+        2,
         "not on the compare listener"
     );
     assert!(y.contains("- cluster: tpx_bridge\n"));
@@ -130,9 +163,10 @@ fn bad_module_bootstraps_are_refused() {
 fn deploy_module_yaml_is_the_generated_one() {
     let y = deploy_bootstrap().unwrap();
     assert_eq!(y.matches("UpstreamTlsContext").count(), 2);
-    // Two turbopuffer regions and the bridge's two clusters.
-    assert_eq!(y.matches("http2_protocol_options").count(), 4);
-    assert_eq!(y.matches("request_mirror_policies").count(), 2);
+    // Two turbopuffer regions and the bridge's three clusters.
+    assert_eq!(y.matches("http2_protocol_options").count(), 5);
+    // Each region mirrors large and other bodies to their own cluster.
+    assert_eq!(y.matches("request_mirror_policies").count(), 4);
     assert!(y.contains("socket_address: { address: 127.0.0.1, port_value: 9090 }"));
     // Every TLS cluster verifies the peer: the tenants' keys go to it.
     assert_eq!(y.matches(TRUSTED_CA).count(), 2);
