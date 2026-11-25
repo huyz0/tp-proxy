@@ -7,6 +7,9 @@ record built from a capture stream is the record P09 builds.
 
 One HTTP/2 request on the bridge's mirror cluster per captured request.
 
+The stream starts with `end_stream = false`, even for a bodyless request,
+and only the trailers end it (P13.2).
+
 Request headers, set by the filter:
 
 | Header | Value |
@@ -33,6 +36,9 @@ Response, from the bridge:
 - Headers at once: `200` once the stream has a place in its namespace's
   queue. `503` when the bridge cannot take it (its join is full). `400`
   for invalid identity headers, which the filter treats as a refusal.
+- Then, while it reads the body, response data: each frame an 8-byte
+  little-endian total of the body bytes read so far, at least every
+  64 KiB and once at the end of the body.
 - Then, for a 2xx `x-tpx-status`, the response ends with the trailer
   `x-tpx-ack: spooled` once the record is in the spool, or
   `x-tpx-ack: failed` when it could not be. For any other status the
@@ -45,7 +51,8 @@ Response, from the bridge:
   "capture": {
     "cluster": "tpx_bridge",
     "admit_timeout_ms": 5000,
-    "max_unacked_bytes": 67108864
+    "max_unacked_bytes": 67108864,
+    "stream_window_bytes": 4194304
   }
 }
 ```
@@ -72,6 +79,8 @@ pub trait CaptureStream {
 pub enum CaptureEvent {
     /// Response headers, with their status.
     Headers(u16),
+    /// The bridge has read this many body bytes in all.
+    Read(u64),
     /// The response ended; `ack` is its `x-tpx-ack` trailer, if any.
     Done { ack: Option<Ack> },
     /// The stream was reset or timed out.

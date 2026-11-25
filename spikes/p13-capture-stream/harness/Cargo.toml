@@ -1,0 +1,18 @@
+[package]
+name = "tpx-p13-harness"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+# Standalone spike (P13.2), outside the root workspace and every check.
+[workspace]
+
+[dependencies]
+tpx-p01-harness = { path = "../../p01-envoy/harness" }
+bytes = "1.12.2"
+futures = "0.3.34"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", features = ["http1", "http2", "server", "client"] }
+hyper-util = { version = "0.1.21", features = ["tokio", "server-auto", "client-legacy", "http1", "http2"] }
+tokio = { version = "1.54.1", features = ["full"] }

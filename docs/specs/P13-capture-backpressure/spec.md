@@ -39,8 +39,12 @@ In:
   it holds the response headers until the bridge ends its answer with
   `x-tpx-ack: spooled`. For any other status, it releases the response at
   once and the bridge publishes nothing.
+- **The window.** The bridge reports the bytes it has read as 8-byte
+  little-endian totals in its response body. The filter holds the client's
+  body while more than `stream_window_bytes` (default 4 MiB) is sent and
+  unread.
 - **The budget.** A per-worker count of body bytes sent to the bridge and
-  not yet acknowledged, `max_unacked_bytes` (default 64 MiB). A captured
+  not yet read by it, `max_unacked_bytes` (default 64 MiB). A captured
   request is admitted only if its `content-length` fits. A request with no
   length is charged chunk by chunk, and a request larger than the budget is
   admitted when its worker has nothing else in flight. A request that does
@@ -105,13 +109,24 @@ in the commit that adds its test.
   measured, then they open no capture stream and their latency is
   unchanged.
 
-## Open questions
+## Settled by the spike (P13.2)
 
-- Whether `start_http_stream` in Envoy 1.37 buffers sent data without
-  bound when the bridge is slow, and how much memory a stream costs. The
-  budget bounds bytes either way, but the P13.2 spike measures the
-  constant and sets the margin in P13-AC1.
-- Whether capture added at p50 fits the 200 µs budget with two extra local
-  round trips (the admission headers and the acknowledgement). P13.2
-  measures it; if it does not fit, ADR 0031 raises the budget with the
-  measurement.
+[spikes/p13-capture-stream/FINDINGS.md](../../../spikes/p13-capture-stream/FINDINGS.md):
+
+- The side stream must start with `end_stream = false` and end with the
+  trailers, never with data. While waiting for admission the body is held
+  with a watermark, not buffered (413). While the response is held, its
+  body is held too, or `Continue` releases the headers.
+- Envoy's async stream buffers whatever is sent on it without bound, so a
+  97 MiB write was held whole (108 MiB). A per-stream window fixes it at
+  no cost in throughput (13 MiB): the bridge reports the bytes it has read
+  in its response body, and the filter holds the client's body while more
+  than `stream_window_bytes` (default 4 MiB) is sent and unread. The
+  budget counts unread bytes, so Envoy holds at most the budget plus one
+  window per worker, plus connection buffers.
+- A refused or unreachable bridge gives the client a 503 in under 2 ms,
+  before the upstream sees anything.
+- On the shared 4-vCPU host, capture added 218 to 230 µs at p50 to a
+  1 KiB write: about 35 µs for the admission and the rest for the
+  acknowledgement. That is over the 200 µs budget. P13.8 measures the
+  production path and amends ADR 0031 with the number.

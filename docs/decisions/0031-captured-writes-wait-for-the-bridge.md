@@ -39,8 +39,12 @@ bridge, and the client's answer waits for it.
   trailers. For a 2xx, the response headers wait for the bridge's
   acknowledgement, which it sends once the record is in its spool. Any
   other status is released at once, and the bridge publishes nothing.
+- **Window.** Envoy buffers whatever is sent on a side stream without
+  bound, so a large body would be held whole (P13.2). The bridge reports
+  the bytes it has read in its response body, and the filter holds the
+  client's body while more than `stream_window_bytes` (4 MiB) is unread.
 - **Budget.** Each worker admits captured requests while their
-  unacknowledged body bytes fit `max_unacked_bytes` (64 MiB by default).
+  unread body bytes fit `max_unacked_bytes` (64 MiB by default).
   A request that does not fit waits at its headers, in arrival order. A
   request larger than the budget is admitted alone. The accounting is per
   worker, with no lock or atomic, as the filter's pools are.
@@ -61,8 +65,9 @@ bridge, and the client's answer waits for it.
   `CAPTURE_ADDED_P50_US`. If the measurement in P13 needs more than 200 µs,
   this record is amended with the number and the budget raised.
 - **Envoy's memory is bounded by the budget.** It holds at most
-  `workers × max_unacked_bytes`, plus one body over the budget per worker,
-  plus what P13.2 measures per stream.
+  `workers × (max_unacked_bytes + stream_window_bytes)`, plus connection
+  buffers. In the P13.2 spike, a 97 MiB write to a slow bridge held 13 MiB
+  with the window and 108 MiB without.
 - **The bridge is in the write path.** When it is down, captured writes
   fail with 503 after the admission timeout, and nothing uncaptured is
   applied. A restart within the timeout only slows writes.
