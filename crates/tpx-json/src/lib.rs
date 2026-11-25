@@ -45,7 +45,7 @@ pub use error::ScanError;
 pub use lex::MAX_DEPTH;
 pub use output::{Output, Span, TopLevelKey};
 pub use rules::{KEY_CAP, NoSources, REWRITE_VALUE_CAP, Rules, SourceMap};
-pub use scanner::Scanner;
+pub use scanner::{ScanBuffers, Scanner, wipe, wipe_grown};
 
 #[cfg(test)]
 mod tests;

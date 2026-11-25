@@ -8,14 +8,16 @@
 //! Envoy holds it and what follows under flow control (`Watermark`), and
 //! the scan finishes in `on_scheduled` once the source is resolved.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use tokio::sync::oneshot;
 use tpx_core::{ErrorCode, LogicalNamespace, ResolveRequest, Resolver, Timestamp};
-use tpx_json::{Rules, ScanError, Scanner};
+use tpx_json::{Rules, ScanBuffers, ScanError, Scanner};
 
 use crate::actions::{BodyPart, BodyStatus, EnvoyActions, HeadersStatus, Metric};
 use crate::filter::{Answer, Filter, State};
+use crate::pool::{Pool, Reuse};
 use crate::sources::Sources;
 
 /// A source resolve in flight.
@@ -52,19 +54,50 @@ pub(crate) enum Step {
     Replied,
 }
 
+thread_local! {
+    static FREE_SCANS: RefCell<Vec<ScanBuffers>> = const { RefCell::new(Vec::new()) };
+    static FREE_REBUILT: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+/// Scanner buffers, reused per worker (see [`crate::pool`]). A write's
+/// buffers hold little unless a chunk was rebuilt, so 16 are kept, of at
+/// most 64 KiB each: 1 MiB a thread.
+static SCANS: Pool<ScanBuffers> = Pool::bounded(&FREE_SCANS, 16, 64 << 10);
+/// Rebuilt body events, under the same bounds.
+static REBUILT: Pool<Vec<u8>> = Pool::bounded(&FREE_REBUILT, 16, 64 << 10);
+
+impl Reuse for ScanBuffers {
+    fn held_bytes(&self) -> usize {
+        self.capacity_bytes()
+    }
+    /// [`Scanner::recycle`] has emptied and wiped them already.
+    fn reset(&mut self) {}
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        SCANS.give(self.scanner.recycle());
+    }
+}
+
+/// Zero a rebuilt event, which holds the inserted member and the client's
+/// rows, and give it back. An event only grows while it is built, so every
+/// byte it was given is below its length.
+fn give_rebuilt(mut v: Vec<u8>) {
+    tpx_json::wipe_grown(&mut v);
+    REBUILT.give(v);
+}
+
 impl Body {
     /// The scanner for a request: `insert` is the encryption member when
-    /// the grant has a key, nothing when it has none (ADR 0008).
-    pub(crate) fn new(
-        rules: &Arc<Rules>,
-        insert: Option<Box<[u8]>>,
-        sources: Sources,
-    ) -> Box<Self> {
-        Box::new(Self {
-            scanner: Scanner::with(Arc::clone(rules), insert, sources),
+    /// the grant has a key, nothing when it has none (ADR 0008). Its
+    /// buffers come from the worker's free list.
+    pub(crate) fn new(rules: &Arc<Rules>, insert: Option<&[u8]>, sources: Sources) -> Self {
+        let bufs = SCANS.pop().unwrap_or_default();
+        Self {
+            scanner: Scanner::reusing(Arc::clone(rules), insert, sources, bufs),
             scanned: 0,
             waiting: None,
-        })
+        }
     }
 
     fn code(&mut self, e: &ScanError) -> ErrorCode {
@@ -92,8 +125,9 @@ impl Body {
         let scanner = &mut self.scanner;
         let mut pass = Pass::default();
         a.with_request_body(part, &mut |slices| pass = Pass::run(scanner, slices, skip));
-        if let Some(v) = &pass.rebuilt {
-            a.replace_request_body(part, v);
+        if let Some(v) = pass.rebuilt.take() {
+            a.replace_request_body(part, &v);
+            give_rebuilt(v);
         }
         self.scanned = pass.resume_at.unwrap_or(0);
         pass.result.map_err(|e| self.code(&e))
@@ -136,7 +170,7 @@ impl Pass {
         if scanner.is_suspended() {
             // The held source goes out first, after the bytes already
             // scanned.
-            let mut v = Vec::with_capacity(total + 256);
+            let mut v = REBUILT.take(total + 256);
             copy(&mut v, slices, skip, true);
             match scanner.feed(&[]) {
                 Ok(o) => v.extend_from_slice(o.bytes()),
@@ -163,7 +197,7 @@ impl Pass {
                 Some(v) => v,
                 None if o.is_unchanged() => continue,
                 None => {
-                    let mut v = Vec::with_capacity(total + o.bytes().len());
+                    let mut v = REBUILT.take(total + o.bytes().len());
                     copy(&mut v, slices, pos - s.len() + from, true);
                     pass.rebuilt.insert(v)
                 }
@@ -195,21 +229,23 @@ impl Pass {
 
 impl<R: Resolver + 'static> Filter<R> {
     fn body(&mut self) -> Option<&mut Body> {
-        match &mut self.state {
-            State::Routed(r) => r.body.as_deref_mut(),
+        match self.state {
+            State::Routed(_) => self.body.as_deref_mut(),
             _ => None,
         }
     }
 
     /// Whether a scanned body waits on a source resolve.
     pub(crate) fn waits_on_source(&self) -> bool {
-        matches!(&self.state, State::Routed(r) if r.body.as_ref().is_some_and(|b| b.waiting.is_some()))
+        matches!(self.state, State::Routed(_))
+            && self.body.as_ref().is_some_and(|b| b.waiting.is_some())
     }
 
     /// Answer locally from the body or trailer phase. The reply is the last
     /// call (see `Filter::reply`).
     fn refuse(&mut self, a: &mut impl EnvoyActions, code: ErrorCode) -> BodyStatus {
         self.state = State::Done;
+        self.body = None;
         a.metric(Metric::BodyRefused(code));
         a.send_local_reply(tpx_route::local_reply(code));
         BodyStatus::Stop

@@ -6,7 +6,9 @@
 //! write. A miss makes the scan wait ([`SourceMap::pending`]) while the
 //! filter resolves the source off the worker.
 
+use std::cell::RefCell;
 use tpx_cache::{Cache, CachedGrant, Lookup};
+
 use tpx_core::{
     ErrorCode, LogicalNamespace, LogicalNamespaceRef, PhysicalNamespace, ResolveError, Route,
     TenantId,
@@ -14,12 +16,21 @@ use tpx_core::{
 use tpx_json::SourceMap;
 
 use crate::RequestHeaders;
+use crate::pool::{KEEP, Pool};
+
+thread_local! {
+    static FREE_TENANTS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+/// Tenant copies, reused per worker (see [`crate::pool`]). A tenant id is
+/// at most 256 bytes, so a thread keeps 16 KiB of them at most.
+static TENANTS: Pool<Vec<u8>> = Pool::bounded(&FREE_TENANTS, KEEP, 256);
 
 /// The source map for one scanned request.
 pub(crate) struct Sources {
     cache: Cache,
     pub(crate) headers: RequestHeaders,
-    tenant: TenantId,
+    /// The tenant's id, copied into a reused buffer.
+    tenant: Vec<u8>,
     pub(crate) route: Route,
     /// The grant's `allow_copy_and_branch`.
     allowed: bool,
@@ -36,14 +47,16 @@ impl Sources {
     pub(crate) fn new(
         cache: Cache,
         headers: RequestHeaders,
-        tenant: TenantId,
+        tenant: &TenantId,
         route: Route,
         allowed: bool,
     ) -> Self {
+        let mut copy = TENANTS.take(tenant.as_str().len());
+        copy.extend_from_slice(tenant.as_str().as_bytes());
         Self {
             cache,
             headers,
-            tenant,
+            tenant: copy,
             route,
             allowed,
             answer: None,
@@ -55,7 +68,7 @@ impl Sources {
     /// The physical namespace `grant` gives a source, if it is this
     /// tenant's.
     fn accept(&self, grant: &CachedGrant) -> Result<PhysicalNamespace, ErrorCode> {
-        if grant.tenant() != &self.tenant {
+        if grant.tenant().as_str().as_bytes() != self.tenant.as_slice() {
             return Err(ErrorCode::SourceNotPermitted);
         }
         grant
@@ -84,6 +97,12 @@ impl Sources {
     fn refuse(&mut self, code: ErrorCode) -> Option<PhysicalNamespace> {
         self.refusal = (code != ErrorCode::SourceNotPermitted).then_some(code);
         None
+    }
+}
+
+impl Drop for Sources {
+    fn drop(&mut self) {
+        TENANTS.give(std::mem::take(&mut self.tenant));
     }
 }
 

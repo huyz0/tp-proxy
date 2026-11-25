@@ -35,8 +35,8 @@ thread_local! {
 }
 /// The buffers of dropped copies, reused by the next request on the same
 /// worker (see [`crate::pool`]).
-static BYTES: Pool<u8> = Pool::new(&FREE_BYTES);
-static SPANS: Pool<Span> = Pool::new(&FREE_SPANS);
+static BYTES: Pool<Vec<u8>> = Pool::new(&FREE_BYTES);
+static SPANS: Pool<Vec<Span>> = Pool::new(&FREE_SPANS);
 
 impl Drop for RequestHeaders {
     fn drop(&mut self) {
@@ -48,14 +48,10 @@ impl Drop for RequestHeaders {
 
 /// The copy holds the client's credential: zero it before the buffer is
 /// reused or freed, so neither the next request on this worker nor the
-/// allocator sees it. A copy only appends, so every byte it wrote is below
-/// `len`; `black_box` keeps the writes when the buffer is freed next. One
-/// `memset`, where `zeroize`'s byte-at-a-time volatile writes cost about
-/// 250 instructions a hit.
+/// allocator sees it. A copy only appends, so every byte it was given is
+/// below its length.
 fn scrub(bytes: &mut Vec<u8>) {
-    bytes.fill(0);
-    std::hint::black_box(bytes.as_slice());
-    bytes.clear();
+    tpx_json::wipe_grown(bytes);
     #[cfg(test)]
     SCRUBBED.with(|n| n.set(n.get() + 1));
 }

@@ -117,3 +117,92 @@ The mixed run (32 query clients and captured bulk writes) also matched
 main: query p99 was 53.5 against 51.8 ms with 2 MiB writes, 22.7 against
 24.9 ms with 19 MiB writes, and 12.6 against 14.3 ms with 97 MiB writes.
 `filter_query_hit` went from 10,740 to 10,698 instructions, including the wipe.
+
+## Amendment (P12.12): a write allocates once
+
+A new budget, `WRITE_HIT_ALLOCATIONS = Some(1)`, covers a write on a
+cache hit, from request headers to the body forwarded. It is held by
+`tpx-filter/tests/alloc_write.rs`, which counts writes with the tenant's
+key inserted and without, both whole and in eight body events. Before this
+change, a warm write made 7 allocations, and 14 with the key.
+
+What is now reused, all from the worker's own lists as in P12.11:
+
+- The scanner's buffers. `tpx_json::ScanBuffers` holds them between
+  bodies. `Scanner::reusing` takes them, and `Scanner::recycle` gives them
+  back with every byte of their capacity zeroed (`tpx_json::wipe`). The
+  scanner clears and refills its buffers within one body, so a shorter
+  later event leaves the member, which names the tenant's key, or a held
+  source past the buffer's length. A test checks that each buffer is zeroed
+  over its whole capacity after such a body.
+- The rebuilt body event of a write that gets the encryption member. It is
+  zeroed when it goes back. An event only grows while it is built, so
+  zeroing its length covers every byte it was given (`wipe_grown`). The
+  header copy is wiped the same way.
+- The source map's copy of the tenant id.
+
+The encryption member is built once per worker for each key, context,
+context field and member name:
+- The worker keeps up to 64 members, replacing the oldest first. Their
+  `Rc` counts are plain integers.
+- A request finds its member by a cheap fingerprint (lengths and the
+  key's last eight bytes) and then by comparing the `Kms` itself. So a
+  rotated key, or a reused grant address, never matches the wrong bytes.
+- A member over 4 KiB, from a very large context, is built for each write
+  and not kept.
+- A member is zeroed when it is dropped.
+- The member is copied into the scanner's reused buffer, so the scanner
+  owns nothing it would have to free.
+
+A worker that writes for more than 64 CMEK tenants in rotation builds the
+member each time, and the memo then costs more than it saves. The
+allocation test measures this: 1 allocation per write over 48 tenants, and
+8.6 over 100 tenants, against 14 before this change.
+
+What a thread keeps, at most, replacing P12.11's figure:
+
+| Lists | At most |
+|---|---|
+| Header bytes, header spans and rewritten paths | 1 MiB each |
+| Tenant ids, 64 of 256 bytes | 16 KiB |
+| Scanner buffer sets and rebuilt events, 16 of 64 KiB each | 1 MiB each |
+| Members with their keys | about 512 KiB |
+
+That totals about 5.5 MiB. A larger rebuilt event, from a large body event,
+is freed and not kept.
+
+The one allocation left is the scanner's box. Holding the scanner inline in
+the filter makes every filter about 550 bytes larger, a query's too. That
+cost a query hit about 140 instructions, more than one allocation costs a
+write. So the box stays, and the budget is 1.
+
+Instruction counts, against P12.11:
+
+| Bench | P12.11 | P12.12 |
+|---|---|---|
+| `filter_write_1kib_cmek` | 21,110 | 17,983 |
+| `filter_write_1kib` | 16,840 | 16,589 |
+| `filter_query_hit` | 10,698 | 10,672 |
+
+The same measurement as P12.11 was run: the 2-CPU capacity split, two runs
+each of `main` and of this change, before the review's wipe and memo
+changes, which added about 200 instructions to a CMEK write. Bulk writes
+at saturation:
+
+| Body | Clients | Envoy CPU per write, main | P12.12 | Writes/s, main | P12.12 | p99, main | P12.12 |
+|---|---|---|---|---|---|---|---|
+| 2 KiB | 64 | 118 / 88 us | 92 / 91 us | 16,383 / 21,877 | 21,085 / 21,216 | 7.4 / 6.3 ms | 5.8 / 7.2 ms |
+| 19 KiB | 64 | 135 / 116 us | 121 / 114 us | 14,445 / 16,742 | 16,215 / 17,172 | 8.9 / 9.0 ms | 7.4 / 7.3 ms |
+| 196 KiB | 32 | 360 / 303 us | 315 / 269 us | 4,580 / 5,638 | 5,570 / 3,673 | 14.2 / 11.0 ms | 10.9 / 17.2 ms |
+| 2 MiB | 16 | 2.62 / 2.55 ms | 2.39 / 2.32 ms | 444 / 478 | 511 / 417 | 63 / 60 ms | 53 / 64 ms |
+| 19 MiB | 4 | 23.8 / 22.6 ms | 21.6 / 21.1 ms | 39 / 44 | 45 / 38 | 153 / 190 ms | 131 / 192 ms |
+| 97 MiB | 2 | 114 / 105 ms | 104 / 110 ms | 7 / 9 | 8 / 7 | 473 / 419 ms | 408 / 455 ms |
+
+Throughput and p99 are within the noise of these runs, which moved Envoy
+alone by up to 26% between them. Envoy's CPU per write is lower in both
+runs for every body of 19 KiB or more. Cache-hit queries at 16, 64 and 256
+clients matched `main`, at 20,197, 24,226 and 24,461 requests a second
+against 19,906, 24,717 and 24,013. In the mixed run with captured writes,
+query p99 was 54.8 against 59.0 ms with 2 MiB writes, 25.1 against
+24.8 ms with 19 MiB, and 13.2 against 14.3 ms with 97 MiB. Nothing was
+lost from the capture.

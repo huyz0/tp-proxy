@@ -60,11 +60,11 @@ impl<R: Resolver + 'static> Filter<R> {
             // (ADR 0023).
             a.remove_request_header("accept-encoding");
         }
-        let body = route.scans_body().then(|| {
+        if route.scans_body() {
             // The scanned body may change length (ADR 0010).
             a.remove_request_header("content-length");
-            brain.body(headers, &grant, route)
-        });
+            self.body = Some(brain.body(headers, &grant, route));
+        }
         apply(a, headers, &new_path.0, &grant, c, physical);
         a.clear_route_cache();
         a.metric(Metric::Request {
@@ -76,7 +76,6 @@ impl<R: Resolver + 'static> Filter<R> {
             grant,
             cache,
             buffering: false,
-            body,
         });
         HeadersStatus::Continue
     }
@@ -120,7 +119,7 @@ fn rewrite<'g>(
 thread_local! {
     static FREE_PATHS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
 }
-static PATHS: Pool<u8> = Pool::new(&FREE_PATHS);
+static PATHS: Pool<Vec<u8>> = Pool::new(&FREE_PATHS);
 
 /// The rewritten `:path`, in a buffer from the worker's free list that goes
 /// back to it once the header is set.
