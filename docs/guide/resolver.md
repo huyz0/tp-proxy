@@ -34,6 +34,14 @@ request id for your logs. You answer with:
     [deploy.md](deploy.md)), or as an inline `api_key`.
   - `kms`: provider (`AWS` or `GCP`), key name, and an optional encryption
     context map. Leave it absent and no encryption fields are injected.
+    With it, every write gets the `encryption` member, including a write
+    that branches (`branch_from_namespace`). turbopuffer documents that a
+    branch inherits its source's key and that branching to a different key
+    is not supported; since a branch source must belong to the same tenant,
+    the injected key is the source's own. Whether turbopuffer accepts the
+    member on a branch is not verified (the mock accepts it). Check it on a
+    real CMEK account before relying on branches; see
+    [operations.md](operations.md).
   - `permissions`: the risky routes, all off by default (delete namespace,
     patch metadata, copy and branch, recall, and `allow_pass_through` for
     the operator's `pass_through` paths, which arrive with route
