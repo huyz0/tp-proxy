@@ -18,6 +18,7 @@ One task, one commit, every commit green.
 | P12.12 | Follow-up: a write on a hit allocates once, its scanner state and CMEK member reused per worker | done |
 | P12.13 | Follow-up: operator pass-through paths, forwarded under the tenant grant, never a namespace path (ADR 0030) | done |
 | P12.14 | Follow-up: document CMEK injection on branch writes as unverified against real turbopuffer | done |
+| P12.15 | Follow-up: the capture tier checks schema updates, metadata patches and async copies publish | done |
 
 The spec and test plan land with P12.8, the first commit; each criterion
 is declared with its test, and ADR 0029 lands with P12.1 from its

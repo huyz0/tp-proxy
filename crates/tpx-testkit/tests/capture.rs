@@ -9,6 +9,8 @@
 // Helpers outside test bodies may unwrap too: a failure is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "capture/routes.rs"]
+mod routes;
 mod stack;
 
 use std::time::Instant;
