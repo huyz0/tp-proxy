@@ -22,27 +22,12 @@ use tpx_route::local_reply;
 use crate::actions::{BodyPart, CaptureEvent, CaptureMetric, EnvoyActions, Metric};
 use crate::body::Step;
 use crate::budget::{self, Admit, Place};
-use crate::filter::{
-    CLUSTER_HEADER, Filter, LOGICAL_HEADER, PHYSICAL_HEADER, ROUTE_HEADER, State, TENANT_HEADER,
-};
+use crate::capture_headers::{content_length, copied};
+use crate::filter::{Filter, State};
 use crate::{Ack, HeadersStatus, RequestHeaders};
 
 /// Marks a capture stream for the bridge.
 pub const CAPTURE_HEADER: &str = "x-tpx-capture";
-
-/// The request headers a capture stream carries, as the forwarded request
-/// has them. Never a credential (ADR 0012).
-const COPIED: [&str; 9] = [
-    ":method",
-    ":path",
-    "content-type",
-    "x-request-id",
-    TENANT_HEADER,
-    LOGICAL_HEADER,
-    PHYSICAL_HEADER,
-    CLUSTER_HEADER,
-    ROUTE_HEADER,
-];
 
 /// The first retry's delay; each doubles, up to [`MAX_BACKOFF`].
 const FIRST_BACKOFF: Duration = Duration::from_millis(20);
@@ -66,8 +51,10 @@ pub(crate) struct Capture {
     pub(crate) phase: Phase,
     place: Place,
     limit: u64,
-    /// Charge each chunk as sent: the request had no `content-length`.
+    /// Charge each byte sent past `charged`: the request had no
+    /// `content-length`.
     by_chunk: bool,
+    charged: u64,
     headers: Vec<(&'static str, Vec<u8>)>,
     pub(crate) stream: Option<u64>,
     deadline: Timestamp,
@@ -90,21 +77,6 @@ impl Drop for Capture {
     }
 }
 
-fn copied(a: &impl EnvoyActions, cluster: &str) -> Vec<(&'static str, Vec<u8>)> {
-    let forwarded = a.request_headers();
-    let mut out: Vec<(&'static str, Vec<u8>)> = COPIED
-        .iter()
-        .filter_map(|n| forwarded.get(n).map(|v| (*n, v.to_vec())))
-        .collect();
-    out.push((":authority", cluster.as_bytes().to_vec()));
-    out.push((CAPTURE_HEADER, b"1".to_vec()));
-    out
-}
-
-fn content_length(h: &RequestHeaders) -> Option<u64> {
-    h.get_str("content-length")?.trim().parse().ok()
-}
-
 impl<R: Resolver + 'static> Filter<R> {
     /// Start capturing a routed request whose headers are now as they will
     /// be forwarded; `original` is what the client sent. The headers stay
@@ -124,7 +96,10 @@ impl<R: Resolver + 'static> Filter<R> {
             content_length(original)
         };
         let limit = settings.max_unacked_bytes;
-        let admit = budget::with(|b| b.admit(limit, length.unwrap_or(0), a.resumer()));
+        // Without a length, a window up front: each such stream may hold
+        // that much unread before it is charged by the byte.
+        let charged = length.unwrap_or(settings.stream_window_bytes);
+        let admit = budget::with(|b| b.admit(limit, charged, a.resumer()));
         let (place, phase) = match admit {
             Admit::Now(p) => (p, Phase::Backoff),
             Admit::Queued(p) => {
@@ -137,6 +112,7 @@ impl<R: Resolver + 'static> Filter<R> {
             place,
             limit,
             by_chunk: length.is_none(),
+            charged,
             headers: copied(a, &settings.cluster),
             stream: None,
             deadline: now.saturating_add(settings.admit_timeout),
@@ -316,7 +292,8 @@ impl<R: Resolver + 'static> Filter<R> {
             // turbopuffer applies nothing uncaptured.
             self.capture_unavailable(a);
         }
-        // Otherwise the whole body is upstream: a 2xx yet to come is lost.
+        // Otherwise the body is upstream, or held on a source resolve, which
+        // `pass_held` refuses: a 2xx yet to come is lost.
     }
 
     /// Whether the client's body must be held now: before admission, or
@@ -357,10 +334,11 @@ impl<R: Resolver + 'static> Filter<R> {
         let (Phase::Admitted, Some(s), None) = (cap.phase, cap.stream, cap.status) else {
             return;
         };
-        let n = a.capture_body(s, part);
-        cap.sent += n;
-        if cap.by_chunk {
-            budget::with(|b| b.charge(cap.place, n));
+        cap.sent += a.capture_body(s, part);
+        let over = cap.sent.saturating_sub(cap.charged);
+        if cap.by_chunk && over > 0 {
+            cap.charged += over;
+            budget::with(|b| b.charge(cap.place, over));
         }
     }
 
@@ -372,8 +350,17 @@ impl<R: Resolver + 'static> Filter<R> {
     }
 
     /// Let the held, scanned body go on: to the bridge, then upstream. The
-    /// continue is the last call.
+    /// continue is the last call. If the stream ended while the body was
+    /// held (on a source resolve, say), none of it may go upstream
+    /// uncaptured: 503 instead.
     pub(crate) fn pass_held(&mut self, a: &mut impl EnvoyActions) {
+        let gone = self.capture_mut().is_some_and(|c| {
+            c.phase == Phase::Admitted && c.stream.is_none() && c.status.is_none()
+        });
+        if gone {
+            self.capture_unavailable(a);
+            return;
+        }
         self.capture_send(a, BodyPart::Buffered);
         a.continue_decoding();
     }

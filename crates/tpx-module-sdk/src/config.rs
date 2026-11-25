@@ -320,6 +320,11 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
         stream: u64,
         _reason: abi::envoy_dynamic_module_type_http_stream_reset_reason,
     ) {
+        // Inline, inside the module's own start or reset: the outer call
+        // still holds this filter (see `stream`).
+        if crate::stream::swallow_reset() {
+            return;
+        }
         self.ack = None;
         self.capture(envoy, stream, CaptureEvent::Reset);
     }

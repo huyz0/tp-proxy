@@ -87,6 +87,14 @@ async fn next(body: &mut MirrorBody) -> Next {
     Next::Ack(t.get(ACK).map(|v| v.to_str().unwrap().to_owned()))
 }
 
+/// The filter's window can never be under a report's step, or it would
+/// wait for a report this side never sends.
+#[test]
+fn the_filter_agrees_on_the_header_and_the_report_step() {
+    assert_eq!(CAPTURE, tpx_filter::CAPTURE_HEADER);
+    assert_eq!(REPORT_EVERY as u64, tpx_filter::MIN_STREAM_WINDOW);
+}
+
 #[test]
 fn only_a_one_marks_a_capture_stream() {
     let mut h = HeaderMap::new();
@@ -183,6 +191,33 @@ async fn reads_are_reported_at_least_every_64_kib_and_at_the_end() {
         ),
         1
     );
+}
+
+/// A stream reset while the join was slow to answer leaves no entry to
+/// block its namespace: the join hears it is gone.
+#[tokio::test]
+async fn a_stream_dropped_before_reading_its_answer_tells_the_join() {
+    let (m, mut rx) = mirrors(1 << 20, Duration::from_secs(5));
+    let (_body_tx, req) = stream();
+    let answer = m.handle(req);
+    started(&mut rx, Some(MirrorId::for_test(9))).await;
+    drop(answer);
+    match rx.recv().await {
+        Some(Event::Aborted { id, reason }) => {
+            assert_eq!(
+                (id, reason),
+                (MirrorId::for_test(9), DropReason::MirrorIncomplete)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Dropped before the join answered: its send fails, as the join sees.
+    let (_body_tx, req) = stream();
+    drop(m.handle(req));
+    match rx.recv().await {
+        Some(Event::Started { reply, .. }) => assert!(reply.send(None).is_err()),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[tokio::test]

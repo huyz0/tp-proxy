@@ -43,10 +43,11 @@ In:
   little-endian totals in its response body. The filter holds the client's
   body while more than `stream_window_bytes` (default 4 MiB) is sent and
   unread.
-- **The budget.** A per-worker count of body bytes sent to the bridge and
-  not yet read by it, `max_unacked_bytes` (default 64 MiB). A captured
-  request is admitted only if its `content-length` fits. A request with no
-  length is charged chunk by chunk, and a request larger than the budget is
+- **The budget.** A per-worker count of the body bytes of captured
+  requests whose streams have not ended, `max_unacked_bytes` (default
+  64 MiB). A captured request is admitted only if its `content-length`
+  fits. A request with no length is charged one window at admission and
+  each byte it sends past that, and a request larger than the budget is
   admitted when its worker has nothing else in flight. A request that does
   not fit waits at its headers, first come first served per worker. The
   wait counts towards `admit_timeout_ms`.
@@ -68,9 +69,10 @@ In:
 Out:
 
 - ext_proc capture, which P09 left out.
-- Durability level 2 (an fsync or Kafka acknowledgement before the
-  answer). The acknowledgement means "in the spool", as level 1's records
-  were (ADR 0028).
+- A Kafka acknowledgement before the answer. The client's 2xx waits for
+  `spooled`: the record is in the spool and the spool has fsynced its
+  batch (`fdatasync` per append, as in P09). That is ADR 0028's level 2,
+  which ADR 0031 delivers for every captured write.
 - Ordering across concurrent writes to one namespace, which was never
   defined. Sequential writes are ordered because the client waits for each
   answer.
@@ -121,9 +123,10 @@ in the commit that adds its test.
   97 MiB write was held whole (108 MiB). A per-stream window fixes it at
   no cost in throughput (13 MiB): the bridge reports the bytes it has read
   in its response body, and the filter holds the client's body while more
-  than `stream_window_bytes` (default 4 MiB) is sent and unread. The
-  budget counts unread bytes, so Envoy holds at most the budget plus one
-  window per worker, plus connection buffers.
+  than `stream_window_bytes` (default 4 MiB) is sent and unread. Each
+  stream holds at most its charge unread, so Envoy holds at most the
+  budget plus one window per worker (the oversized request admitted
+  alone), plus connection buffers.
 - A refused or unreachable bridge gives the client a 503 in under 2 ms,
   before the upstream sees anything.
 - On the shared 4-vCPU host, capture added 218 to 230 µs at p50 to a

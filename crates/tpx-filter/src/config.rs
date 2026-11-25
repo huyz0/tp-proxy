@@ -46,6 +46,10 @@ pub struct FilterConfig {
     pub capture: Option<CaptureConfig>,
 }
 
+/// The smallest `stream_window_bytes`: the bridge reports reads every 64 KiB
+/// (`tpx_bridge::capture::REPORT_EVERY`), so a smaller window would stall.
+pub const MIN_STREAM_WINDOW: u64 = 64 << 10;
+
 /// The `capture` block: where captured writes go, and how long and how
 /// much they may wait for the bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -191,10 +195,10 @@ impl FilterConfig {
             && (c.cluster.is_empty()
                 || c.admit_timeout_ms == 0
                 || c.max_unacked_bytes == 0
-                || c.stream_window_bytes == 0)
+                || c.stream_window_bytes < MIN_STREAM_WINDOW)
         {
             return Err(ConfigError::Invalid(
-                "capture needs a cluster and every limit above 0",
+                "capture needs a cluster, limits above 0 and a 64 KiB window or more",
             ));
         }
         config.pass_through_table()?;
@@ -367,7 +371,8 @@ mod tests {
             (br#"{"capture":{"cluster":""}}"#, "capture needs"),
             (br#"{"capture":{"admit_timeout_ms":0}}"#, "capture needs"),
             (br#"{"capture":{"max_unacked_bytes":0}}"#, "capture needs"),
-            (br#"{"capture":{"stream_window_bytes":0}}"#, "capture needs"),
+            // Under a report's step, 0 included.
+            (br#"{"capture":{"stream_window_bytes":65535}}"#, "capture"),
             (br#"{"capture":{"window":1}}"#, "unknown field"),
             (
                 br#"{"pass_through":[{"method":"GET","path":"/v1/namespaces/*"}]}"#,

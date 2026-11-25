@@ -2,7 +2,7 @@
 
 Status: Accepted
 Date: 2026-11-25
-Plan task: P13.1 in [P13](../plan/phases/P13-capture-backpressure.md). Supersedes the mirror half of [ADR 0011](0011-capture-uses-mirroring-and-an-outcome-join.md); the bridge, its spool, the record and the claim check stay.
+Plan task: P13.1 in [P13](../plan/phases/P13-capture-backpressure.md). Supersedes the mirror half of [ADR 0011](0011-capture-uses-mirroring-and-an-outcome-join.md); the bridge, its spool, the record and the claim check stay. Delivers [ADR 0028](0028-durability-level-2-and-record-encryption-wait.md)'s level 2 for every captured write: `spooled` means the record is in the spool and fsynced with its batch.
 
 ## Context
 
@@ -43,14 +43,16 @@ bridge, and the client's answer waits for it.
   bound, so a large body would be held whole (P13.2). The bridge reports
   the bytes it has read in its response body, and the filter holds the
   client's body while more than `stream_window_bytes` (4 MiB) is unread.
-- **Budget.** Each worker admits captured requests while their
-  unread body bytes fit `max_unacked_bytes` (64 MiB by default).
+- **Budget.** Each worker admits captured requests while the body bytes
+  of those not yet acknowledged fit `max_unacked_bytes` (64 MiB by
+  default): the `content-length`, or for a request without one, a window
+  up front and each byte sent past it.
   A request that does not fit waits at its headers, in arrival order. A
   request larger than the budget is admitted alone. The accounting is per
   worker, with no lock or atomic, as the filter's pools are.
 - **Bridge.** A capture stream is answered at once with headers, read as
   a mirror was, and joined with the outcome in its own trailers. The
-  access-log join goes once nothing uses it.
+  access-log join and the plain mirror are gone (P13.9).
 
 - **The SDK glue's one `unsafe`.** The SDK marks its side-stream calls
   (`send_http_stream_data`, `send_http_stream_trailers`,
@@ -59,7 +61,15 @@ bridge, and the client's answer waits for it.
   it does not hold, so a stale handle is harmless. `tpx-module-sdk` turns
   `unsafe_code` from forbid to deny, and `src/stream.rs` alone allows it,
   wrapping the three calls (docs/standards/rust.md asks for an ADR for that
-  exception: this is it).
+  exception: this is it). The larger hazard is re-entrancy, not the handle:
+  Envoy runs a stream's reset callback inline, inside `reset_http_stream`
+  and inside a `start_http_stream` that fails as it starts, so the SDK
+  calls the filter again while the outer call still holds it. The module
+  marks its own starts and resets in a per-worker flag, and the inner
+  reset callback returns before touching the filter; a start that was
+  reset inline counts as refused and is retried. The SDK still forms a
+  second `&mut` to the filter for that inner call, which only an SDK
+  change can remove; the module makes it touch nothing.
 
 ## Consequences
 

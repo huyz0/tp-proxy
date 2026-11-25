@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use tpx_core::{LogicalNamespace, PhysicalNamespace, Region, Route, TenantId};
 
 use crate::acks::Acks;
+use crate::capture::Answer;
 use crate::claim::{ClaimStore, Upload};
 use crate::join::{DropReason, MirrorHead, MirrorId, Payload};
 use crate::metrics::Metrics;
@@ -158,17 +159,13 @@ impl Mirrors {
         let this = self.clone();
         async move {
             match started {
-                Ok((rx, at)) => this.capture(rx, at, req.into_body()).await,
+                Ok((answer, at)) => this.capture(answer, at, req.into_body()).await,
                 Err(status) => reply(status),
             }
         }
     }
 
-    fn begin(
-        &self,
-        method: &str,
-        headers: &HeaderMap,
-    ) -> Result<(oneshot::Receiver<Option<MirrorId>>, StoreAt), StatusCode> {
+    fn begin(&self, method: &str, headers: &HeaderMap) -> Result<(Answer, StoreAt), StatusCode> {
         let Ok(head) = head(method, headers) else {
             self.metrics
                 .inc("tpx_bridge_dropped_total", &[("reason", "invalid_mirror")]);
@@ -181,7 +178,13 @@ impl Mirrors {
             route: head.route,
         };
         match self.events.try_send(Event::Started { head, reply: tx }) {
-            Ok(()) => Ok((rx, at)),
+            Ok(()) => Ok((
+                Answer {
+                    rx: Some(rx),
+                    events: self.events.clone(),
+                },
+                at,
+            )),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics
                     .inc("tpx_bridge_dropped_total", &[("reason", "overflow")]);

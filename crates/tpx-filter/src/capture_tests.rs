@@ -262,11 +262,13 @@ async fn p13_ac3_a_stopped_bridge_refuses_writes_before_turbopuffer() {
     let rig = capture_rig(1 << 20);
     let (mut a, mut f) = admitting(&rig, 2).await;
     a.body(&mut f, &[b"{}"], true);
-    // Refused, then reset: each retried after a growing backoff.
+    // Refused: reset and retried after a backoff. The module swallows the
+    // reset's own callback; a late event for the old stream is ignored.
     f.on_capture(&mut a, 1, CaptureEvent::Headers(503));
     assert_eq!(a.capture.resets, [1]);
     assert_eq!(a.capture.open, None);
     f.on_capture(&mut a, 1, CaptureEvent::Reset);
+    assert_eq!(rig.spawner.timers().len(), 2, "no second retry");
     assert_eq!(rig.spawner.timers()[1..], [Duration::from_millis(20)]);
     // An early wake does nothing.
     rig.clock.advance(Duration::from_millis(10));

@@ -193,3 +193,62 @@ async fn a_refusal_after_the_deadline_is_answered_at_once() {
     assert_eq!(replied(&a), Some(503));
     assert_eq!(captures(&a), [CaptureMetric::Unavailable]);
 }
+
+fn chunked(n: &str) -> FakeActions {
+    FakeActions::request(
+        "POST",
+        "/v2/namespaces/orders",
+        &[("x-tenant", "nokms-acme"), ("x-request-id", n)],
+    )
+}
+
+/// Requests without a length are charged a window as they are admitted,
+/// so any number arriving together cannot all be let in at a charge of 0.
+#[tokio::test]
+async fn chunked_writes_are_charged_a_window_before_they_send() {
+    let rig = capture_rig(2 * super::tests::WINDOW);
+    warm(&rig, "nokms-acme").await;
+    let mut reqs: Vec<_> = ["a", "b", "c"]
+        .map(|n| (chunked(n), rig.brain.filter()))
+        .into_iter()
+        .collect();
+    for (acts, filter) in &mut reqs {
+        filter.on_request_headers(acts, false);
+    }
+    let queued: Vec<_> = reqs.iter().map(|(acts, _)| captures(acts)).collect();
+    assert_eq!(
+        queued,
+        [vec![], vec![], vec![CaptureMetric::Queued]],
+        "two windows fill it"
+    );
+    assert_eq!(crate::budget::with(|b| b.used()), 16);
+    // Past its window, a body is charged by the byte.
+    let (acts, filter) = &mut reqs[0];
+    filter.on_capture(acts, 1, CaptureEvent::Headers(200));
+    acts.body(filter, &[b"{\"k\":\"0123\"}"], false);
+    assert_eq!(crate::budget::with(|b| b.used()), 16 + 4);
+}
+
+/// Reviewed in P13: a stream that ends while the body waits on a source
+/// resolve gets none of the body upstream.
+#[tokio::test]
+async fn a_stream_lost_during_a_source_resolve_sends_nothing_upstream() {
+    let rig = capture_rig(1 << 20);
+    let (mut a, mut f) = admitting(&rig, 64).await;
+    let copy = br#"{"copy_from_namespace":"other","upsert_rows":[]}"#;
+    assert_eq!(a.body(&mut f, &[copy], true), BodyStatus::Watermark);
+    // Admitted: the scan suspends on the source, the headers stay stopped.
+    f.on_capture(&mut a, 1, CaptureEvent::Headers(200));
+    assert_eq!(a.continued, 0);
+    f.on_capture(&mut a, 1, CaptureEvent::Reset);
+    assert_eq!(replied(&a), None, "not yet: the body is held");
+    rig.spawner.run().await;
+    f.on_scheduled(&mut a);
+    assert_eq!(replied(&a), Some(503));
+    assert_eq!(a.continued, 0);
+    assert!(a.forwarded.is_empty(), "turbopuffer saw nothing");
+    assert_eq!(
+        captures(&a),
+        [CaptureMetric::Admitted, CaptureMetric::Unavailable]
+    );
+}

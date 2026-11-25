@@ -34,5 +34,6 @@
 
 ## Not tested
 
-- Durability across a host crash after `spooled`: level 1 spools without
-  an fsync per record (ADR 0028), and that is unchanged.
+- Durability across a host crash after `spooled`: the spool fsyncs each
+  batch before its streams are acknowledged, but no tier crashes a host.
+  P09-AC5 covers a killed bridge.

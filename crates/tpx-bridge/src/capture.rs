@@ -59,7 +59,7 @@ impl Mirrors {
     /// else 200 at once and the body read behind it.
     pub(crate) async fn capture<B>(
         self,
-        rx: oneshot::Receiver<Option<MirrorId>>,
+        mut answer: Answer,
         at: StoreAt,
         body: B,
     ) -> Response<MirrorBody>
@@ -67,7 +67,7 @@ impl Mirrors {
         B: Body<Data = Bytes> + Unpin + Send + 'static,
         B::Error: Send,
     {
-        let Ok(Some(id)) = rx.await else {
+        let Some(id) = answer.recv().await else {
             return reply(StatusCode::SERVICE_UNAVAILABLE);
         };
         self.metrics.inc("tpx_bridge_capture_streams_total", &[]);
@@ -135,6 +135,40 @@ impl Mirrors {
         self.metrics
             .inc("tpx_bridge_capture_acks_total", &[("ack", a.as_str())]);
         let _ = tx.send(ack(a)).await;
+    }
+}
+
+/// The join's answer to a stream's `Started`. Dropped before it is read
+/// (the stream reset while the join was slow), it tells the join the
+/// stream is gone, so its entry never blocks the namespace.
+pub(crate) struct Answer {
+    pub(crate) rx: Option<oneshot::Receiver<Option<MirrorId>>>,
+    pub(crate) events: mpsc::Sender<Event>,
+}
+
+impl Answer {
+    async fn recv(&mut self) -> Option<MirrorId> {
+        let id = match self.rx.as_mut() {
+            Some(rx) => rx.await.ok().flatten(),
+            None => None,
+        };
+        self.rx = None;
+        id
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        let Some(mut rx) = self.rx.take() else { return };
+        // Closed first: an answer not yet sent fails at the join, which
+        // gives the entry up; one already sent is given up here.
+        rx.close();
+        if let Ok(Some(id)) = rx.try_recv() {
+            drop(Pending {
+                id: Some(id),
+                events: self.events.clone(),
+            });
+        }
     }
 }
 

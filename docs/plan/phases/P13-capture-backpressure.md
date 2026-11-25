@@ -47,6 +47,7 @@ dropped captures:
 | P13.7 | e2e: the capture tier on the new path, backpressure, refusal and restart |
 | P13.8 | Measure AC1 and AC8, ADR 0031 amended with the numbers |
 | P13.9 | The access-log join and the mirror receiver removed, docs |
+| P13.10 | Review fixes before the pull request |
 
 ## Acceptance criteria
 

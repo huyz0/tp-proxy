@@ -47,14 +47,17 @@ const CAPTURE_STREAM_TIMEOUT_MS: u64 = 3_600_000;
 impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
     fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> Option<u64> {
         // Never ended here: the outcome trailers end it (P13.2).
-        let (res, stream) = self.envoy.start_http_stream(
-            cluster,
-            headers.to_vec(),
-            None,
-            false,
-            CAPTURE_STREAM_TIMEOUT_MS,
-        );
-        (res == abi::envoy_dynamic_module_type_http_callout_init_result::Success).then_some(stream)
+        crate::stream::start(|| {
+            let (res, stream) = self.envoy.start_http_stream(
+                cluster,
+                headers.to_vec(),
+                None,
+                false,
+                CAPTURE_STREAM_TIMEOUT_MS,
+            );
+            (res == abi::envoy_dynamic_module_type_http_callout_init_result::Success)
+                .then_some(stream)
+        })
     }
 
     fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64 {
