@@ -19,8 +19,11 @@ use crate::lex::{Scalar, Stack, decode_key, is_ws, skip_string};
 use crate::output::{KeyRecord, Output, Span};
 use crate::rules::{KEY_CAP, NoSources, REWRITE_VALUE_CAP, Rules, SourceMap};
 
+mod buffers;
 mod held;
 mod values;
+
+pub use buffers::{ScanBuffers, wipe, wipe_grown};
 
 /// Where the scanner is in the top-level object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +59,8 @@ enum State {
 /// value being rewritten.
 pub struct Scanner<M = NoSources> {
     rules: Arc<Rules>,
-    insert: Option<Box<[u8]>>,
+    /// The member still to insert; empty once it went in.
+    insert: Vec<u8>,
     map: M,
     state: State,
     stack: Stack,
@@ -88,7 +92,7 @@ impl<M> fmt::Debug for Scanner<M> {
             .field("state", &self.state)
             .field("depth", &self.stack.depth())
             .field("offset", &self.offset)
-            .field("inserting", &self.insert.is_some())
+            .field("inserting", &!self.insert.is_empty())
             .field("holding", &self.held.len())
             .field("failed", &self.failed)
             .field("suspended", &self.suspended)
@@ -112,28 +116,11 @@ impl<M: SourceMap> Scanner<M> {
     /// empty. It goes in before the first token after the opening brace. An
     /// empty `insert` inserts nothing.
     pub fn with(rules: Arc<Rules>, insert: Option<Box<[u8]>>, map: M) -> Self {
-        Self {
-            rules,
-            insert: insert.filter(|i| !i.is_empty()),
-            map,
-            state: State::Start,
-            stack: Stack::new(),
-            offset: 0,
-            mark: 0,
-            key_raw: Vec::new(),
-            key: String::new(),
-            rewriting: false,
-            holding: false,
-            held: Vec::new(),
-            value_start: 0,
-            out: Vec::new(),
-            scratch: Vec::new(),
-            names: String::new(),
-            keys: Vec::new(),
-            failed: None,
-            suspended: false,
-            stop: None,
-        }
+        let bufs = ScanBuffers {
+            insert: insert.map(Vec::from).unwrap_or_default(),
+            ..ScanBuffers::default()
+        };
+        Self::from_buffers(rules, map, bufs)
     }
 
     /// The source map, to hand it an answer while the scan is suspended.
@@ -258,8 +245,9 @@ impl<M: SourceMap> Scanner<M> {
             (State::Start, b'{') => State::Open,
             (State::Start, _) => return Err(self.invalid(i, "body is not a JSON object")),
             (State::Open, _) => {
-                if let Some(ins) = self.insert.take() {
-                    emit.insert(chunk, &mut self.out, i, &ins);
+                if !self.insert.is_empty() {
+                    emit.insert(chunk, &mut self.out, i, &self.insert);
+                    buffers::wipe(&mut self.insert);
                     if b != b'}' {
                         emit.insert(chunk, &mut self.out, i, b",");
                     }

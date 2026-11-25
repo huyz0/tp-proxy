@@ -121,7 +121,7 @@ impl<R: Resolver + 'static> Brain<R> {
         let sources = Sources::new(
             self.cache.clone(),
             headers.clone(),
-            grant.tenant().clone(),
+            grant.tenant(),
             route,
             g.permissions.allow_copy_and_branch,
         );
@@ -130,11 +130,14 @@ impl<R: Resolver + 'static> Brain<R> {
         } else {
             (&self.write_rules, crate::encryption::WRITE_MEMBER)
         };
-        let insert = g
-            .kms
-            .as_ref()
-            .map(|k| crate::encryption::member_named(member, k, &self.settings.context_field));
-        Body::new(rules, insert, sources)
+        match &g.kms {
+            Some(k) => {
+                crate::encryption::with_member(member, k, &self.settings.context_field, |m| {
+                    Box::new(Body::new(rules, Some(m), sources))
+                })
+            }
+            None => Box::new(Body::new(rules, None, sources)),
+        }
     }
 
     /// A filter for one new stream.
@@ -143,6 +146,7 @@ impl<R: Resolver + 'static> Brain<R> {
         Filter {
             brain: Arc::clone(self),
             state: State::Start,
+            body: None,
             ended: false,
         }
     }
@@ -153,8 +157,6 @@ pub(crate) struct Routed {
     pub(crate) grant: Arc<CachedGrant>,
     pub(crate) cache: CacheResult,
     pub(crate) buffering: bool,
-    /// The scanner, on a scanned route.
-    pub(crate) body: Option<Box<Body>>,
 }
 
 pub(crate) enum State {
@@ -172,6 +174,9 @@ pub(crate) enum State {
 pub struct Filter<R> {
     pub(crate) brain: Arc<Brain<R>>,
     pub(crate) state: State,
+    /// A scanned route's scanner, boxed: inline, it costs every query hit
+    /// more than the box costs a write (ADR 0025, P12.12).
+    pub(crate) body: Option<Box<Body>>,
     /// The client has sent the whole request: end of stream or trailers.
     pub(crate) ended: bool,
 }
@@ -269,6 +274,7 @@ impl<R: Resolver + 'static> Filter<R> {
         code: ErrorCode,
     ) -> HeadersStatus {
         self.state = State::Done;
+        self.body = None;
         a.metric(Metric::Request {
             route,
             outcome: Outcome::Replied(code),

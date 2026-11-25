@@ -56,6 +56,13 @@ pub const QUERY_HIT_INSTRUCTIONS: Option<u64> = Some(11_800);
 /// whose own constant a test here keeps equal. Set in P07, lowered to 0 in
 /// P12.11 (ADR 0025).
 pub const QUERY_HIT_ALLOCATIONS: Option<u64> = Some(0);
+/// Heap allocations for a write on a cache hit, headers to the body
+/// forwarded, with the tenant's key inserted and without, whole or in eight
+/// events, on a warm worker: the scanner's box, which held inline cost a
+/// query hit more than it saves a write. Held by
+/// `tpx-filter/tests/alloc_write.rs`, whose own constant a test here keeps
+/// equal. Set in P12.12 (ADR 0025).
+pub const WRITE_HIT_ALLOCATIONS: Option<u64> = Some(1);
 /// Write scan instructions per KiB of number-heavy rows, the steady state of a
 /// large write (`scan_vectors_per_kib`). Set in P04 (ADR 0022).
 pub const WRITE_SCAN_INSTRUCTIONS_PER_KIB: Option<u64> = Some(4_600);
@@ -107,6 +114,7 @@ pub fn table() -> Vec<(&'static str, String)> {
         ("soak memory growth (%)", SOAK_MEMORY_GROWTH_PCT.to_string()),
         ("query hit instructions", opt(QUERY_HIT_INSTRUCTIONS)),
         ("query hit allocations", opt(QUERY_HIT_ALLOCATIONS)),
+        ("write hit allocations", opt(WRITE_HIT_ALLOCATIONS)),
         (
             "write scan instructions per KiB",
             opt(WRITE_SCAN_INSTRUCTIONS_PER_KIB),
@@ -202,5 +210,17 @@ mod tests {
             QUERY_HIT_ALLOCATIONS.unwrap()
         );
         assert!(text.contains(&want), "tests/alloc.rs lacks `{want}`");
+    }
+
+    /// The same for the write allocation test.
+    #[test]
+    fn the_write_allocation_test_holds_the_write_hit_budget() {
+        let root = crate::proc::workspace_root();
+        let text = read(&root.join("crates/tpx-filter/tests/alloc_write.rs")).unwrap();
+        let want = format!(
+            "const WRITE_HIT_ALLOCATIONS: usize = {};",
+            WRITE_HIT_ALLOCATIONS.unwrap()
+        );
+        assert!(text.contains(&want), "tests/alloc_write.rs lacks `{want}`");
     }
 }

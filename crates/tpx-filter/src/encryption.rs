@@ -6,6 +6,9 @@
 //! escaped by `serde_json` and the context is written in key order, so one
 //! grant always gives the same bytes and captures replay exactly.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use tpx_core::Kms;
 
 /// The member to insert into a write body for `kms`, without a trailing
@@ -55,6 +58,107 @@ pub fn member_named(name: &str, kms: &Kms, context_field: &str) -> Box<[u8]> {
     }
     out.push(b'}');
     out.into_boxed_slice()
+}
+
+/// Members built on this thread, by what they are built from. A grant's
+/// member is the same bytes on every write, so a worker builds it once and
+/// reuses it while the grant's key and context stay the same. Comparing
+/// the `Kms` itself, not the grant's address, keeps a reused address or a
+/// rotated key from ever matching the wrong member.
+struct Built {
+    /// [`fingerprint`] of what it is built from, checked before the rest.
+    hash: u64,
+    name: &'static str,
+    field: Box<str>,
+    kms: Kms,
+    member: Rc<[u8]>,
+}
+
+/// The member carries the tenant's key name: zero it when it goes.
+impl Drop for Built {
+    fn drop(&mut self) {
+        if let Some(m) = Rc::get_mut(&mut self.member) {
+            m.fill(0);
+            std::hint::black_box(&*m);
+        }
+    }
+}
+
+/// Members kept per thread; past this the oldest goes, so a worker that
+/// writes for more CMEK tenants than this in rotation builds each time,
+/// as before the memo.
+const BUILT_KEPT: usize = 64;
+
+/// A member larger than this, from a very large context, is built for each
+/// write and not kept, so the memo holds at most about 512 KiB.
+const BUILT_MAX_BYTES: usize = 4 << 10;
+
+thread_local! {
+    static BUILT: RefCell<(Vec<Built>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+}
+
+/// A cheap prefilter over what a member is built from: the lengths, and
+/// the last eight bytes of the key name, where key ids differ. A match is
+/// then checked in full, so a collision costs only that check.
+fn fingerprint(name: &str, kms: &Kms, context_field: &str) -> u64 {
+    let key = kms.key_name().as_bytes();
+    let mut tail = [0_u8; 8];
+    let n = key.len().min(8);
+    tail[..n].copy_from_slice(&key[key.len() - n..]);
+    let lens = (key.len() as u64) << 48
+        ^ (kms.encryption_context().len() as u64) << 40
+        ^ (context_field.len() as u64) << 32
+        ^ name.len() as u64;
+    u64::from_le_bytes(tail) ^ lens.rotate_left(17)
+}
+
+/// Call `f` with [`member_named`]'s bytes, built once per worker for each
+/// `name`, `kms` and `context_field`. No lock and no atomic: the list is the
+/// thread's own, and its `Rc` counts are plain integers.
+pub(crate) fn with_member<T>(
+    name: &'static str,
+    kms: &Kms,
+    context_field: &str,
+    f: impl FnOnce(&[u8]) -> T,
+) -> T {
+    let hash = fingerprint(name, kms, context_field);
+    let kept = BUILT
+        .try_with(|b| {
+            let mut b = b.try_borrow_mut().ok()?;
+            let (list, next) = &mut *b;
+            if let Some(e) = list.iter().find(|e| {
+                e.hash == hash && e.name == name && *e.field == *context_field && e.kms == *kms
+            }) {
+                return Some(Rc::clone(&e.member));
+            }
+            let member = member_named(name, kms, context_field);
+            if member.len() > BUILT_MAX_BYTES {
+                return None;
+            }
+            let e = Built {
+                hash,
+                name,
+                field: context_field.into(),
+                kms: kms.clone(),
+                member: member.into(),
+            };
+            let member = Rc::clone(&e.member);
+            if list.len() < BUILT_KEPT {
+                list.push(e);
+            } else if let Some(slot) = list.get_mut(*next % BUILT_KEPT) {
+                *slot = e;
+                *next = (*next + 1) % BUILT_KEPT;
+            }
+            Some(member)
+        })
+        .ok()
+        .flatten();
+    match kept {
+        Some(m) => f(&m),
+        // The thread is ending, the list is in use, or the member is too
+        // large to keep: build it here.
+        None => f(&member_named(name, kms, context_field)),
+    }
 }
 
 fn string(out: &mut Vec<u8>, s: &str) {
@@ -120,6 +224,77 @@ mod tests {
                    "ctx": {"q\"": "\\\u{1}é"}}})
         );
         assert_eq!(member(&k, "ctx"), m, "deterministic");
+    }
+
+    fn kept() -> usize {
+        BUILT.with_borrow(|(list, _)| list.len())
+    }
+
+    #[test]
+    fn a_kept_member_is_the_built_bytes_and_a_changed_key_never_matches() {
+        let k = kms("arn:aws:kms:k1", &[("tenant", "acme")]);
+        let built = member_named(WRITE_MEMBER, &k, "encryption_context");
+        let first = with_member(WRITE_MEMBER, &k, "encryption_context", <[u8]>::to_vec);
+        assert_eq!(first, &built[..]);
+        let n = kept();
+        let again = with_member(WRITE_MEMBER, &k, "encryption_context", <[u8]>::to_vec);
+        assert_eq!((again, kept()), (first.clone(), n), "built once");
+        // The same key with another context, field or member name, and a
+        // rotated key, each get their own bytes.
+        for (name, k2, field) in [
+            (
+                WRITE_MEMBER,
+                kms("arn:aws:kms:k1", &[("tenant", "other")]),
+                "encryption_context",
+            ),
+            (
+                WRITE_MEMBER,
+                kms("arn:aws:kms:k1", &[("tenant", "acme")]),
+                "ctx",
+            ),
+            (
+                ASYNC_COPY_MEMBER,
+                kms("arn:aws:kms:k1", &[("tenant", "acme")]),
+                "encryption_context",
+            ),
+            (
+                WRITE_MEMBER,
+                kms("arn:aws:kms:k2", &[("tenant", "acme")]),
+                "encryption_context",
+            ),
+        ] {
+            let got = with_member(name, &k2, field, <[u8]>::to_vec);
+            assert_eq!(got, &member_named(name, &k2, field)[..]);
+            assert_ne!(got, first);
+        }
+    }
+
+    #[test]
+    fn the_kept_members_are_bounded() {
+        for i in 0..BUILT_KEPT * 2 {
+            let k = kms(&format!("key-{i}"), &[]);
+            let got = with_member(WRITE_MEMBER, &k, "c", <[u8]>::to_vec);
+            assert_eq!(got, &member_named(WRITE_MEMBER, &k, "c")[..]);
+            assert!(kept() <= BUILT_KEPT);
+        }
+        assert_eq!(kept(), BUILT_KEPT);
+    }
+
+    #[test]
+    fn a_member_too_large_to_keep_is_built_and_not_kept() {
+        let big = "v".repeat(BUILT_MAX_BYTES);
+        let k = kms("k-big", &[("ctx", &big)]);
+        let n = kept();
+        let got = with_member(WRITE_MEMBER, &k, "c", <[u8]>::to_vec);
+        assert_eq!(got, &member_named(WRITE_MEMBER, &k, "c")[..]);
+        assert_eq!(kept(), n);
+    }
+
+    #[test]
+    fn a_member_asked_for_while_the_list_is_in_use_is_built_anyway() {
+        let k = kms("k", &[]);
+        let got = BUILT.with_borrow_mut(|_| with_member(WRITE_MEMBER, &k, "c", <[u8]>::to_vec));
+        assert_eq!(got, &member_named(WRITE_MEMBER, &k, "c")[..]);
     }
 
     #[test]
