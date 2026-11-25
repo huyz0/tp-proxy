@@ -73,12 +73,13 @@ impl Bridge {
                 config.limits(),
                 shared.clone(),
                 records,
+                claims.clone(),
             )),
             tokio::spawn(run_builder(
                 records_rx,
                 shared.clone(),
                 config.inline_cap_bytes,
-                claims,
+                claims.clone(),
             )),
             tokio::spawn(run_sender(producer, shared.clone())),
         ];
@@ -86,6 +87,8 @@ impl Bridge {
             mirrors: Mirrors {
                 events: events.clone(),
                 max_body_bytes: config.max_body_bytes,
+                inline_cap_bytes: config.inline_cap_bytes,
+                claims,
                 metrics: Arc::clone(&metrics),
             },
             access_logs: AccessLogs { events, metrics },

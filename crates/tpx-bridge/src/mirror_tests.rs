@@ -81,6 +81,8 @@ fn mirrors_with(max: usize, room: usize) -> (Mirrors, mpsc::Receiver<Event>) {
         Mirrors {
             events: tx,
             max_body_bytes: max,
+            inline_cap_bytes: max,
+            claims: memory_claims(),
             metrics: Arc::new(Metrics::default()),
         },
         rx,
@@ -114,7 +116,7 @@ async fn a_whole_body_goes_to_the_join_and_the_answer_is_200() {
     match joined(&mut rx, Some(MirrorId::for_test(7))).await {
         Some(Event::Body { id, body }) => {
             assert_eq!(id, MirrorId::for_test(7));
-            assert_eq!(body, "{}");
+            assert_eq!(body, Payload::Inline(Bytes::from("{}")));
         }
         other => panic!("{other:?}"),
     }
@@ -239,4 +241,111 @@ async fn a_join_too_far_behind_refuses_a_mirror_as_overflow() {
         1
     );
     drop(first);
+}
+
+fn memory_claims() -> ClaimStore {
+    ClaimStore::with_store(
+        Arc::new(object_store::memory::InMemory::new()),
+        "mem://c/".into(),
+        "",
+    )
+}
+
+/// A receiver whose bodies over `cap` stream to `claims`.
+fn streaming(cap: usize, claims: ClaimStore) -> (Mirrors, mpsc::Receiver<Event>) {
+    let (mut m, rx) = mirrors(1 << 30);
+    m.inline_cap_bytes = cap;
+    m.claims = claims;
+    (m, rx)
+}
+
+/// A body in `n` frames of `size` bytes each, the `i`th all byte `b'a' + i % 26`.
+fn frames(
+    n: usize,
+    size: usize,
+) -> (
+    Vec<u8>,
+    impl Body<Data = Bytes, Error = io::Error> + Unpin + Send + 'static,
+) {
+    let parts: Vec<Bytes> = (0..n)
+        .map(|i| Bytes::from(vec![b'a' + u8::try_from(i % 26).unwrap(); size]))
+        .collect();
+    let whole = parts.concat();
+    let stream = futures_util::stream::iter(
+        parts
+            .into_iter()
+            .map(|p| Ok::<_, io::Error>(Frame::data(p))),
+    );
+    (whole, StreamBody::new(stream))
+}
+
+#[tokio::test]
+async fn a_body_over_the_inline_cap_streams_to_the_store_under_its_content_name() {
+    let claims = memory_claims();
+    let (m, mut rx) = streaming(1 << 10, claims.clone());
+    // Several parts, so the upload runs while frames still arrive.
+    let (whole, body) = frames(24, 1 << 20);
+    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    let Some(Event::Body { body, .. }) = joined(&mut rx, Some(MirrorId::for_test(3))).await else {
+        panic!("expected a body");
+    };
+    let Payload::Stored(claim) = body else {
+        panic!("a 24 MiB body was held: {body:?}");
+    };
+    let sha: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(&whole).into();
+    assert_eq!(claim.sha256, sha);
+    assert_eq!(
+        claim.url,
+        format!("mem://c/t_acme__orders/{}", crate::claim::hex(&sha))
+    );
+    assert_eq!(claims.get(&claim.url).await.unwrap(), whole);
+    assert_eq!(task.await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_body_at_the_inline_cap_is_held() {
+    let (m, mut rx) = streaming(8, memory_claims());
+    let (whole, body) = frames(2, 4);
+    tokio::spawn(async move { m.handle(request(body)).await });
+    match joined(&mut rx, Some(MirrorId::for_test(4))).await {
+        Some(Event::Body { body, .. }) => assert_eq!(body, Payload::Inline(whole.into())),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_streamed_body_over_the_limit_is_refused_and_its_upload_given_up() {
+    let store = Arc::new(object_store::memory::InMemory::new());
+    let claims = ClaimStore::with_store(store.clone(), "mem://c/".into(), "");
+    let (mut m, mut rx) = streaming(4, claims);
+    m.max_body_bytes = 64;
+    let (_, body) = frames(10, 16);
+    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    match joined(&mut rx, Some(MirrorId::for_test(5))).await {
+        Some(Event::Aborted { reason, .. }) => assert_eq!(reason, DropReason::BodyTooLarge),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(task.await.unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let listed: Vec<_> =
+        futures_util::StreamExt::collect(object_store::ObjectStore::list(&*store, None)).await;
+    assert!(listed.is_empty(), "{listed:?}");
+}
+
+#[tokio::test]
+async fn a_store_that_fails_mid_body_drops_the_mirror_as_claim_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    // The namespace's directory cannot be created: a file has its name.
+    std::fs::write(dir.path().join("t_acme__orders"), b"").unwrap();
+    let claims = ClaimStore::new(&crate::claim::ClaimConfig::Local {
+        dir: dir.path().to_owned(),
+    })
+    .unwrap();
+    let (m, mut rx) = streaming(4, claims);
+    let (_, body) = frames(4, 16);
+    let task = tokio::spawn(async move { m.handle(request(body)).await });
+    match joined(&mut rx, Some(MirrorId::for_test(6))).await {
+        Some(Event::Aborted { reason, .. }) => assert_eq!(reason, DropReason::ClaimFailed),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(task.await.unwrap().status(), StatusCode::OK);
 }

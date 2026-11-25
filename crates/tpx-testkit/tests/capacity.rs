@@ -11,7 +11,7 @@
 //! as it can. Envoy's CPU time comes from its cgroup, which gives the CPU
 //! cost of each request independent of what generated it.
 //!
-//! Records go to `target/perf/capacity-<n>cpu-{queries,writes}.json`;
+//! Records go to `target/perf/capacity-<n>cpu-{queries,writes,capture}.json`;
 //! docs/product/perf/capacity.md reads them.
 
 #![allow(clippy::disallowed_methods)]
@@ -23,8 +23,8 @@ mod stack;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use stack::capacity::{Target, bulk, count_cpus, median, pin_self, saturate, send};
-use stack::scale::{client, direct, record, summary};
+use stack::capacity::{Target, blast, bulk, count_cpus, median, pin_self, saturate, send};
+use stack::scale::{client, direct, memory, record, summary};
 use stack::{Backend, Stack, Tuning, up_configured};
 
 /// The tenant every module request is sent as: region `b`, the mock, with
@@ -54,6 +54,11 @@ fn env_or(key: &str, default: &str) -> String {
 /// The stack on the CPUs the environment names, with this process pinned
 /// away from Envoy's. Returns it with the record's file prefix.
 async fn up(test: &str) -> (Stack, String) {
+    up_capturing(test, None).await
+}
+
+/// As [`up`], with the capture bridge when `capture` is its config.
+async fn up_capturing(test: &str, capture: Option<Value>) -> (Stack, String) {
     let envoy_cpus = env_or("TPX_CAPACITY_ENVOY_CPUS", "0-1");
     let other_cpus = env_or("TPX_CAPACITY_OTHER_CPUS", "2-3");
     pin_self(&other_cpus);
@@ -65,7 +70,7 @@ async fn up(test: &str) -> (Stack, String) {
         sink: true,
         ..Tuning::default()
     };
-    let s = up_configured(Backend::Module, test, true, false, None, &tune).await;
+    let s = up_configured(Backend::Module, test, true, false, capture, &tune).await;
     (s, format!("capacity-{n}cpu"))
 }
 
@@ -156,4 +161,84 @@ async fn unloaded(http: &reqwest::Client, legs: &[Target; 3], rounds: usize) -> 
         "module_added_over_envoy_p50_us": over_envoy,
         "module_added_over_mock_p50_us": over_mock,
     })
+}
+
+/// Concurrent queries while large captured writes stream through, with the
+/// capture bridge on: query and write latency and rate, and the peak memory
+/// of Envoy and of the bridge. The bridge's memory is what streaming the
+/// mirrored body to the claim-check store is meant to bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "docker: cargo xtask e2e capacity"]
+async fn mixed_load_with_capture_is_recorded() {
+    let (s, prefix) = up_capturing("cap-c", Some(json!({"join_timeout_ms": 5000}))).await;
+    let http = client();
+    let query = bytes::Bytes::from_static(br#"{"rank_by":["id","asc"],"top_k":10}"#);
+    let [_, _, q] = targets(&s, "/v2/namespaces/ns/query", &query).await;
+    let mut runs = Vec::new();
+    for (rows, writers) in [(1_000, 8), (10_000, 4), (50_000, 2)] {
+        let body = bulk(rows);
+        let [_, _, w] = targets(&s, "/v2/namespaces/ns", &body).await;
+        assert_eq!(send(&http, &q).await.0, 200, "the tenant resolves");
+        assert_eq!(send(&http, &w).await.0, 200, "a captured write");
+        let published0 = s.bridge_total("tpx_bridge_published_total").await;
+        let base = (memory(s.bridge().id()), s.envoy_allocated().await);
+        let until = std::time::Instant::now() + WINDOW * 2;
+        let ((qs, qbad), (ws, wbad), (bridge_peak, envoy_peak)) = tokio::join!(
+            blast(&http, 32, &q, until),
+            blast(&http, writers, &w, until),
+            peak_memory(s.bridge().id(), &s.admin, until),
+        );
+        let secs = (WINDOW * 2).as_secs_f64();
+        // Wait for every write the proxy answered 200 to be published, or
+        // give up after a minute and record how many were.
+        let want = published0 + ws.len() as u64;
+        let mut published = 0;
+        for _ in 0..120 {
+            published = s.bridge_total("tpx_bridge_published_total").await;
+            if published >= want {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        runs.push(json!({
+            "rows": rows, "body_bytes": body.len(), "writers": writers, "query_clients": 32,
+            "queries": {"rps": (qs.len() as f64 / secs).round(), "latency": summary(&qs), "failed": qbad},
+            "writes": {"rps": (ws.len() as f64 / secs * 10.0).round() / 10.0, "latency": summary(&ws), "failed": wbad},
+            "published": published - published0,
+            "bridge_anon_bytes": {"before": base.0, "peak": bridge_peak},
+            "envoy_allocated_bytes": {"before": base.1, "peak": envoy_peak},
+            "bridge_losses_so_far": losses(&s.bridge_metrics().await),
+        }));
+    }
+    record(&format!("{prefix}-capture.json"), &json!({"runs": runs}));
+}
+
+/// The bridge's drop and gap counters, as rendered.
+fn losses(metrics: &str) -> Vec<String> {
+    metrics
+        .lines()
+        .filter(|l| {
+            l.starts_with("tpx_bridge_dropped_total") || l.starts_with("tpx_bridge_gap_total")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The highest bridge anonymous memory and Envoy heap seen until `until`,
+/// sampled every 100 ms.
+async fn peak_memory(bridge: &str, admin: &str, until: std::time::Instant) -> (u64, u64) {
+    let (mut b, mut e) = (0, 0);
+    while std::time::Instant::now() < until {
+        b = b.max(memory(bridge));
+        let v: Value = reqwest::get(format!("{admin}/memory"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        e = e.max(v["allocated"].as_str().unwrap().parse().unwrap());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    (b, e)
 }

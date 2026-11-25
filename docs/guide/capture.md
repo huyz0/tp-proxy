@@ -33,6 +33,7 @@ claim-checked to S3. Every field has a default; the ones you will change:
 | `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (no outcome before `join_timeout_ms`, or a duplicate request id) |
 | `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable |
 | `inline_cap_bytes` | 768 KiB | Larger bodies go to `claim_check` and the record carries its URL and SHA-256 |
+| `max_body_bytes` | 256 MiB | A larger mirrored body is dropped (`body_too_large`); one under it streams to `claim_check` as it arrives, holding about 15 MiB |
 | `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |
 | `gap_alert_threshold` | 0 | Raise `tpx_bridge_gap_alert` once more than this many mutations were lost |
 | `kafka` | `{}` | Extra librdkafka settings |
@@ -41,6 +42,10 @@ Object store credentials come from the environment, as the S3 and GCS
 clients read them. A SASL password goes in the `kafka` map
 (`sasl.password`), so mount a config that holds one as a secret. The bridge
 never prints a setting's value, only its name.
+
+On S3 or GCS, add a lifecycle rule that expires objects under
+`<prefix>*/partial/` and aborts incomplete multipart uploads after a day:
+a mirror cut off mid-body can leave one behind (ADR 0011).
 
 Give the spool a persistent volume. A bridge restart then resumes from the
 spool; a lost spool loses what it held, and the gap counter says how much.

@@ -3,11 +3,10 @@
 
 use std::time::SystemTime;
 
-use bytes::Bytes;
 use tpx_core::capture::{CaptureRecord, DeadLetterReason, RecordMeta, Topic};
 
 use crate::claim::{ClaimError, ClaimStore};
-use crate::join::{Emit, MirrorHead};
+use crate::join::{Emit, MirrorHead, Payload};
 use crate::spool::Entry;
 
 /// A join decision that becomes a record.
@@ -20,7 +19,7 @@ pub struct ToRecord {
     /// Set for a dead letter.
     pub dead_letter: Option<DeadLetterReason>,
     /// The body as forwarded.
-    pub body: Bytes,
+    pub body: Payload,
 }
 
 impl ToRecord {
@@ -40,13 +39,14 @@ impl ToRecord {
                 dead_letter: Some(reason),
                 body,
             }),
-            Emit::Dropped { .. } | Emit::Gap { .. } => None,
+            Emit::Dropped { .. } | Emit::Gap { .. } | Emit::Discard { .. } => None,
         }
     }
 }
 
-/// Build the spool entry for `r` at `now`. A body over `inline_cap` bytes
-/// is stored in `claims` first.
+/// Build the spool entry for `r` at `now`. A body the mirror streamed to
+/// `claims` is referenced; an inline body over `inline_cap` bytes is
+/// stored in `claims` first.
 ///
 /// # Errors
 ///
@@ -58,10 +58,12 @@ pub async fn build(
     claims: &ClaimStore,
 ) -> Result<Entry, ClaimError> {
     let h = r.head;
-    let (value, claim_check) = if r.body.len() > inline_cap {
-        (Vec::new(), Some(claims.put(&h.physical, r.body).await?))
-    } else {
-        (r.body.to_vec(), None)
+    let (value, claim_check) = match r.body {
+        Payload::Stored(claim) => (Vec::new(), Some(claim)),
+        Payload::Inline(body) if body.len() > inline_cap => {
+            (Vec::new(), Some(claims.put(&h.physical, body).await?))
+        }
+        Payload::Inline(body) => (body.to_vec(), None),
     };
     let topic = if r.dead_letter.is_some() {
         Topic::DeadLetter
@@ -93,6 +95,8 @@ pub async fn build(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    use bytes::Bytes;
     use std::time::{Duration, UNIX_EPOCH};
 
     use object_store::memory::InMemory;
@@ -126,7 +130,7 @@ mod tests {
         let e = Emit::Publish {
             head: head(),
             status: 200,
-            body: Bytes::from_static(b"{}"),
+            body: Bytes::from_static(b"{}").into(),
         };
         let r = ToRecord::from_emit(e).unwrap();
         let entry = build(r, NOW + Duration::from_secs(2), 8, &store())
@@ -150,7 +154,7 @@ mod tests {
         let r = ToRecord::from_emit(Emit::Publish {
             head: head(),
             status: 200,
-            body: body.clone(),
+            body: body.clone().into(),
         })
         .unwrap();
         let entry = build(r, NOW, 8 << 20, &s).await.unwrap();
@@ -167,7 +171,7 @@ mod tests {
         let r = ToRecord::from_emit(Emit::DeadLetter {
             head: head(),
             reason: DeadLetterReason::NoOutcome,
-            body: Bytes::from_static(b"{}"),
+            body: Bytes::from_static(b"{}").into(),
         })
         .unwrap();
         let entry = build(r, NOW, 8, &store()).await.unwrap();

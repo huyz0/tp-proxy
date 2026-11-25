@@ -10,14 +10,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bytes::Bytes;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 use tpx_core::Clock;
 use tpx_core::capture::{ProduceError, Producer, Topic};
 
 use crate::claim::ClaimStore;
-use crate::join::{DropReason, Emit, Join, Limits, MirrorHead, MirrorId, Outcome};
+use crate::join::{DropReason, Emit, Join, Limits, MirrorHead, MirrorId, Outcome, Payload};
 use crate::metrics::Metrics;
 use crate::record::{ToRecord, build};
 use crate::spool::{Entry, Spool, SpoolError};
@@ -33,12 +32,12 @@ pub enum Event {
         /// The answer.
         reply: oneshot::Sender<Option<MirrorId>>,
     },
-    /// A mirror's whole body.
+    /// A mirror's whole body, in memory or already stored.
     Body {
         /// From `Started`.
         id: MirrorId,
         /// The body.
-        body: Bytes,
+        body: Payload,
     },
     /// A mirror that will not complete.
     Aborted {
@@ -95,7 +94,7 @@ fn count_emit(m: &Metrics, e: &Emit, gap_alert_threshold: u64) {
                 );
             }
         }
-        Emit::Publish { .. } | Emit::DeadLetter { .. } => {}
+        Emit::Publish { .. } | Emit::DeadLetter { .. } | Emit::Discard { .. } => {}
     }
 }
 
@@ -105,6 +104,7 @@ pub async fn run_join(
     limits: Limits,
     shared: Shared,
     records: mpsc::Sender<ToRecord>,
+    claims: ClaimStore,
 ) {
     let mut join = Join::new(limits);
     let mut tick = tokio::time::interval(TICK);
@@ -131,6 +131,15 @@ pub async fn run_join(
         }
         for e in join.drain() {
             count_emit(&shared.metrics, &e, shared.gap_alert_threshold);
+            if let Emit::Discard { claim } = &e {
+                let (claims, claim) = (claims.clone(), claim.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = claims.delete(&claim).await {
+                        tracing_like_error("claim-check delete failed", &e);
+                    }
+                });
+                continue;
+            }
             if let Some(r) = ToRecord::from_emit(e)
                 && records.send(r).await.is_err()
             {

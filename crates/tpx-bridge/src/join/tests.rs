@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use proptest::prelude::*;
 use tpx_core::{LogicalNamespace, Region, TenantId};
 
@@ -59,6 +61,7 @@ fn label(e: &Emit) -> String {
         }
         Emit::Dropped { reason, .. } => format!("drop {}", reason.as_str()),
         Emit::Gap { .. } => "gap".into(),
+        Emit::Discard { claim } => format!("discard {}", claim.url),
     }
 }
 
@@ -78,7 +81,7 @@ fn a_2xx_publishes_the_body_whichever_arrives_first() {
         [Emit::Publish {
             head: head("a", "t_x"),
             status: 200,
-            body: body("a")
+            body: body("a").into()
         }]
     );
 
@@ -127,7 +130,7 @@ fn p09_ac8_a_mirror_without_outcome_dead_letters_at_the_timeout() {
         [Emit::DeadLetter {
             head: head("a", "t_x"),
             reason: DeadLetterReason::NoOutcome,
-            body: body("a")
+            body: body("a").into()
         }]
     );
     // A late outcome for it is an orphan: 2xx and no mirror is a gap.
@@ -341,7 +344,7 @@ proptest! {
             let id = match &e {
                 Emit::Publish { head, .. } | Emit::DeadLetter { head, .. } => head.request_id.clone(),
                 Emit::Dropped { .. } => { decided += 1; continue; }
-                Emit::Gap { .. } => continue,
+                Emit::Gap { .. } | Emit::Discard { .. } => continue,
             };
             decided += 1;
             let i: usize = id[1..].parse().unwrap();
@@ -356,3 +359,6 @@ proptest! {
         prop_assert_eq!(j.pending(), 0);
     }
 }
+
+#[path = "stored_tests.rs"]
+mod stored;

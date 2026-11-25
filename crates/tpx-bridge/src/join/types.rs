@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use tpx_core::capture::DeadLetterReason;
+use tpx_core::capture::{ClaimCheck, DeadLetterReason};
 use tpx_core::{LogicalNamespace, PhysicalNamespace, Region, Route, TenantId};
 
 /// What the mirror's headers say about the write.
@@ -57,6 +57,8 @@ pub enum DropReason {
     Overflow,
     /// The mirror's body was over the bridge's body limit.
     BodyTooLarge,
+    /// The claim-check store failed while the body streamed into it.
+    ClaimFailed,
 }
 
 impl DropReason {
@@ -68,7 +70,42 @@ impl DropReason {
             Self::MirrorIncomplete => "mirror_incomplete",
             Self::Overflow => "overflow",
             Self::BodyTooLarge => "body_too_large",
+            Self::ClaimFailed => "claim_failed",
         }
+    }
+}
+
+/// A mirror's body as the bridge holds it: in memory when it is at most
+/// the inline cap, else already written to the claim-check store while it
+/// streamed in, so that no large body is held whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Payload {
+    /// The whole body.
+    Inline(Bytes),
+    /// A body streamed to the claim-check store.
+    Stored(ClaimCheck),
+}
+
+impl Payload {
+    /// The bytes this holds in memory.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        match self {
+            Self::Inline(b) => b.len(),
+            Self::Stored(_) => 0,
+        }
+    }
+}
+
+impl From<Bytes> for Payload {
+    fn from(b: Bytes) -> Self {
+        Self::Inline(b)
+    }
+}
+
+impl Default for Payload {
+    fn default() -> Self {
+        Self::Inline(Bytes::new())
     }
 }
 
@@ -82,7 +119,7 @@ pub enum Emit {
         /// The 2xx status.
         status: u16,
         /// The body as forwarded.
-        body: Bytes,
+        body: Payload,
     },
     /// A mirror that cannot be published: build a dead letter.
     DeadLetter {
@@ -91,7 +128,7 @@ pub enum Emit {
         /// Why.
         reason: DeadLetterReason,
         /// The body as forwarded.
-        body: Bytes,
+        body: Payload,
     },
     /// Nothing is published; counted.
     Dropped {
@@ -99,6 +136,12 @@ pub enum Emit {
         route: Route,
         /// Why.
         reason: DropReason,
+    },
+    /// A body already in the claim-check store that will have no record:
+    /// delete it.
+    Discard {
+        /// The stored body.
+        claim: ClaimCheck,
     },
     /// A 2xx outcome whose mirror never arrived.
     Gap {
