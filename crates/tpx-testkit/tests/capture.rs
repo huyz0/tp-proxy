@@ -16,8 +16,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use stack::capture::{
-    DLQ, Raw, SOURCE_KEY, TENANT, TOPIC, barrier, bridge_file, capturing, capturing_alone, ids,
-    labels, orphan_mirror, physical, scan, write,
+    DLQ, Raw, SOURCE_KEY, TENANT, TOPIC, barrier, capturing, capturing_alone, ids, physical, scan,
+    write,
 };
 use stack::writes::member;
 use stack::{CLIENT_TOKEN, UPSTREAM_KEY};
@@ -226,34 +226,6 @@ async fn p09_ac4_a_thousand_sequential_writes_keep_their_order() {
     assert_eq!(ids(&got), (0..1_000).collect::<Vec<u64>>());
 }
 
-/// P09-AC4 across the two mirror clusters (P12.14): sequential writes on
-/// each side of the large-body threshold, and namespace deletes between
-/// them, come out in the order they were sent.
-#[tokio::test]
-#[ignore = "docker: cargo xtask e2e capture"]
-async fn p09_ac4_writes_either_side_of_the_large_mirror_threshold_keep_their_order() {
-    let (s, _slot) = capturing("cap-ac4-mixed").await;
-    // About 320 KiB: over the 256 KiB threshold, under the inline cap.
-    let blob = "x".repeat(320 << 10);
-    let mut want = Vec::new();
-    for i in 0..50_u64 {
-        let small = json!({"upsert_rows": [{"id": 2 * i}]});
-        let large = json!({"upsert_rows": [{"id": 2 * i + 1, "blob": blob}]});
-        for body in [&small, &large] {
-            assert_eq!(write(&s, "mixed", body).await, 200, "write {i}");
-        }
-        want.push(format!("write {}", 2 * i));
-        want.push(format!("write {}", 2 * i + 1));
-        let d = s
-            .call("DELETE", "/v2/namespaces/mixed", Some(TENANT), None)
-            .await;
-        assert_eq!(d.status, 200, "delete {i}");
-        want.push("delete_namespace".to_owned());
-    }
-    let got = s.wait_records(TOPIC, &physical("mixed"), want.len()).await;
-    assert_eq!(labels(&got), want);
-}
-
 /// P09-AC5: with Redpanda cut off, writes are spooled and never
 /// acknowledged; the bridge is killed and started again with Redpanda back,
 /// and every record is published once, in order.
@@ -312,7 +284,17 @@ async fn p09_ac6_a_20_mib_write_is_claim_checked() {
         .strip_prefix("file://")
         .unwrap_or_else(|| panic!("{}", check.url));
     assert!(path.starts_with("/var/lib/tpx-bridge/"), "{path}");
-    let object = bridge_file(&s, path);
+    let addr = s.bridge().internal_addr();
+    let container = addr.split(':').next().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("object");
+    let cp = std::process::Command::new("docker")
+        .args(["cp", &format!("{container}:{path}")])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(cp.success());
+    let object = std::fs::read(&out).unwrap();
     assert_eq!(Sha256::digest(&object).as_slice(), check.sha256.as_slice());
     assert!(object.len() > 20 << 20);
     let sent: Value = serde_json::from_slice(&object).unwrap();
@@ -374,7 +356,11 @@ async fn p09_ac7_capture_adds_under_the_budget_to_a_write() {
     out.insert("samples".into(), json!(N));
     // Every captured write was published: the mirror did its work.
     s.wait_records(TOPIC, &physical("lat"), N + 20).await;
-    stack::scale::record("capture.json", &Value::Object(out));
+    let text = serde_json::to_string_pretty(&out).unwrap();
+    eprintln!("capture: {text}");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/perf");
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(format!("{dir}/capture.json"), text).unwrap();
 }
 
 /// P09-AC8: a mirror whose outcome never arrives goes to the dead-letter
@@ -385,7 +371,23 @@ async fn p09_ac8_a_mirror_without_outcome_is_dead_lettered() {
     let (s, _slot) = capturing("cap-ac8").await;
     let phys = physical("lost");
     // A mirror straight to the bridge: Envoy never logs an outcome for it.
-    assert_eq!(orphan_mirror(&s, "lost", "orphan-1").await, 200);
+    let r = reqwest::Client::new()
+        .post(format!(
+            "{}/v2/namespaces/{phys}",
+            s.bridge().url().await.unwrap()
+        ))
+        .header("x-request-id", "orphan-1")
+        .header("x-tpx-tenant", TENANT)
+        .header("x-tpx-logical-ns", "lost")
+        .header("x-tpx-physical-ns", &phys)
+        .header("x-tpx-cluster", "b")
+        .header("x-tpx-route", "write")
+        .header("content-type", "application/json")
+        .body(r#"{"upsert_rows":[{"id":1}]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
     let got = s.wait_records(DLQ, &phys, 1).await;
     let m = got[0].decode().meta;
     assert_eq!(m.dead_letter, Some(DeadLetterReason::NoOutcome));

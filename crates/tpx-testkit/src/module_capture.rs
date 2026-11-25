@@ -62,29 +62,19 @@ pub(crate) fn access_log() -> String {
 }
 
 /// The route for region `r`; with `mirror`, only for requests carrying
-/// `x-tpx-route` (captured routes), mirrored to the bridge: those the
-/// filter marks `x-tpx-mirror: large` to the bridge's large-body cluster,
-/// the rest to its main one (P12.14).
+/// `x-tpx-route` (captured routes), mirrored to the bridge.
 pub(crate) fn region_route(r: &str, mirror: bool) -> String {
     if mirror {
-        let captured = |extra: &str, cluster: &str| {
-            format!(
-                "              - match: {{ prefix: /, headers: [{{ name: x-tpx-cluster, string_match: {{ exact: {r} }} }}, {{ name: x-tpx-route, present_match: true }}{extra}] }}
+        format!(
+            "              - match: {{ prefix: /, headers: [{{ name: x-tpx-cluster, string_match: {{ exact: {r} }} }}, {{ name: x-tpx-route, present_match: true }}] }}
                 route:
                   cluster: tpuf_{r}
                   timeout: 0s
                   request_mirror_policies:
-                  - cluster: {cluster}
+                  - cluster: tpx_bridge
                     runtime_fraction: {{ default_value: {{ numerator: 100 }} }}
 "
-            )
-        };
-        let mut out = captured(
-            ", { name: x-tpx-mirror, string_match: { exact: large } }",
-            "tpx_bridge_large",
-        );
-        out.push_str(&captured("", "tpx_bridge"));
-        out
+        )
     } else {
         format!(
             "              - match: {{ prefix: /, headers: [{{ name: x-tpx-cluster, string_match: {{ exact: {r} }} }}] }}
@@ -94,40 +84,14 @@ pub(crate) fn region_route(r: &str, mirror: bool) -> String {
     }
 }
 
-/// Mirrors of large or unsized bodies that Envoy sends at once, across its
-/// workers. Envoy applies no buffer limit to a mirror, so each one in
-/// flight can hold its whole body while the bridge falls behind. With a
-/// connection to the bridge up, Envoy drops a mirror past this many at
-/// once rather than queue it, and the bridge counts a gap. Small mirrors
-/// keep Envoy's default of 1,024, which a burst of small writes needs
-/// (P12.14).
-pub(crate) const LARGE_MIRRORS_IN_FLIGHT: u32 = 32;
-
-/// Large mirrors that may wait for a connection to the bridge: only while
-/// a worker connects, at Envoy's start or after the bridge restarts. Each
-/// also holds its body, so Envoy holds at most 40 large bodies (P12.14).
-pub(crate) const LARGE_MIRRORS_PENDING: u32 = 8;
-
-/// The bridge's clusters, all HTTP/2: mirrors, large mirrors and the access
-/// log. For the mirrors that is what keeps their order: each worker sends
-/// every mirror of a cluster as a stream on one connection (the bridge
-/// allows 1,024 streams on each), so the bridge sees a client's sequential
-/// writes in order, where an HTTP/1.1 pool could start a later mirror on
-/// an idle connection while an earlier one waits for a new one (P09-AC4).
-/// A large mirror and a small one go on two connections. Each one's
-/// headers leave when its write starts, before the client has the answer
-/// it waits for to send the next, unless the mirror waits for a connection.
+/// The bridge's two clusters, both HTTP/2. For the mirrors that is what
+/// keeps their order: each worker sends every mirror as a stream on one
+/// connection, so the bridge sees a client's sequential writes in order,
+/// where an HTTP/1.1 pool could start a later mirror on an idle connection
+/// while an earlier one waits for a new one (P09-AC4).
 pub(crate) fn bridge_clusters(c: &Capture<'_>) -> Result<String, String> {
     let h2 = |s: String| s.replace("http_protocol_options: {}", "http2_protocol_options: {}");
     let mut out = h2(cluster("tpx_bridge", c.mirror, None, false)?);
-    out.push_str(&h2(cluster("tpx_bridge_large", c.mirror, None, false)?));
-    let n = (LARGE_MIRRORS_IN_FLIGHT, LARGE_MIRRORS_PENDING);
-    writeln!(
-        out,
-        "    circuit_breakers:\n      thresholds:\n      - {{ max_requests: {}, max_pending_requests: {} }}",
-        n.0, n.1
-    )
-    .map_err(|e| e.to_string())?;
     out.push_str(&h2(cluster("tpx_bridge_als", c.access_log, None, false)?));
     Ok(out)
 }

@@ -16,20 +16,6 @@ request. Measured cost on the request path: about 0.1 ms at p50.
 [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is the Envoy
 side. The ext_proc backend does not capture yet.
 
-Envoy holds a mirror's body until the bridge reads it, and it puts no
-buffer limit on a mirror. If the bridge falls behind, every mirror in
-flight holds its whole body in Envoy. Mirrors of bodies over 256 KiB, or
-of unknown length, therefore go to a second cluster, `tpx_bridge_large`.
-That cluster allows 32 mirrors in flight, and 8 more while a worker
-connects to the bridge. Past that, Envoy drops the mirror and never delays
-the write. A drop shows in `tpx_bridge_gap_total` and in Envoy's
-`cluster.tpx_bridge_large.upstream_rq_pending_overflow`. Raise the
-cluster's `circuit_breakers` limits if your large writes legitimately run
-more than 32 at once. Each mirror added costs up to one body of memory in
-Envoy. Smaller mirrors keep Envoy's default of 1,024 in flight, at most
-256 MiB. Order across the two clusters can break only while a mirror waits
-for a connection to the bridge (ADR 0011, P12.14).
-
 ## The bridge
 
 ```bash

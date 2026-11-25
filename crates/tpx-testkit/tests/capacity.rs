@@ -175,9 +175,7 @@ async fn mixed_load_with_capture_is_recorded() {
     let query = bytes::Bytes::from_static(br#"{"rank_by":["id","asc"],"top_k":10}"#);
     let [_, _, q] = targets(&s, "/v2/namespaces/ns/query", &query).await;
     let mut runs = Vec::new();
-    // 120 rows is just under the large-mirror threshold (256 KiB), 1,000 just
-    // over it (P12.14).
-    for (rows, writers) in [(1, 64), (120, 32), (1_000, 8), (10_000, 4), (50_000, 2)] {
+    for (rows, writers) in [(1_000, 8), (10_000, 4), (50_000, 2)] {
         let body = bulk(rows);
         let [_, _, w] = targets(&s, "/v2/namespaces/ns", &body).await;
         assert_eq!(send(&http, &q).await.0, 200, "the tenant resolves");
@@ -211,33 +209,9 @@ async fn mixed_load_with_capture_is_recorded() {
             "bridge_anon_bytes": {"before": base.0, "peak": bridge_peak},
             "envoy_allocated_bytes": {"before": base.1, "peak": envoy_peak},
             "bridge_losses_so_far": losses(&s.bridge_metrics().await),
-            "envoy_mirrors_dropped_so_far": mirror_drops(&s.admin).await,
         }));
     }
     record(&format!("{prefix}-capture.json"), &json!({"runs": runs}));
-}
-
-/// Mirrors Envoy dropped at a bridge cluster's limit, by cluster.
-async fn mirror_drops(admin: &str) -> Value {
-    let text = reqwest::get(format!("{admin}/stats?filter=upstream_rq_pending_overflow"))
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    let mut out = serde_json::Map::new();
-    for l in text.lines() {
-        if let Some((k, v)) = l.split_once(": ")
-            && let Some(c) = k
-                .strip_prefix("cluster.")
-                .and_then(|k| k.strip_suffix(".upstream_rq_pending_overflow"))
-            && c.starts_with("tpx_bridge")
-        {
-            let n: u64 = v.trim().parse().unwrap_or_else(|e| panic!("{l}: {e}"));
-            out.insert(c.to_owned(), json!(n));
-        }
-    }
-    Value::Object(out)
 }
 
 /// The bridge's drop and gap counters, as rendered.

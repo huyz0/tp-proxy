@@ -192,48 +192,11 @@ successful writes as gaps. Query and write latency and the write rate are
 the same or better, within the noise of a shared host: the bridge's work
 moved from one task to each mirror's own stream.
 
-Envoy's heap was a separate problem. At 2 MiB times 8 writers, the bridge
-reads mirrors more slowly than the writes arrive, and Envoy queued the
-mirrored bytes in its HTTP/2 send buffer to the bridge, with no buffer
-limit, until its heap reached about 2 GB. Since P12.14 (ADR 0011's
-amendment), mirrors of bodies over 256 KiB go to their own bridge cluster,
-which sends at most 32 at once and drops the rest as counted gaps. The same
-run, now with a row of 120-row writes (237 KiB, just under the threshold),
-on main and with the change, twice each:
-
-| Writes | Envoy heap peak, main / capped | Writes/s | Query p99 | Write p99 | Captured in the run |
-|---|---|---|---|---|---|
-| 1 row, 64 writers | 13 / 13 MiB | 5,240-5,630 / 5,420-5,630 | 22-26 / 22-27 ms | 23-27 / 22-28 ms | all / all |
-| 237 KiB, 32 writers | 285 / 288 MiB | 1,510-1,560 / 1,390-1,510 | 95-103 / 86-102 ms | 103-111 / 89-109 ms | 36-41% / 45-47% |
-| 2 MiB, 8 writers | 2,002-2,010 / 81 MiB | 182-237 / 332-351 | 48-50 / 29-34 ms | 71-72 / 45-48 ms | 97-100% / 25-34% |
-| 19 MiB, 4 writers | 80-84 / 85-88 MiB | 11-13 / 13-16 | 15-17 / 16-24 ms | 434-494 / 388-427 ms | all / all |
-| 97 MiB, 2 writers | 48-49 / 47-48 MiB | 2.1-2.2 / 1.8-2.1 | 13-16 / 12 ms | 1.16-1.26 / 1.41-1.80 s | all / all |
-
-Each figure is the range over the two runs, main first. "Captured" is the
-share of the run's 200 answers that reached Kafka; every other write was
-counted, by Envoy's `upstream_rq_pending_overflow` and, the same number, by
-the bridge's `tpx_bridge_gap_total`. No request failed.
-
-- **2 MiB writes now cost Envoy 81 MiB, not 2 GB.** They also run faster,
-  and queries beside them answer faster, because Envoy no longer spends
-  its CPUs and memory queueing mirrors.
-- **The price is capture loss under overload, counted.** The bridge
-  publishes 170 to 220 MiB/s of 2 MiB writes on this host, and the run
-  offers about 650 MiB/s. On main, Envoy absorbed the 20-second burst in
-  2 GB and the bridge caught up afterwards. A longer burst would have
-  reached Envoy's 1,024-mirror limit at about 2 GB and lost writes there
-  too. With the cap, the excess is dropped as it arrives. A deployment
-  that wants to absorb longer bursts raises `tpx_bridge_large`'s
-  `circuit_breakers`, at one body of Envoy memory per mirror.
-- **237 KiB writes are unchanged.** They stay on the main cluster, whose
-  1,024 mirrors bound them to about 256 MiB. That load overruns the bridge
-  as well: on main some writes were dropped by the bridge's own pending
-  bound, and now all by Envoy. The bridge itself peaks at 775 to 910 MiB
-  there, because it holds bodies under its 768 KiB inline cap whole while
-  each waits for its outcome. That is the bridge's 1 GiB pending bound at
-  work, and a smaller bound is its own change.
-- **Small, 19 MiB and 97 MiB writes hold the same memory as before**, which
-  was little. Their rates and latencies are within the noise of a shared
-  host, except that the 97 MiB write p99 came out higher in both capped
-  runs (1.4 and 1.8 s against 1.2 and 1.3 s), over only about 40 writes
-  each, so it is not explained here.
+Envoy's heap is a separate problem, and this change does not touch it. At
+2 MiB times 8 writers, the host is saturated: about 400 MiB/s of writes,
+and as much again mirrored. Envoy's heap then grows to about 1.9 GB.
+Without capture, the same Envoy streams a 256 MiB write in 1.2 MB of heap
+(P08-AC6), so the growth is the mirror. Envoy holds mirrored data that the
+bridge has not read yet, with no bound. Bounding it is a change to Envoy's
+configuration for the bridge cluster, and is left for its own measured
+change.

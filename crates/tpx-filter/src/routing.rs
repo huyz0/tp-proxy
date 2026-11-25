@@ -65,7 +65,7 @@ impl<R: Resolver + 'static> Filter<R> {
             a.remove_request_header("content-length");
             self.body = Some(brain.body(headers, &grant, route));
         }
-        apply(a, headers, &new_path.0, &grant, c, physical, self.ended);
+        apply(a, headers, &new_path.0, &grant, c, physical);
         a.clear_route_cache();
         a.metric(Metric::Request {
             route: Some(route),

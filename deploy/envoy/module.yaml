@@ -55,26 +55,12 @@ static_resources:
             - name: tpuf
               domains: ['*']
               routes:
-              - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: gcp-us-central1 } }, { name: x-tpx-route, present_match: true }, { name: x-tpx-mirror, string_match: { exact: large } }] }
-                route:
-                  cluster: tpuf_gcp-us-central1
-                  timeout: 0s
-                  request_mirror_policies:
-                  - cluster: tpx_bridge_large
-                    runtime_fraction: { default_value: { numerator: 100 } }
               - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: gcp-us-central1 } }, { name: x-tpx-route, present_match: true }] }
                 route:
                   cluster: tpuf_gcp-us-central1
                   timeout: 0s
                   request_mirror_policies:
                   - cluster: tpx_bridge
-                    runtime_fraction: { default_value: { numerator: 100 } }
-              - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: aws-us-east-1 } }, { name: x-tpx-route, present_match: true }, { name: x-tpx-mirror, string_match: { exact: large } }] }
-                route:
-                  cluster: tpuf_aws-us-east-1
-                  timeout: 0s
-                  request_mirror_policies:
-                  - cluster: tpx_bridge_large
                     runtime_fraction: { default_value: { numerator: 100 } }
               - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: aws-us-east-1 } }, { name: x-tpx-route, present_match: true }] }
                 route:
@@ -190,23 +176,6 @@ static_resources:
       envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
         '@type': type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
         explicit_http_config: { http2_protocol_options: {} }
-  - name: tpx_bridge_large
-    type: STRICT_DNS
-    connect_timeout: 1s
-    load_assignment:
-      cluster_name: tpx_bridge_large
-      endpoints:
-      - lb_endpoints:
-        - endpoint:
-            address:
-              socket_address: { address: 127.0.0.1, port_value: 9090 }
-    typed_extension_protocol_options:
-      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
-        '@type': type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
-        explicit_http_config: { http2_protocol_options: {} }
-    circuit_breakers:
-      thresholds:
-      - { max_requests: 32, max_pending_requests: 8 }
   - name: tpx_bridge_als
     type: STRICT_DNS
     connect_timeout: 1s

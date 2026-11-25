@@ -14,7 +14,9 @@ use tpx_route::{Classified, local_reply};
 
 use crate::actions::{BodyPart, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
 use crate::body::{Body, Step};
-use crate::{RequestHeaders, Settings, classified::classified, sources::Sources};
+use crate::classified::classified;
+use crate::sources::Sources;
+use crate::{RequestHeaders, Settings};
 
 /// Set on the forwarded request for the access log and the mirror. Never
 /// secrets (docs/standards/observability.md).
@@ -211,7 +213,6 @@ pub(crate) fn apply(
     grant: &CachedGrant,
     c: &Classified<'_>,
     physical: Option<&tpx_core::PhysicalNamespace>,
-    ended: bool,
 ) {
     for (name, _) in headers.iter().filter(|(n, _)| n.starts_with(OWN_PREFIX)) {
         if let Ok(name) = std::str::from_utf8(name) {
@@ -227,9 +228,6 @@ pub(crate) fn apply(
     a.set_request_header(CLUSTER_HEADER, grant.grant().region.as_str().as_bytes());
     if c.route.is_captured() {
         a.set_request_header(ROUTE_HEADER, c.route.as_str().as_bytes());
-        if crate::mirror::is_large(headers, ended) {
-            a.set_request_header(crate::mirror::MIRROR_HEADER, b"large");
-        }
     }
 }
 

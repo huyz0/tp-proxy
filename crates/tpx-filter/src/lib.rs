@@ -15,7 +15,6 @@ pub mod encryption;
 pub mod fake;
 mod filter;
 mod headers;
-mod mirror;
 pub mod null;
 mod pool;
 mod response;
@@ -33,4 +32,3 @@ pub use filter::{
     PHYSICAL_HEADER, ROUTE_HEADER, TENANT_HEADER,
 };
 pub use headers::RequestHeaders;
-pub use mirror::{LARGE_MIRROR_BYTES, MIRROR_HEADER};
