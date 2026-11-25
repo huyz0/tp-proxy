@@ -33,6 +33,14 @@ fn create_args_carry_everything_the_service_declares() {
     let v = create_args(&mock_tpuf().with_volume("run", "/run/tpx"), "n3");
     let at = v.iter().position(|a| a == "-v").unwrap();
     assert_eq!(v[at + 1], "n3-run:/run/tpx");
+    let named = create_args(&mock_tpuf().with_dns_name("api.example.com"), "n4");
+    let at = named.iter().position(|a| a == "--network-alias").unwrap();
+    assert_eq!(named[at + 1], "api.example.com");
+    let mut pinned = mock_tpuf();
+    pinned.cpuset = Some("0-1".into());
+    let args = create_args(&pinned, "n5");
+    let at = args.iter().position(|a| a == "--cpuset-cpus").unwrap();
+    assert_eq!(args[at + 1], "0-1");
 }
 
 #[test]

@@ -6,11 +6,15 @@
 //! commit passes every record another lane applied and a restart applies
 //! nothing twice. A failure under `on_failure: stop` stays open, so a
 //! restart sends it again, and with it any later record of the same
-//! partition that another lane had applied (at-least-once).
+//! partition that another lane had applied (at-least-once). A signal waits
+//! at most [`STOP_GRACE`] for writes in flight (a retry against a proxy
+//! that stays away would otherwise hold the job until the container is
+//! killed); after it, they are abandoned uncommitted, so a restart sends
+//! them again.
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
@@ -26,7 +30,7 @@ use crate::lanes::Lanes;
 use crate::outcome::{Failure, Outcome, Skip, Stopped, Summary, Verdict};
 use crate::record::{Polled, Selected};
 use crate::send::Transport;
-use crate::source::Source;
+use crate::source::{Source, Wait};
 
 /// Where outcomes go.
 pub trait Sink {
@@ -42,6 +46,11 @@ impl Sink for Vec<Outcome> {
 
 /// How often the checkpoint is committed while running.
 pub const COMMIT_EVERY: Duration = Duration::from_secs(1);
+
+/// How long a signal waits for writes in flight before abandoning them:
+/// under Kubernetes' default 30 s termination grace, leaving time for the
+/// final commit.
+pub const STOP_GRACE: Duration = Duration::from_secs(20);
 
 /// Records read ahead and waiting in lanes, at most.
 pub const READ_AHEAD: usize = 4096;
@@ -160,10 +169,20 @@ impl<'s> State<'s> {
     ) -> Result<(), crate::source::SourceError> {
         let now = self.tracker.committable();
         if now != *last {
-            source.commit(&now)?;
+            source.commit(&now, Wait::Background)?;
             *last = now;
         }
         Ok(())
+    }
+
+    /// The final commit, waited for and sent even if unchanged: a
+    /// background commit before it may have been lost.
+    fn commit_final<S: Source>(&self, source: &mut S) -> Result<(), crate::source::SourceError> {
+        let now = self.tracker.committable();
+        if now.is_empty() {
+            return Ok(());
+        }
+        source.commit(&now, Wait::Sync)
     }
 
     /// Whether queued records may start: while running, and after a
@@ -206,6 +225,8 @@ pub async fn run<S: Source, T: Transport>(
     let mut rate = rate_limit(job);
     let mut token = rate.is_none();
     let mut stop = pin!(stop);
+    let mut grace: Option<Pin<Box<tokio::time::Sleep>>> = None;
+    let mut abandoned = 0;
     loop {
         while st.may_start() && token {
             let Some((lane, p)) = lanes.start() else {
@@ -239,12 +260,28 @@ pub async fn run<S: Source, T: Transport>(
             },
             () = async { if let Some(r) = rate.as_mut() { r.tick().await; } }, if want_token => token = true,
             _ = commit_tick.tick() => drop(st.commit(source, &mut committed)),
-            () = &mut stop, if st.stopping.is_none() => { st.stopping = Some(Stopped::Signal); }
+            () = &mut stop, if st.stopping.is_none() => {
+                st.stopping = Some(Stopped::Signal);
+                grace = Some(Box::pin(tokio::time::sleep(STOP_GRACE)));
+            }
+            () = async { if let Some(g) = grace.as_mut() { g.await; } }, if grace.is_some() => {
+                // Dropping the futures cancels their retries; their records
+                // stay open, so the commit stops before them.
+                abandoned = u64::try_from(flying.len()).unwrap_or(u64::MAX);
+                break;
+            }
         }
         st.settle(&mut lanes);
     }
-    let last = st.commit(source, &mut committed);
+    drop(flying);
+    finish(st, source, abandoned)
+}
+
+/// The final commit and the summary.
+fn finish<S: Source>(st: State<'_>, source: &mut S, abandoned: u64) -> Summary {
+    let last = st.commit_final(source);
     let mut summary = st.summary;
+    summary.abandoned = abandoned;
     summary.stopped = st.stopping.unwrap_or(Stopped::End);
     if let Err(e) = last {
         // Without its checkpoint the next run repeats this one's work.

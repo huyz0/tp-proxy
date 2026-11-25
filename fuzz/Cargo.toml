@@ -1,6 +1,6 @@
 [package]
 name = "tpx-fuzz"
-description = "cargo-fuzz targets for tpx-json. Run through `cargo xtask fuzz`."
+description = "cargo-fuzz targets for tpx-json and tpx-route. Run through `cargo xtask fuzz`."
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -15,6 +15,7 @@ serde = "1"
 serde_json = "1"
 tpx-core = { path = "../crates/tpx-core" }
 tpx-json = { path = "../crates/tpx-json" }
+tpx-route = { path = "../crates/tpx-route" }
 
 # Outside the root workspace: libfuzzer needs a nightly-only sanitizer build.
 [workspace]
@@ -30,6 +31,13 @@ bench = false
 [[bin]]
 name = "scan_roundtrip"
 path = "fuzz_targets/scan_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "route_classify"
+path = "fuzz_targets/route_classify.rs"
 test = false
 doc = false
 bench = false

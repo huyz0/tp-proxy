@@ -91,7 +91,8 @@ async fn a_job_reads_to_the_end_commits_and_resumes_from_its_commit() {
     let first = got.iter().find(|g| g.0 == 1).unwrap();
     assert_eq!(first.2, "{\"id\":5}");
     // Commit partway, as a stopped job does.
-    s.commit(&BTreeMap::from([(0, 3), (1, 3)])).unwrap();
+    s.commit(&BTreeMap::from([(0, 3), (1, 3)]), Wait::Sync)
+        .unwrap();
     assert_eq!(s.lag(&BTreeMap::from([(0, 3), (1, 3)])), 2);
     drop(s);
     produce(&b, 0, 8..10);
@@ -222,4 +223,38 @@ async fn a_refused_setting_is_named_by_its_key_never_its_value() {
     };
     assert!(!e.0.contains("hunter2"), "{e:?}");
     assert!(e.0.starts_with("kafka setting `"), "{e:?}");
+}
+
+#[tokio::test]
+async fn a_moving_group_coordinator_is_waited_out_rather_than_fatal() {
+    use rdkafka::types::RDKafkaApiKey;
+    use rdkafka::types::RDKafkaRespErr::{
+        RD_KAFKA_RESP_ERR_COORDINATOR_LOAD_IN_PROGRESS as Loading,
+        RD_KAFKA_RESP_ERR_NOT_COORDINATOR as NotCoordinator,
+    };
+    let c = cluster();
+    let b = c.bootstrap_servers();
+    produce(&b, 0, 0..2);
+    // A fresh group's first offset fetch, as a broker that has just
+    // started or failed over answers it.
+    c.request_errors(
+        RDKafkaApiKey::OffsetFetch,
+        &[NotCoordinator, Loading, NotCoordinator],
+    );
+    let s = KafkaSource::open(&job(&b, &json!({}))).expect("opens once it settles");
+    assert_eq!(s.start(), &BTreeMap::from([(0, 0), (1, 0)]));
+}
+
+#[tokio::test]
+async fn a_coordinator_that_never_settles_fails_the_job_in_the_end() {
+    use rdkafka::types::RDKafkaApiKey;
+    use rdkafka::types::RDKafkaRespErr::RD_KAFKA_RESP_ERR_NOT_COORDINATOR as NotCoordinator;
+    let c = cluster();
+    let b = c.bootstrap_servers();
+    let attempts = usize::try_from(COORDINATOR_ATTEMPTS).unwrap();
+    c.request_errors(RDKafkaApiKey::OffsetFetch, &vec![NotCoordinator; attempts]);
+    let Err(e) = KafkaSource::open(&job(&b, &json!({}))) else {
+        panic!("a coordinator that never settles is not waited for forever");
+    };
+    assert!(e.0.contains("NotCoordinator"), "{e:?}");
 }

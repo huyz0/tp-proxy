@@ -245,6 +245,14 @@ mod tests {
     }
 
     #[test]
+    fn a_name_deep_in_an_array_is_mapped_even_after_unchanged_elements() {
+        let body = br#"{"list":[{"x":1},{"namespace":"t_acme__orders"}]}"#;
+        let out = meta(body, Some(&prefix())).unwrap();
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["list"][1]["namespace"], "orders");
+    }
+
+    #[test]
     fn metadata_that_mentions_a_name_only_elsewhere_keeps_its_bytes() {
         let body = br#"{"note":"t_acme__orders", "id":"t_acme__"}"#;
         assert!(matches!(meta(body, Some(&prefix())), Ok(Cow::Borrowed(b)) if b == body));

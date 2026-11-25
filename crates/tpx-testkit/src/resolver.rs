@@ -11,7 +11,8 @@
 //! | `slow-<ms>-*` | after `<ms>` milliseconds, the answer for `*`'s shape |
 //! | `nokms-*` | a grant without `kms` |
 //! | `noctx-*` | a key with an empty encryption context |
-//! | `region-<r>-*` | the answer for `*`'s shape, in region `<r>` |
+//! | `ref-<name>--*` | the answer for `*`'s shape, with `secret_ref` `<name>` |
+//! | `region-<r>-*` | the answer for `*`'s shape, in region `<r>`; a region with dashes ends at `--` (`region-gcp-us-central1--acme`) |
 //! | `noperm-*` | the full grant with no permissions |
 //! | anything else | the full grant |
 //!
@@ -109,12 +110,17 @@ pub fn prefix_plan(req: &ResolveRequest) -> Plan {
 }
 
 fn full(tenant: &str, shape: &str, req: &ResolveRequest) -> Option<Resolved> {
+    // `ref-<name>--` names the grant's `secret_ref`, for deploy configs
+    // whose `credential_files` use their own names (P12 docs tier).
+    let (secret_ref, shape) = match shape.strip_prefix("ref-") {
+        Some(rest) => rest.split_once("--")?,
+        None => (MOCK_SECRET_REF, shape),
+    };
     // `region-<r>-` picks the region and composes with the other shapes.
+    // A region with dashes in its name ends at `--`:
+    // `region-gcp-us-central1--acme`.
     let (region, shape) = match shape.strip_prefix("region-") {
-        Some(rest) => {
-            let (r, shape) = rest.split_once('-')?;
-            (r, shape)
-        }
+        Some(rest) => rest.split_once("--").or_else(|| rest.split_once('-'))?,
         None => ("local", shape),
     };
     // A `foreign-` namespace belongs to another tenant.
@@ -147,7 +153,7 @@ fn full(tenant: &str, shape: &str, req: &ResolveRequest) -> Option<Resolved> {
             physical_namespace,
             list_prefix: Some(ListPrefix::parse(&prefix).ok()?),
             region: Region::parse(region).ok()?,
-            upstream: Credential::SecretRef(MOCK_SECRET_REF.to_owned()),
+            upstream: Credential::SecretRef(secret_ref.to_owned()),
             kms,
             permissions: if shape.starts_with("noperm-") {
                 Permissions::default()

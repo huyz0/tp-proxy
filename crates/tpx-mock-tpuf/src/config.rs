@@ -15,6 +15,11 @@ pub struct Config {
     /// `MOCK_CONTEXT_FIELD`, default `encryption_context`: the name of the
     /// encryption context field inside a customer-managed `encryption` object.
     pub context_field: String,
+    /// `MOCK_SINK=1`, default off: every turbopuffer route reads its body
+    /// and answers 200 with a fixed small body, without validating,
+    /// storing or recording it, so a capacity run measures the proxy and
+    /// not the mock.
+    pub sink: bool,
 }
 
 impl Default for Config {
@@ -23,6 +28,7 @@ impl Default for Config {
             listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
             latency: Duration::ZERO,
             context_field: "encryption_context".to_owned(),
+            sink: false,
         }
     }
 }
@@ -52,6 +58,13 @@ impl Config {
             }
             c.context_field = v;
         }
+        if let Some(v) = get("MOCK_SINK") {
+            c.sink = match v.as_str() {
+                "1" => true,
+                "0" => false,
+                _ => return Err(format!("MOCK_SINK={v:?} must be 1 or 0")),
+            };
+        }
         Ok(c)
     }
 }
@@ -80,8 +93,10 @@ mod tests {
             ("MOCK_LISTEN", "127.0.0.1:9000"),
             ("MOCK_LATENCY_MS", "5"),
             ("MOCK_CONTEXT_FIELD", "ctx"),
+            ("MOCK_SINK", "1"),
         ]))
         .unwrap();
+        assert!(c.sink);
         assert_eq!(c.listen.port(), 9000);
         assert_eq!(c.latency, Duration::from_millis(5));
         assert_eq!(c.context_field, "ctx");
@@ -93,6 +108,7 @@ mod tests {
             ("MOCK_LISTEN", "nope"),
             ("MOCK_LATENCY_MS", "-1"),
             ("MOCK_CONTEXT_FIELD", "key_name"),
+            ("MOCK_SINK", "yes"),
         ] {
             let err = Config::from_env(env(&[(k, v)])).unwrap_err();
             assert!(err.contains(k), "{err}");

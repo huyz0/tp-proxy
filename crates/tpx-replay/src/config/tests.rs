@@ -396,3 +396,5 @@ fn load_reads_the_disk() {
     let e = Job::load(&dir.path().join("missing.json")).unwrap_err();
     assert!(matches!(e, ConfigError::File { .. }), "{e}");
 }
+#[path = "guide_tests.rs"]
+mod guide;

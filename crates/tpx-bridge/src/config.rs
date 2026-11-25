@@ -192,6 +192,15 @@ mod tests {
         );
     }
 
+    /// The bridge config the user guide shows (P12-AC5) parses.
+    #[test]
+    fn the_guide_config_parses() {
+        let text = include_str!("../../../deploy/bridge/config.json");
+        let c = Config::parse(text).unwrap();
+        assert_eq!(c.kafka().topic, "tpx.mutations");
+        assert!(matches!(c.claims(), ClaimConfig::S3 { .. }));
+    }
+
     #[test]
     fn every_store_kind_parses() {
         let c = Config::parse(

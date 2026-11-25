@@ -1,0 +1,15 @@
+{
+  "job": "acme-orders-to-globex",
+  "brokers": "kafka-0.kafka:9092",
+  "topic": "tpx.mutations",
+  "proxy": "http://tp-proxy:10000",
+  "source": { "tenant": "acme", "namespaces": { "orders": "orders_copy" } },
+  "target": {
+    "headers": { "x-tenant": "globex" },
+    "secret_headers": { "authorization": "/run/secrets/globex-token" }
+  },
+  "start": "earliest",
+  "stop": "now",
+  "on_failure": "stop",
+  "max_in_flight": 16
+}

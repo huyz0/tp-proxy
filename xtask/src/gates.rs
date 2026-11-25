@@ -2,6 +2,7 @@
 //! phase. A phase adds its own row in its pull request; a phase without a row
 //! has no gate yet and fails, so nobody can claim one passed.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::proc::{Outcome, read, rel, walk};
@@ -56,6 +57,31 @@ pub enum Check {
         /// Added p50 budget.
         p50_us: u64,
     },
+    /// The `scale` tier's sweep record holds the module's added p99 and
+    /// tail amplification within these at every level (P12-AC1).
+    Sweep {
+        /// Added p99 budget.
+        p99_us: u64,
+        /// p99 / p50 budget.
+        tail: f64,
+    },
+    /// Both backends' soak records ran at least `seconds`, saw no fault
+    /// apart from the outage, and grew under `growth_pct` (P12-AC2, AC3).
+    Soak {
+        /// The shortest soak that counts.
+        seconds: u64,
+        /// Memory growth budget, percent.
+        growth_pct: f64,
+    },
+    /// The cold-start storm called the resolver exactly this many times.
+    ColdStorm(u64),
+    /// Every earlier phase's gate, each distinct check run once (P12).
+    Previous,
+    /// `cargo xtask e2e --prove`: every security check fails on its broken
+    /// case (P12-AC4).
+    Prove,
+    /// `cargo xtask release --dry-run` (P12-AC6).
+    ReleaseDryRun,
     /// The record the `capture` tier writes holds a write's added p50 with
     /// capture on over capture off within these microseconds.
     CaptureWrite {
@@ -68,6 +94,29 @@ pub enum Check {
 mod table;
 pub use table::GATES;
 
+#[path = "gate_run.rs"]
+mod checks;
+use checks::{Runners, one};
+
+/// The checks a gate runs, each with the phase it belongs to: `phase`'s
+/// own, with [`Check::Previous`] expanded in place to every earlier row's.
+pub fn sequence(
+    phase: &'static str,
+    checks: &'static [Check],
+) -> Vec<(&'static str, &'static Check)> {
+    let mut out = Vec::new();
+    for check in checks {
+        if let Check::Previous = check {
+            for (earlier, rows) in GATES.iter().take_while(|(p, _)| *p != phase) {
+                out.extend(rows.iter().map(|c| (*earlier, c)));
+            }
+        } else {
+            out.push((phase, check));
+        }
+    }
+    out
+}
+
 /// Run the gate for `phase`.
 pub fn run(
     root: &Path,
@@ -76,53 +125,15 @@ pub fn run(
     cov: &dyn Fn(&Path, &str) -> Outcome,
     e2e: &dyn Fn(&Path, &str) -> Outcome,
 ) -> Outcome {
-    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
+    let Some((phase, checks)) = GATES.iter().find(|(p, _)| *p == phase) else {
         return Err(format!(
             "gate {phase} is not defined: {phase} adds its row to GATES in xtask/src/gate_table.rs"
         ));
     };
-    for check in *checks {
-        match check {
-            Check::Ci => ci(root)?,
-            Check::Coverage(crates) => {
-                for c in *crates {
-                    cov(root, c)?;
-                }
-            }
-            Check::Traced => traced(root, phase)?,
-            Check::Adrs(n) => adrs(root, *n)?,
-            Check::Skills(required) => skills(root, required)?,
-            Check::Benches(cases) => crate::bench::recorded(root, cases)?,
-            Check::BenchBudgets(budgets) => crate::bench::within(root, budgets)?,
-            Check::Fuzz(seconds) => crate::fuzz::run(
-                root,
-                &crate::fuzz::Request {
-                    target: None,
-                    seconds: *seconds,
-                },
-            )?,
-            Check::Measured(numbers) => measured(root, numbers)?,
-            Check::E2e(tiers) => {
-                for t in *tiers {
-                    e2e(root, t)?;
-                }
-            }
-            Check::FrozenProto(path) => frozen_proto(root, path)?,
-            Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
-            Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
-            Check::BackendComparison => backend_comparison(root)?,
-            Check::CaptureWrite { p50_us } => crate::bench::capture_write(root, *p50_us)?,
-            Check::Integration(crates) => {
-                for c in *crates {
-                    crate::proc::run(
-                        root,
-                        "cargo",
-                        &["test", "-p", c, "--features", "integration"],
-                        &[],
-                    )?;
-                }
-            }
-        }
+    let fns = Runners { ci, cov, e2e };
+    let mut done = BTreeSet::new();
+    for (p, check) in sequence(phase, checks) {
+        one(root, p, check, &fns, &mut done)?;
     }
     println!("\nxtask: gate {phase} passed");
     Ok(())

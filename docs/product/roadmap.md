@@ -20,7 +20,7 @@ pull request.
 | [P09](../plan/phases/P09-capture-bridge.md) | Capture bridge: mirror, outcome join, spool, Kafka | P08 | done |
 | [P10](../plan/phases/P10-replay.md) | Replayer | P09 | done |
 | [P11](../plan/phases/P11-extproc-backend.md) | ext_proc backend | P08 | done |
-| [P12](../plan/phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | not started |
+| [P12](../plan/phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | done |
 
 ## Adding a phase's gate
 

@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rdkafka::consumer::{CommitMode, Consumer as _, StreamConsumer};
+use rdkafka::error::{KafkaError, RDKafkaErrorCode};
 use rdkafka::message::{Headers as _, Message as _};
 use rdkafka::{ClientConfig, Offset, TopicPartitionList};
 
 use crate::config::{Job, KafkaSettings, Start, Stop};
 use crate::record::Polled;
-use crate::source::{Source, SourceError};
+use crate::source::{Source, SourceError, Wait};
 
 /// How long a metadata, watermark or offset query may take.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -23,8 +24,45 @@ pub const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// a stop position past a control record or a compacted gap is reached.
 pub const IDLE_CHECK: Duration = Duration::from_millis(250);
 
+/// How many times a group coordinator that is moving or loading is
+/// waited out before the job gives up.
+pub const COORDINATOR_ATTEMPTS: u32 = 10;
+
 fn err(e: impl std::fmt::Display) -> SourceError {
     SourceError(e.to_string())
+}
+
+/// The broker's answer while a group's coordinator is elected, moved or
+/// loading its offsets: a broker that has just started, or failed over,
+/// gives it for a while to every group.
+fn coordinator_settling(e: &KafkaError) -> bool {
+    matches!(
+        e.rdkafka_error_code(),
+        Some(
+            RDKafkaErrorCode::NotCoordinator
+                | RDKafkaErrorCode::CoordinatorLoadInProgress
+                | RDKafkaErrorCode::CoordinatorNotAvailable
+        )
+    )
+}
+
+/// The group's committed offsets, waiting out a settling coordinator with
+/// a backoff of 100 ms per attempt (4.5 s in all). Only at startup, before
+/// any record is read, so the blocking wait delays nothing else.
+fn committed(
+    consumer: &StreamConsumer,
+    tpl: &TopicPartitionList,
+) -> Result<TopicPartitionList, SourceError> {
+    let mut attempt = 1;
+    loop {
+        match consumer.committed_offsets(tpl.clone(), QUERY_TIMEOUT) {
+            Err(e) if coordinator_settling(&e) && attempt < COORDINATOR_ATTEMPTS => {
+                std::thread::sleep(Duration::from_millis(100) * attempt);
+                attempt += 1;
+            }
+            r => return r.map_err(err),
+        }
+    }
 }
 
 /// The consumer settings for `job`, in the order they are applied: the
@@ -160,9 +198,7 @@ impl KafkaSource {
         for p in marks.keys() {
             tpl.add_partition(&job.topic, *p);
         }
-        let committed = consumer
-            .committed_offsets(tpl, QUERY_TIMEOUT)
-            .map_err(err)?;
+        let committed = committed(&consumer, &tpl)?;
         let by_time = match &job.start {
             Start::Timestamp(t) => Some(Self::by_time(&consumer, &job.topic, *t)?),
             _ => None,
@@ -289,13 +325,17 @@ impl Source for KafkaSource {
         }
     }
 
-    fn commit(&mut self, next: &BTreeMap<i32, i64>) -> Result<(), SourceError> {
+    fn commit(&mut self, next: &BTreeMap<i32, i64>, wait: Wait) -> Result<(), SourceError> {
         let mut tpl = TopicPartitionList::new();
         for (p, o) in next {
             tpl.add_partition_offset(&self.topic, *p, Offset::Offset(*o))
                 .map_err(err)?;
         }
-        self.consumer.commit(&tpl, CommitMode::Sync).map_err(err)
+        let mode = match wait {
+            Wait::Background => CommitMode::Async,
+            Wait::Sync => CommitMode::Sync,
+        };
+        self.consumer.commit(&tpl, mode).map_err(err)
     }
 
     fn lag(&self, next: &BTreeMap<i32, i64>) -> u64 {

@@ -361,3 +361,22 @@ async fn control_routes_are_not_recorded_and_reset_clears_everything() {
     assert_eq!(mock.config().context_field, CTX);
     assert!(format!("{mock:?}").contains("Mock"));
 }
+
+#[tokio::test]
+async fn a_sink_answers_every_route_without_validating_or_recording() {
+    let (mock, app) = app_with(Config {
+        sink: true,
+        ..Config::default()
+    });
+    // Not a valid write: the sink never reads it as one.
+    let (status, body) = call(&app, "POST", "/v2/namespaces/ns", Some(json!({"nope": 1}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "OK");
+    let (status, body) = call(&app, "POST", "/v2/namespaces/ns/query", Some(json!({}))).await;
+    assert_eq!((status, body["rows"].clone()), (200, json!([])));
+    assert!(mock.recorded().is_empty());
+    let (status, _) = call(&app, "GET", "/not/a/route", None).await;
+    assert_eq!(status, 404, "only turbopuffer routes are sunk");
+    let (status, _) = call(&app, "GET", "/_mock/health", None).await;
+    assert_eq!(status, 200, "control routes still answer");
+}

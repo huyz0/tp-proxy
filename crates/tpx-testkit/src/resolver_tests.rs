@@ -94,6 +94,12 @@ fn region_picks_the_region_and_composes() {
     assert_eq!(r.grant.region.as_str(), "eu");
     assert!(r.grant.kms.is_none());
     assert_eq!(ok("acme", None).1.grant.region.as_str(), "local");
+    let (_, r) = ok("region-gcp-us-central1--acme", Some("o"));
+    assert_eq!(r.grant.region.as_str(), "gcp-us-central1");
+    assert!(r.grant.kms.is_some());
+    let (_, r) = ok("ref-tpuf-prod--region-gcp-us-central1--acme", Some("o"));
+    assert_eq!(r.grant.region.as_str(), "gcp-us-central1");
+    assert!(matches!(&r.grant.upstream, Credential::SecretRef(s) if s == "tpuf-prod"));
 }
 
 #[test]

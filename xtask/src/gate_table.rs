@@ -4,7 +4,8 @@
 use super::Check;
 use crate::budgets::{
     CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, CAPTURE_ADDED_P50_US, CMEK_WRITE_ADDED_P50_US,
-    FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS, WRITE_INSERT_INSTRUCTIONS_1KIB,
+    COLD_STORM_RESOLVER_CALLS, FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS, SOAK_MEMORY_GROWTH_PCT,
+    SOAK_SECONDS, TAIL_AMPLIFICATION_MAX, WRITE_INSERT_INSTRUCTIONS_1KIB,
     WRITE_SCAN_INSTRUCTIONS_PER_KIB, WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
 };
 
@@ -197,6 +198,31 @@ pub const GATES: &[(&str, &[Check])] = &[
                 "extproc",
             ]),
             Check::BackendComparison,
+        ],
+    ),
+    // P12: every earlier gate (each distinct check once), prove mode, the
+    // guide's configs, the release dry run, and the scale tier on both
+    // backends writing the sweep, storm and soak records judged after it
+    // (ADR 0029).
+    (
+        "P12",
+        &[
+            Check::Ci,
+            Check::Previous,
+            Check::Coverage(&["tpx-replay", "tpx-bridge", "tpx-testkit", "xtask"]),
+            Check::Traced,
+            Check::Prove,
+            Check::E2e(&["docs", "scale", "scale --backend extproc"]),
+            Check::ReleaseDryRun,
+            Check::Sweep {
+                p99_us: CACHE_HIT_ADDED_P99_US,
+                tail: TAIL_AMPLIFICATION_MAX,
+            },
+            Check::ColdStorm(COLD_STORM_RESOLVER_CALLS),
+            Check::Soak {
+                seconds: SOAK_SECONDS,
+                growth_pct: SOAK_MEMORY_GROWTH_PCT,
+            },
         ],
     ),
 ];

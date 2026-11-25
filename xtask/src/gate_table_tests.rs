@@ -31,3 +31,27 @@ fn p10_runs_the_replay_tier_and_holds_the_replayers_floor() {
     );
     assert!(checks.iter().any(|c| matches!(c, Check::Traced)));
 }
+
+#[test]
+fn p12_judges_the_scale_records_after_both_scale_tiers_write_them() {
+    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P12") else {
+        panic!("P12 has a gate row")
+    };
+    let tiers = checks.iter().position(|c| {
+        matches!(c, Check::E2e(t) if t.contains(&"scale") && t.contains(&"scale --backend extproc"))
+    });
+    for judge in [
+        checks
+            .iter()
+            .position(|c| matches!(c, Check::Sweep { p99_us: 1_000, .. })),
+        checks.iter().position(|c| matches!(c, Check::ColdStorm(1))),
+        checks
+            .iter()
+            .position(|c| matches!(c, Check::Soak { seconds: 1_800, .. })),
+    ] {
+        assert!(
+            tiers.is_some() && judge.is_some() && tiers < judge,
+            "{checks:?}"
+        );
+    }
+}

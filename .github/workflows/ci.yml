@@ -76,6 +76,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
 
+  # P12: the RustSec advisory database against Cargo.lock, beside cargo
+  # deny's licence, source and duplicate checks.
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
   e2e:
     name: xtask e2e mocks
     runs-on: ubuntu-latest

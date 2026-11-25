@@ -114,7 +114,10 @@ The last line is the summary, also written to stderr:
 ```
 
 `stopped` is `end`, `failure` or `signal`; `lag` is the records left between
-the committed offsets and the end offsets when the job stopped.
+the committed offsets and the end offsets when the job stopped. After a
+signal, writes still in flight 20 s later (`STOP_GRACE`, P12) are abandoned
+uncommitted and counted as `abandoned`, present only when not zero; a
+restart sends them again.
 
 ## The library
 
@@ -137,7 +140,7 @@ pub fn reshape(route: Route, body: &[u8], sources: Option<&BTreeMap<PhysicalName
 pub struct Polled { pub partition: i32, pub offset: i64, pub key: Vec<u8>, pub headers: Vec<(String, Vec<u8>)>, pub value: Vec<u8> }
 pub trait Source {
     fn next(&mut self) -> impl Future<Output = Result<Option<Polled>, SourceError>> + Send; // None: stop position reached
-    fn commit(&mut self, next: &BTreeMap<i32, i64>) -> Result<(), SourceError>;
+    fn commit(&mut self, next: &BTreeMap<i32, i64>, wait: Wait) -> Result<(), SourceError>; // Background while running, Sync at the end (P12)
     fn lag(&self, next: &BTreeMap<i32, i64>) -> u64;
 }
 // KafkaSource (rdkafka) and, for tests, MemorySource.

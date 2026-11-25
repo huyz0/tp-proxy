@@ -1,0 +1,61 @@
+# Capturing mutations
+
+With capture on, every mutating request that turbopuffer accepted is
+published to Kafka, as it was forwarded upstream: physical namespace,
+injected encryption fields, no credential. Reads are never captured.
+
+## How it works
+
+Envoy mirrors each mutation to the `tpx-bridge` sidecar on
+`127.0.0.1:9090` and sends its access log entry for the same request to
+`127.0.0.1:9091`. The bridge joins the two by request id, so it knows the
+upstream status, and publishes only 2xx outcomes. The mirror is
+fire-and-forget: a slow or absent bridge never delays or fails a client
+request. Measured cost on the request path: about 0.1 ms at p50.
+
+[deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is the Envoy
+side. The ext_proc backend does not capture yet.
+
+## The bridge
+
+```bash
+tpx-bridge --config /etc/tpx-bridge/config.json
+```
+
+[deploy/bridge/config.json](../../deploy/bridge/config.json) is a production
+starting point: two brokers, SASL over TLS, bodies over the inline cap
+claim-checked to S3. Every field has a default; the ones you will change:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `brokers` | `localhost:9092` | Bootstrap servers |
+| `topic` | `tpx.mutations` | Accepted mutations |
+| `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (no outcome before `join_timeout_ms`, or a duplicate request id) |
+| `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable |
+| `inline_cap_bytes` | 768 KiB | Larger bodies go to `claim_check` and the record carries its URL and SHA-256 |
+| `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |
+| `gap_alert_threshold` | 0 | Raise `tpx_bridge_gap_alert` once more than this many mutations were lost |
+| `kafka` | `{}` | Extra librdkafka settings |
+
+Object store credentials come from the environment, as the S3 and GCS
+clients read them. A SASL password goes in the `kafka` map
+(`sasl.password`), so mount a config that holds one as a secret. The bridge
+never prints a setting's value, only its name.
+
+Give the spool a persistent volume. A bridge restart then resumes from the
+spool; a lost spool loses what it held, and the gap counter says how much.
+
+## Records
+
+- Key: the physical namespace. Records for one namespace keep their order.
+- Value: the body as forwarded, or empty with a `claim-check` header.
+- Headers: `tpx-version`, `request-id`, `tenant-id`, `logical-ns`,
+  `physical-ns`, `region`, `route`, `status`, `captured-at` and more (see `docs/specs/P09-capture-bridge/contracts.md`).
+- Delivery is at least once. Consumers must deduplicate by `request-id`.
+
+## Health
+
+`GET :9092/ready` and `GET :9092/metrics`. Watch
+`tpx_bridge_gap_total` (mutations seen by Envoy that never reached Kafka),
+`tpx_bridge_dead_letters_total`, `tpx_bridge_spooled_bytes` and
+`tpx_bridge_unacked`.

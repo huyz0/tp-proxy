@@ -20,6 +20,8 @@ struct Scripted {
     hang_first: bool,
     refuse: bool,
     down: bool,
+    /// Fail with this gRPC status, which is not a transport failure.
+    status: Option<i32>,
 }
 
 impl Scripted {
@@ -40,6 +42,9 @@ impl Resolver for Scripted {
         }
         if self.down {
             return Err(ResolveError::Unavailable(Unavailable::DeadlineExceeded));
+        }
+        if let Some(code) = self.status {
+            return Err(ResolveError::Unavailable(Unavailable::Status(code)));
         }
         out
     }
@@ -125,6 +130,28 @@ async fn followers_share_a_transport_failure_rather_than_queueing() {
         assert_eq!(t.await.unwrap().unwrap(), "beta");
     }
     assert_eq!(up.calls(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn followers_ask_for_themselves_after_a_failure_that_is_not_transport() {
+    let (c, _) = cache(10_000);
+    let up = Arc::new(FakeResolver::new());
+    for t in storm(&c, &up, "acme", 1) {
+        assert_eq!(t.await.unwrap().unwrap(), "acme");
+    }
+    let failing = Arc::new(Scripted {
+        status: Some(13),
+        ..Scripted::default()
+    });
+    for t in storm(&c, &failing, "slow-50-gamma", 3) {
+        assert_eq!(
+            t.await.unwrap().unwrap_err(),
+            ResolveError::Unavailable(Unavailable::Status(13))
+        );
+    }
+    // A status may be the leader's own request's fault, so nobody else
+    // takes it: each follower resolved again.
+    assert_eq!(failing.calls(), 3);
 }
 
 #[tokio::test(start_paused = true)]

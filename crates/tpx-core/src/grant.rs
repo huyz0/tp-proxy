@@ -238,7 +238,7 @@ mod tests {
         let kms = Kms::new(KmsProvider::Aws, "arn:aws:kms:k1".to_owned(), ctx).unwrap();
         assert_eq!(kms.provider(), KmsProvider::Aws);
         assert_eq!(kms.key_name(), "arn:aws:kms:k1");
-        assert_eq!(kms.encryption_context().len(), 1);
+        assert_eq!(kms.encryption_context()["tenant"], "acme-secret-ctx");
         let dbg = format!("{kms:?}");
         assert!(!dbg.contains("arn:aws"), "{dbg}");
         assert!(!dbg.contains("acme-secret-ctx"), "{dbg}");

@@ -12,21 +12,21 @@
 // body, which clippy.toml already lets unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod capacity;
 pub mod capture;
+mod plane;
+pub mod prove;
 pub mod replay;
+pub mod scale;
 pub mod writes;
+
+use plane::envoy_for;
 
 use capture::{NOCAPTURE_PORT, capture_services};
 
 use reqwest::Method;
 use serde_json::Value;
-use tpx_testkit::envoy::{
-    Capture, ExtProcBootstrap, ModuleBootstrap, RegionCluster, extproc_bootstrap, module_bootstrap,
-};
-use tpx_testkit::services::{
-    EXTPROC_METRICS_PORT, EXTPROC_SOCKET, extproc, extproc_envoy, minifugu, mock_resolver,
-    mock_tpuf, module_envoy,
-};
+use tpx_testkit::services::{EXTPROC_METRICS_PORT, minifugu, mock_resolver, mock_tpuf};
 use tpx_testkit::{Network, Running, TpufClient, start};
 
 /// The key the module reads from the mounted credential file.
@@ -94,7 +94,7 @@ pub async fn up(test: &str, plain: bool) -> Stack {
 
 /// Start the stack on `backend`.
 pub async fn up_with(backend: Backend, test: &str, plain: bool) -> Stack {
-    up_configured(backend, test, plain, true, None).await
+    up_configured(backend, test, plain, true, None, &Tuning::default()).await
 }
 
 async fn url_if(envoy: &Running, port: u16, wanted: bool) -> Option<String> {
@@ -109,20 +109,64 @@ async fn url_if(envoy: &Running, port: u16, wanted: bool) -> Option<String> {
 /// off, as a deploy runs by default: on ext_proc the header costs a second
 /// round trip per request, so latency is measured without it.
 pub async fn up_for_latency(test: &str, plain: bool) -> Stack {
-    up_configured(Backend::from_env(), test, plain, false, None).await
+    up_configured(
+        Backend::from_env(),
+        test,
+        plain,
+        false,
+        None,
+        &Tuning::default(),
+    )
+    .await
 }
 
-async fn up_configured(
+/// What a run changes in the stack it starts; the default changes
+/// nothing.
+#[derive(Debug, Default)]
+pub struct Tuning {
+    /// More Envoy arguments.
+    pub envoy_args: Vec<String>,
+    /// Envoy's worker threads, in place of one.
+    pub workers: Option<usize>,
+    /// The CPUs Envoy runs on, and those every other container does.
+    pub envoy_cpus: Option<String>,
+    pub other_cpus: Option<String>,
+    /// The mock answers every route without validating or storing.
+    pub sink: bool,
+}
+
+impl Tuning {
+    fn other(&self, mut s: tpx_testkit::Service) -> tpx_testkit::Service {
+        s.cpuset.clone_from(&self.other_cpus);
+        s
+    }
+
+    fn envoy(&self, s: &mut tpx_testkit::Service) {
+        s.cmd.extend(self.envoy_args.iter().cloned());
+        if let Some(w) = self.workers {
+            let at = s.cmd.iter().position(|a| a == "--concurrency").unwrap();
+            s.cmd[at + 1] = w.to_string();
+        }
+        s.cpuset.clone_from(&self.envoy_cpus);
+    }
+}
+
+pub async fn up_configured(
     backend: Backend,
     test: &str,
     plain: bool,
     decision: bool,
     capture: Option<Value>,
+    tune: &Tuning,
 ) -> Stack {
     let net = Network::create(test).await.unwrap();
-    let mock = start(mock_tpuf(), &net).await.unwrap();
-    let minifugu = start(minifugu(), &net).await.unwrap();
-    let resolver = start(mock_resolver(), &net).await.unwrap();
+    let mut mock_svc = tune.other(mock_tpuf());
+    if tune.sink {
+        mock_svc = mock_svc.with_env("MOCK_SINK", "1");
+    }
+    let mock = start(mock_svc, &net).await.unwrap();
+    let minifugu = start(tune.other(minifugu()), &net).await.unwrap();
+    let resolver = start(tune.other(mock_resolver()), &net).await.unwrap();
     let (redpanda, bridge) = match capture {
         Some(config) => {
             let (rp, b) = capture_services(&net, config).await;
@@ -140,6 +184,7 @@ async fn up_configured(
         mirror.as_deref(),
     )
     .await;
+    tune.envoy(&mut svc);
     if plain {
         svc.extra_ports.push(10001);
     }
@@ -169,85 +214,6 @@ async fn up_configured(
         admin,
         http: reqwest::Client::new(),
         net,
-    }
-}
-
-/// Envoy's service in front of the mock (region `b`) and minifugu (region
-/// `local`), with the stack's filter config.
-async fn envoy_for(
-    backend: Backend,
-    net: &Network,
-    (mock, minifugu): (&Running, &Running),
-    plain: bool,
-    decision: bool,
-    mirror: Option<&str>,
-) -> (tpx_testkit::Service, Option<Running>) {
-    let (mock_addr, mf_addr) = (mock.internal_addr(), minifugu.internal_addr());
-    let regions = [
-        RegionCluster {
-            name: "local",
-            upstream: &mf_addr,
-            tls_sni: None,
-        },
-        RegionCluster {
-            name: "b",
-            upstream: &mock_addr,
-            tls_sni: None,
-        },
-    ];
-    let config = format!(
-        r#"{{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":1000,"decision_header":{decision},"credential_files":{{"tpuf-local":"{KEY_FILE}"}}}}"#
-    );
-    let plain_to = plain.then_some((10001, mock_addr.as_str()));
-    data_plane(backend, net, &regions, &config, plain_to, mirror).await
-}
-
-/// The Envoy service for `backend`, and the ext_proc service it needs,
-/// already started. With `mirror` (the bridge's `host:9090`, its access log
-/// on 9091), the module captures.
-async fn data_plane(
-    backend: Backend,
-    net: &Network,
-    regions: &[RegionCluster<'_>],
-    config: &str,
-    plain_to: Option<(u16, &str)>,
-    mirror: Option<&str>,
-) -> (tpx_testkit::Service, Option<Running>) {
-    let als = mirror.map(|m| m.replace(":9090", ":9091"));
-    match backend {
-        Backend::Module => {
-            let bootstrap = module_bootstrap(&ModuleBootstrap {
-                listen_port: 10000,
-                plain: plain_to,
-                regions,
-                filter_config: config,
-                capture: mirror.zip(als.as_deref()).map(|(m, a)| Capture {
-                    mirror: m,
-                    access_log: a,
-                    compare_port: Some(NOCAPTURE_PORT),
-                }),
-            })
-            .unwrap();
-            let svc =
-                module_envoy(&bootstrap, 10000, IMAGE).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
-            (svc, None)
-        }
-        Backend::ExtProc => {
-            assert!(mirror.is_none(), "the ext_proc backend does not capture");
-            // The service reads the key file, and its socket must exist
-            // before Envoy connects.
-            let x = extproc(config).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
-            let x = start(x, net).await.unwrap();
-            let bootstrap = extproc_bootstrap(&ExtProcBootstrap {
-                listen_port: 10000,
-                plain: plain_to,
-                regions,
-                socket: EXTPROC_SOCKET,
-                message_timeout_ms: MESSAGE_TIMEOUT_MS,
-            })
-            .unwrap();
-            (extproc_envoy(&bootstrap, 10000), Some(x))
-        }
     }
 }
 

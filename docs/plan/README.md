@@ -39,7 +39,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P09](phases/P09-capture-bridge.md) | Capture bridge: mirror, outcome join, spool, Kafka | P08 | done |
 | [P10](phases/P10-replay.md) | Replayer | P09 | done |
 | [P11](phases/P11-extproc-backend.md) | ext_proc backend | P08 | done |
-| [P12](phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | not started |
+| [P12](phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | done |
 
 P02 to P06 can run in parallel threads once P00 lands, because each works in its
 own crate against contracts fixed in P00 and P03. P07 is the first integration

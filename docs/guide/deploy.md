@@ -1,0 +1,107 @@
+# Deploying tp-proxy
+
+## Pieces
+
+| Piece | Image or artifact | What it does |
+|---|---|---|
+| Envoy with the module | `tpx-module` image: stock `envoyproxy/envoy:v1.37.0` plus `libtpx_module.so` | Terminates client traffic and runs the brain in process |
+| Your resolver | yours | Answers `tpx.resolver.v1.TenantResolver` on a Unix socket ([resolver.md](resolver.md)) |
+| `tpx-extproc` (optional) | `tpx-extproc` image or binary | The brain as an ext_proc service, for when a custom Envoy build is not wanted |
+| `tpx-bridge` (optional) | `tpx-bridge` image or binary | Mirrors mutations to Kafka ([capture.md](capture.md)) |
+
+The release publishes the module `.so` for x86_64 and aarch64 against Envoy
+v1.37.0, so you can also copy it into your own Envoy image and set
+`ENVOY_DYNAMIC_MODULES_SEARCH_PATH` to its directory. A module built for one
+Envoy version must not be loaded into another.
+
+## One region, no capture
+
+Start from [deploy/envoy/module-one-region.yaml](../../deploy/envoy/module-one-region.yaml).
+It listens on port 10000, serves the Envoy admin API on 9901, and sends every
+request to `aws-us-east-1.turbopuffer.com` over TLS.
+
+The filter config is the JSON string inside the `filter_config` value:
+
+```json
+{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":50,
+ "credential_files":{"tpuf-prod":"/etc/tpx/keys/tpuf-prod"}}
+```
+
+Mount three things into the Envoy container:
+
+1. The config, at `/etc/envoy/envoy.yaml`.
+2. A directory shared with the resolver at `/run/tpx`, where the resolver
+   listens on `resolver.sock`.
+3. Each turbopuffer API key your grants name, one file per key. A grant
+   whose `secret_ref` is `tpuf-prod` is sent with the contents of
+   `/etc/tpx/keys/tpuf-prod`. Prefer `secret_ref` over returning the key
+   inline from the resolver: the key then never crosses the socket.
+
+Every grant must name region `aws-us-east-1`. A grant for any other region
+gets a 502 from the catch-all route, which is how a misconfigured resolver
+shows up.
+
+```bash
+docker run -p 10000:10000 -p 9901:9901 \
+  -v $PWD/deploy/envoy/module-one-region.yaml:/etc/envoy/envoy.yaml:ro \
+  -v /run/tpx:/run/tpx \
+  -v /srv/keys:/etc/tpx/keys:ro \
+  tpx-module:0.1.0
+```
+
+## Several regions and capture
+
+[deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) adds a second
+region (`gcp-us-central1`) and mirrors mutations to a `tpx-bridge` sidecar
+on `127.0.0.1:9090`, with Envoy's access log on 9091 telling the bridge how
+each one ended. To add a region, add a cluster named `tpuf_<region>` and two routes before
+the catch-all, as each existing region has: one matching both
+`x-tpx-cluster: <region>` and the presence of `x-tpx-route` (the filter
+sets it on mutations), which carries the mirror policy and goes with the other mirrored
+routes, and a plain one matching `x-tpx-cluster: <region>` alone, after
+them. With only the plain route the
+region works but its mutations are never captured. The file is generated
+from `DEPLOY_REGIONS` in `crates/tpx-testkit/src/module_yaml.rs`; adding a
+region there and regenerating keeps the routes in step.
+
+If you do not run the bridge, remove the mirror policy and the access log
+from this file, or use the one-region file as your base. A mirror to a
+missing bridge does not fail requests, but it costs a connection attempt
+per mutation.
+
+## The ext_proc backend
+
+[deploy/envoy/extproc.yaml](../../deploy/envoy/extproc.yaml) is the same
+two regions with the brain out of process. Run `tpx-extproc` beside Envoy,
+sharing `/run/tpx`:
+
+```bash
+tpx-extproc --config /etc/tpx/config.json --socket /run/tpx/extproc.sock \
+  --metrics-addr 0.0.0.0:9902
+```
+
+with [deploy/extproc/config.json](../../deploy/extproc/config.json) as its
+config. The service reads the key files itself, so mount `/etc/tpx/keys`
+into it rather than into Envoy. If the service is down, Envoy answers 500.
+
+The ext_proc backend adds a gRPC round trip per request phase, so it costs
+more latency than the module; [docs/product/perf](../product/perf/README.md)
+has the measured difference. Choose it when you cannot run a custom Envoy
+image, or want to restart the brain without restarting Envoy.
+
+## Filter config reference
+
+The module's `filter_config` and the ext_proc `--config` file take the same
+JSON. Every field has a default.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `resolver_socket` | `/run/tpx/resolver.sock` | Where the resolver listens |
+| `resolver_deadline_ms` | 50 | How long one resolve may take before it counts as unavailable |
+| `cache_capacity` | 100000 | Entries per cache map (grants, fingerprints, refusals) |
+| `cache_ttl_cap_secs` | 300 | Upper bound on any TTL the resolver returns |
+| `credential_headers` | `[]` | Extra client headers to strip before the request goes upstream; `authorization` is always replaced |
+| `credential_files` | `{}` | For each `secret_ref` a grant may name, the file holding that key |
+| `context_field` | `encryption_context` | The name of the encryption context field inside the injected encryption member (ADR 0008), until turbopuffer publishes its own |
+| `decision_header` | false | Add `x-tpx-decision` (route, cache result, region) to responses, for debugging |
+| `runtime_threads` | 1 | Threads in the module's resolver runtime |

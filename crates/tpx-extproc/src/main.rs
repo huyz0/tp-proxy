@@ -4,6 +4,14 @@
 
 use std::process::ExitCode;
 
+/// musl's own allocator, which the static binary would otherwise link,
+/// keeps memory a process has freed under churn: a 20-minute soak grew by
+/// about 320 bytes for every new tenant while the cache itself held steady.
+/// With mimalloc the same soak holds flat, at about 12 MB rather than 1.5,
+/// since mimalloc keeps its segments committed.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
 use tpx_extproc::config::{Args, read_config};
 use tpx_extproc::metrics::serve_metrics;

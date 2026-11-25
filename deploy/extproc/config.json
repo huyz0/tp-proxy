@@ -1,0 +1,5 @@
+{
+  "resolver_socket": "/run/tpx/resolver.sock",
+  "resolver_deadline_ms": 50,
+  "credential_files": { "tpuf-prod": "/etc/tpx/keys/tpuf-prod" }
+}

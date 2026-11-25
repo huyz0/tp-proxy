@@ -12,6 +12,20 @@ use crate::record::Polled;
 #[error("kafka: {0}")]
 pub struct SourceError(pub String);
 
+/// Whether a commit waits for the broker's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// Sent in the background: the periodic commits, which must not stall
+    /// the loop. A lost one is covered by the next commit that moves the
+    /// offsets; a job that has gone idle sends none until its final one,
+    /// so after a crash it re-sends at most what it finished since the
+    /// last commit the broker kept (at least once, deduplicated by
+    /// request id).
+    Background,
+    /// Waited for: the final commit, whose failure fails the run.
+    Sync,
+}
+
 /// Records in partition order, and their committed offsets.
 pub trait Source {
     /// The next record, or `None` at the stop position. Cancel-safe: a
@@ -22,8 +36,8 @@ pub trait Source {
     ///
     /// # Errors
     ///
-    /// The commit failed.
-    fn commit(&mut self, next: &BTreeMap<i32, i64>) -> Result<(), SourceError>;
+    /// The commit failed, or with [`Wait::Background`] could not be sent.
+    fn commit(&mut self, next: &BTreeMap<i32, i64>, wait: Wait) -> Result<(), SourceError>;
 
     /// Records between `next` (or the start, for a partition it does not
     /// name) and the end of each partition.
@@ -46,6 +60,8 @@ pub struct MemorySource {
     pub fail_next: Option<SourceError>,
     /// Refuse every commit.
     pub fail_commits: bool,
+    /// How each commit was asked to wait, in order.
+    pub commit_waits: Vec<Wait>,
 }
 
 impl MemorySource {
@@ -79,7 +95,8 @@ impl Source for MemorySource {
         Ok(None)
     }
 
-    fn commit(&mut self, next: &BTreeMap<i32, i64>) -> Result<(), SourceError> {
+    fn commit(&mut self, next: &BTreeMap<i32, i64>, wait: Wait) -> Result<(), SourceError> {
+        self.commit_waits.push(wait);
         if self.fail_commits {
             return Err(SourceError("commit refused".into()));
         }

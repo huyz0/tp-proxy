@@ -163,6 +163,26 @@ async fn p09_ac3_no_record_holds_a_credential() {
     all.extend(s.records(DLQ).await);
     assert!(all.len() >= 3);
     scan(&all).unwrap();
+    // P12: no component of the capture path logs a secret either. Each log
+    // is checked for its component's startup line first, so a log that
+    // was never captured cannot pass the scan.
+    let (brain, bridge, resolver) = (
+        s.brain_logs().await,
+        s.bridge().logs().await.unwrap(),
+        s.resolver.logs().await.unwrap(),
+    );
+    for (name, log, marker) in [
+        ("envoy", &brain, "starting main dispatch loop"),
+        ("bridge", &bridge, "tpx-bridge: mirrors on"),
+        ("resolver", &resolver, "tpx-mock-resolver: resolving on"),
+    ] {
+        assert!(
+            log.contains(marker),
+            "the {name} log was not captured:\n{log}"
+        );
+    }
+    let logs = format!("{brain}\n{bridge}\n{resolver}");
+    tpx_testkit::assert_absent("capture path logs", &logs, &stack::capture::SECRETS).unwrap();
 }
 
 /// The AC3 scan's positive control: it fails on a record carrying the

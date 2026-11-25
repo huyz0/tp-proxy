@@ -1,0 +1,81 @@
+name: nightly
+
+# P12: the long runs that do not fit a pull request. A long fuzz run per
+# target, cargo-mutants over the pure crates (survivors must be triaged in
+# docs/product/mutants.md), and the Docker perf and scale tiers.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: xtask fuzz, 1 hour per target
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: cargo xtask fuzz --seconds 3600
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
+  mutants:
+    name: xtask mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [tpx-core, tpx-route, tpx-json, tpx-cache, tpx-filter]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - run: cargo xtask mutants ${{ matrix.crate }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-${{ matrix.crate }}
+          path: target/mutants/${{ matrix.crate }}/mutants.out
+
+  scale:
+    name: xtask e2e perf and scale
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo xtask e2e perf scale
+      - run: cargo xtask e2e perf scale --backend extproc
+      # Judge the records against the budgets, as the P12 gate does.
+      - run: cargo xtask perf
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-records
+          path: target/perf

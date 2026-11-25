@@ -153,6 +153,26 @@ mod tests {
     }
 
     #[test]
+    fn an_encoded_prefix_key_is_recognised_as_the_prefix() {
+        for q in ["pr%65fix=foo", "%70%72%65%66%69%78=foo", "prefi%78=foo"] {
+            assert_eq!(
+                scope_list_query(Some(q), &tenant()),
+                "prefix=t_acme__foo",
+                "{q}"
+            );
+        }
+        // Not the key `prefix`: kept as ordinary parameters. `%32` is `2`,
+        // which a digit decoded off by 0x30 would read as `r`.
+        for q in ["pr%6Afix=foo", "p%32efix=foo"] {
+            assert_eq!(
+                scope_list_query(Some(q), &tenant()),
+                format!("prefix=t_acme__&{q}"),
+                "{q}"
+            );
+        }
+    }
+
+    #[test]
     fn no_client_prefix_still_scopes() {
         assert_eq!(scope_list_query(None, &tenant()), "prefix=t_acme__");
         assert_eq!(scope_list_query(Some(""), &tenant()), "prefix=t_acme__");

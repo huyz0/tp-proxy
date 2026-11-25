@@ -26,7 +26,15 @@ pub const NOCAPTURE_PORT: u16 = 10002;
 /// routes to it, and a second listener on [`NOCAPTURE_PORT`] without. The
 /// ext_proc backend does not capture (P09 is the module's).
 pub async fn up_capturing(test: &str, bridge_config: Value) -> Stack {
-    up_configured(Backend::Module, test, false, false, Some(bridge_config)).await
+    up_configured(
+        Backend::Module,
+        test,
+        false,
+        false,
+        Some(bridge_config),
+        &super::Tuning::default(),
+    )
+    .await
 }
 
 /// Redpanda, and the bridge reading `config` with Redpanda as its broker.
@@ -210,6 +218,19 @@ impl Stack {
         text.lines()
             .find_map(|l| l.strip_prefix(series)?.strip_prefix(' ')?.parse().ok())
             .unwrap_or(0)
+    }
+
+    /// A metric summed over all its labels, or 0.
+    pub async fn bridge_total(&self, name: &str) -> u64 {
+        let text = self.bridge_metrics().await;
+        text.lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let (series, v) = l.rsplit_once(' ')?;
+                let n = series.split('{').next()?;
+                (n == name).then(|| v.parse::<u64>().ok()).flatten()
+            })
+            .sum()
     }
 
     /// Wait until the bridge's `series` reaches `want`.

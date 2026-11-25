@@ -71,10 +71,10 @@ impl Args {
                     let v = value()?;
                     match v.parse::<usize>() {
                         Ok(n) if n > 0 => out.threads = Some(n),
-                        _ => return Err(format!("--threads {v:?}: a count above 0\n{USAGE}")),
+                        _ => return Err(format!("--threads {v:?}: a count above 0\n{USAGE}")), // not-a-proto: an argument
                     }
                 }
-                _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")),
+                _ => return Err(format!("unknown argument {flag:?}\n{USAGE}")), // not-a-proto: an argument
             }
         }
         Ok(out)

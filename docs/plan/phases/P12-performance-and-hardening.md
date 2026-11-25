@@ -40,7 +40,7 @@ properties with prove mode, write the user guide, and cut v0.1.0.
 
 ## Acceptance criteria
 
-- **P12-AC1** Given the concurrency sweep on the module, when judged, then cache-hit added p99 is under 1 ms at every level and tail amplification is under 5.
+- **P12-AC1** Given the concurrency sweep on the module, when judged, then cache-hit added p99 is under 1 ms at every level and tail amplification is under 5 (at a quarter of saturated throughput, request-interleaved, best of three per level: ADR 0029).
 - **P12-AC2** Given a 30-minute soak, when it ends, then error rate is zero apart from injected faults, memory is flat (under 5% growth after warm-up), and capture gap metrics are zero.
 - **P12-AC3** Given the resolver stopped for 2 minutes during the soak, when it returns, then cached tenants saw no errors and new tenants got 503 only during the outage.
 - **P12-AC4** Given `xtask e2e --prove`, when run, then every security check fails on its deliberately broken case and passes otherwise.

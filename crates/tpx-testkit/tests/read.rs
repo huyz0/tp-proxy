@@ -345,3 +345,27 @@ async fn module_metrics_reach_prometheus_with_bounded_labels() {
         "{text}"
     );
 }
+
+/// Prove mode for the log scan (P12-AC4): with Envoy logging each
+/// request's headers at debug level, as a careless deploy might, the scan
+/// of its log finds the client token, so a clean scan in AC2 means
+/// something.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e read"]
+async fn prove_the_log_scan_finds_a_logged_credential() {
+    let s = stack::prove::up_logging_headers("logprove").await;
+    let r = s
+        .call(
+            "POST",
+            "/v2/namespaces/orders/query",
+            Some("region-b-acme"),
+            Some(&json!({"rank_by": ["id", "asc"], "top_k": 1})),
+        )
+        .await;
+    assert_eq!(r.status, 404, "routed to the mock, which has no rows");
+    let logs = s.brain_logs().await;
+    assert!(
+        assert_absent("envoy log", &logs, &[CLIENT_TOKEN]).is_err(),
+        "the scan missed a token Envoy logged"
+    );
+}

@@ -34,3 +34,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0026](0026-extproc-hands-the-credential-over-as-a-header-into-filter-state.md) | The ext_proc backend hands the credential over as a header, which Envoy turns into the same filter state |
 | [0027](0027-the-capture-record-and-producer-seam-live-in-tpx-core.md) | The capture record and the producer seam live in `tpx-core` |
 | [0028](0028-durability-level-2-and-record-encryption-wait.md) | Durability level 2 and record encryption wait for a real need |
+| [0029](0029-the-sweep-is-judged-below-saturation-and-the-soak-by-its-record.md) | The concurrency sweep is judged below saturation, request-interleaved, best of three; the soak by its record |

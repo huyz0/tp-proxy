@@ -251,6 +251,47 @@ fn timestamps_format_and_parse_exactly() {
     );
 }
 
+/// Days around century and leap boundaries, where the civil arithmetic's
+/// correction terms matter, each against its day number.
+#[test]
+fn century_and_leap_days_are_named_and_parsed_exactly() {
+    for (date, day) in [
+        ("2100-02-28", 47_540),
+        ("2100-03-01", 47_541),
+        ("2101-02-28", 47_905),
+        ("2101-03-01", 47_906),
+        ("2104-02-29", 49_001),
+        ("2200-02-28", 84_064),
+        ("2200-03-01", 84_065),
+        ("2300-03-01", 120_589),
+        ("2399-12-31", 157_053),
+        ("2400-02-29", 157_113),
+        ("2400-03-01", 157_114),
+    ] {
+        let t = UNIX_EPOCH + Duration::from_hours(day * 24);
+        let text = format!("{date}T00:00:00.000Z");
+        assert_eq!(rfc3339_millis(t), text);
+        assert_eq!(parse_rfc3339_millis(&text), Some(t), "{text}");
+    }
+    assert_eq!(parse_rfc3339_millis("2100-02-29T00:00:00.000Z"), None);
+}
+
+/// Each separator and field is checked on its own, not only in company.
+#[test]
+fn one_wrong_separator_or_signed_field_is_enough_to_refuse() {
+    let good = "2026-11-24T16:13:14.123Z";
+    assert!(parse_rfc3339_millis(good).is_some());
+    for at in [4, 7, 10, 13, 16, 19, 23] {
+        let mut b = good.as_bytes().to_vec();
+        b[at] = b'0';
+        let bad = String::from_utf8(b).unwrap();
+        assert_eq!(parse_rfc3339_millis(&bad), None, "{bad}");
+    }
+    for bad in ["2026-+1-24T16:13:14.123Z", "2026-11-24T+6:13:14.123Z"] {
+        assert_eq!(parse_rfc3339_millis(bad), None, "{bad}");
+    }
+}
+
 #[test]
 fn acks_resolve_to_what_they_were_given() {
     let ready = Ack::ready(Err(ProduceError::Full));
@@ -284,4 +325,16 @@ proptest! {
         r.value = body;
         prop_assert_eq!(decode(&r).unwrap(), r);
     }
+}
+
+#[test]
+fn every_digest_byte_round_trips_through_its_hex() {
+    let mut c = record();
+    c.value.clear();
+    c.meta.claim_check = Some(ClaimCheck {
+        url: "gs://bucket/t_acme__orders/r2".into(),
+        sha256: std::array::from_fn(|i| u8::try_from(i * 37 % 256).unwrap()),
+    });
+    let back = decode(&c).unwrap();
+    assert_eq!(back, c);
 }
