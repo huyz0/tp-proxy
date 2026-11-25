@@ -1,30 +1,27 @@
 //! The whole pipeline in tier 1: `Bridge::start` with `InMemoryProducer`,
-//! an in-memory claim store, a temporary spool and `FakeClock`, fed through
-//! the real receivers over in-memory streams. Tokio's clock is paused, so
-//! the waits below are virtual.
+//! an in-memory claim store, a temporary spool and `FakeClock`, fed capture
+//! streams through the real receiver. A test that needs an outcome apart
+//! from its stream (out of order, or with no stream) sends it to the join
+//! itself. Tokio's clock is paused, so the waits below are virtual.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use envoy_types::pb::envoy::data::accesslog::v3::{
-    HttpAccessLogEntry, HttpRequestProperties, HttpResponseProperties,
-};
-use envoy_types::pb::envoy::service::accesslog::v3::StreamAccessLogsMessage;
-use envoy_types::pb::envoy::service::accesslog::v3::stream_access_logs_message::{
-    HttpAccessLogEntries, LogEntries,
-};
-use envoy_types::pb::google::protobuf::UInt32Value;
-use http_body_util::Full;
+use http_body_util::{BodyExt as _, StreamBody};
 use hyper::Request;
+use hyper::body::{Body, Frame};
 use object_store::memory::InMemory;
-use tpx_core::FakeClock;
 use tpx_core::capture::{CaptureRecord, DeadLetterReason, ProduceError, Topic};
+use tpx_core::{FakeClock, Route};
 use tpx_testkit::InMemoryProducer;
 
+use crate::capture::{ACK, CAPTURE, STATUS};
 use crate::claim::ClaimStore;
 use crate::config::Config;
-use crate::mirror::{CLUSTER, LOGICAL, PHYSICAL, REQUEST_ID, ROUTE, TENANT};
+use crate::join::Outcome;
+use crate::mirror::{CLUSTER, LOGICAL, MirrorBody, PHYSICAL, REQUEST_ID, ROUTE, TENANT};
+use crate::pipeline::Event;
 use crate::server::Bridge;
 
 struct Rig {
@@ -67,7 +64,20 @@ fn rig() -> Rig {
     rig_with(tempfile::tempdir().unwrap(), InMemoryProducer::new())
 }
 
-fn mirror(id: &str, ns: &str, body: &'static [u8]) -> Request<Full<Bytes>> {
+type Frames = StreamBody<
+    futures_util::stream::Iter<std::vec::IntoIter<Result<Frame<Bytes>, std::convert::Infallible>>>,
+>;
+
+/// A capture stream for `body`, its trailers carrying `status` if any.
+fn stream(id: &str, ns: &str, body: &'static [u8], status: Option<u32>) -> Request<Frames> {
+    let mut frames = vec![Ok(Frame::data(Bytes::from_static(body)))];
+    if let Some(status) = status {
+        let t = [(
+            hyper::header::HeaderName::from_static(STATUS),
+            status.to_string().parse().unwrap(),
+        )];
+        frames.push(Ok(Frame::trailers(t.into_iter().collect())));
+    }
     Request::post(format!("/v2/namespaces/t_acme__{ns}"))
         .header(REQUEST_ID, id)
         .header(TENANT, "acme")
@@ -75,43 +85,43 @@ fn mirror(id: &str, ns: &str, body: &'static [u8]) -> Request<Full<Bytes>> {
         .header(PHYSICAL, format!("t_acme__{ns}"))
         .header(CLUSTER, "b")
         .header(ROUTE, "write")
+        .header(CAPTURE, "1")
         .header("content-type", "application/json")
         .header("authorization", "Bearer tpuf-upstream-key-7f3a")
-        .body(Full::new(Bytes::from_static(body)))
+        .body(StreamBody::new(futures_util::stream::iter(frames)))
         .unwrap()
 }
 
-fn entry(id: &str, status: u32) -> HttpAccessLogEntry {
-    HttpAccessLogEntry {
-        request: Some(HttpRequestProperties {
-            request_id: id.into(),
-            request_headers: [(ROUTE.to_owned(), "write".to_owned())].into(),
-            ..Default::default()
-        }),
-        response: Some(HttpResponseProperties {
-            response_code: Some(UInt32Value { value: status }),
-            ..Default::default()
-        }),
-        ..Default::default()
-    }
-}
-
-fn log(entries: Vec<HttpAccessLogEntry>) -> StreamAccessLogsMessage {
-    StreamAccessLogsMessage {
-        identifier: None,
-        log_entries: Some(LogEntries::HttpLogs(HttpAccessLogEntries {
-            log_entry: entries,
-        })),
-    }
-}
-
 impl Rig {
+    /// A capture stream with its outcome; its answer, read in the
+    /// background.
     async fn write(&self, id: &str, ns: &str, body: &'static [u8], status: u32) {
-        let r = self.bridge.mirrors.handle(mirror(id, ns, body)).await;
+        let r = self.open(stream(id, ns, body, Some(status))).await;
+        tokio::spawn(r.collect());
+    }
+
+    /// The answer to `req`, which must be taken.
+    async fn open<B>(&self, req: Request<B>) -> MirrorBody
+    where
+        B: Body<Data = Bytes> + Unpin + Send + 'static,
+        B::Error: Send,
+    {
+        let r = self.bridge.mirrors.handle(req).await;
         assert_eq!(r.status(), 200);
+        r.into_body()
+    }
+
+    /// An outcome for `id` straight to the join, as a stream would send.
+    async fn outcome(&self, id: &str, status: u16) {
+        let o = Outcome {
+            request_id: id.into(),
+            status,
+            route: Some(Route::Write),
+        };
         self.bridge
-            .access_logs
-            .take(&log(vec![entry(id, status)]))
+            .mirrors
+            .events
+            .send(Event::Outcome(o))
             .await
             .unwrap();
     }
@@ -190,12 +200,12 @@ async fn a_rejected_write_is_counted_and_never_published() {
 #[tokio::test(start_paused = true)]
 async fn a_mirror_dropped_before_the_join_answers_does_not_block_its_namespace() {
     let r = rig();
-    drop(r.bridge.mirrors.handle(mirror("gone", "orders", b"{}")));
-    r.bridge
-        .access_logs
-        .take(&log(vec![entry("gone", 200)]))
-        .await
-        .unwrap();
+    drop(
+        r.bridge
+            .mirrors
+            .handle(stream("gone", "orders", b"{}", None)),
+    );
+    r.outcome("gone", 200).await;
     r.write("b", "orders", b"{}", 200).await;
     r.until("b", |r| r.ids(Topic::Mutations) == ["b"]).await;
     assert_eq!(
@@ -210,12 +220,13 @@ async fn a_mirror_dropped_before_the_join_answers_does_not_block_its_namespace()
 #[tokio::test(start_paused = true)]
 async fn writes_to_one_namespace_publish_in_order() {
     let r = rig();
-    // Mirrors first, outcomes in reverse: records still leave in mirror order.
+    // Streams first, outcomes in reverse: records still leave in stream order.
     for id in ["a", "b", "c", "d"] {
-        r.bridge.mirrors.handle(mirror(id, "orders", b"{}")).await;
+        tokio::spawn(r.open(stream(id, "orders", b"{}", None)).await.collect());
     }
-    let entries = ["d", "c", "b", "a"].map(|id| entry(id, 200)).to_vec();
-    r.bridge.access_logs.take(&log(entries)).await.unwrap();
+    for id in ["d", "c", "b", "a"] {
+        r.outcome(id, 200).await;
+    }
     r.until("four", |r| r.ids(Topic::Mutations).len() == 4)
         .await;
     assert_eq!(r.ids(Topic::Mutations), ["a", "b", "c", "d"]);
@@ -224,7 +235,7 @@ async fn writes_to_one_namespace_publish_in_order() {
 #[tokio::test(start_paused = true)]
 async fn a_mirror_without_outcome_is_dead_lettered_after_the_timeout() {
     let r = rig();
-    r.bridge.mirrors.handle(mirror("a", "orders", b"{}")).await;
+    tokio::spawn(r.open(stream("a", "orders", b"{}", None)).await.collect());
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(r.kafka.records(Topic::DeadLetter).is_empty());
     r.clock.advance(Duration::from_secs(1));
@@ -261,14 +272,18 @@ async fn a_large_body_of_a_failed_write_is_deleted_from_the_store() {
         "s3://caps/t_acme__orders/{}",
         crate::claim::hex(&sha2::Sha256::digest(body))
     );
-    let _ = r.bridge.mirrors.handle(mirror("f", "orders", body)).await;
+    tokio::spawn(r.open(stream("f", "orders", body, None)).await.collect());
     // Streamed in before the outcome is known.
-    assert_eq!(r.claims.get(&url).await.unwrap(), body);
-    r.bridge
-        .access_logs
-        .take(&log(vec![entry("f", 500)]))
-        .await
-        .unwrap();
+    let mut stored = Err(());
+    for _ in 0..1_000 {
+        stored = r.claims.get(&url).await.map_err(drop);
+        if stored.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(stored.unwrap(), body);
+    r.outcome("f", 500).await;
     for _ in 0..1_000 {
         if r.claims.get(&url).await.is_err() {
             return;
@@ -281,11 +296,7 @@ async fn a_large_body_of_a_failed_write_is_deleted_from_the_store() {
 #[tokio::test(start_paused = true)]
 async fn a_success_without_mirror_is_a_gap() {
     let r = rig();
-    r.bridge
-        .access_logs
-        .take(&log(vec![entry("lost", 200)]))
-        .await
-        .unwrap();
+    r.outcome("lost", 200).await;
     // Let the join take the outcome at the current time first.
     tokio::time::sleep(Duration::from_millis(300)).await;
     r.clock.advance(Duration::from_secs(2));
@@ -351,20 +362,13 @@ async fn failed_sends_are_retried_and_rejected_records_skipped() {
     assert_eq!(r.metric("tpx_bridge_gap_total", &[("route", "write")]), 1);
 }
 
-#[test]
-fn entries_without_an_id_or_a_captured_route_are_read_carefully() {
-    assert_eq!(crate::als::outcome(&HttpAccessLogEntry::default()), None);
-    let mut e = entry("a", 200);
-    if let Some(req) = e.request.as_mut() {
-        req.request_headers
-            .insert(ROUTE.to_owned(), "query".to_owned());
-    }
-    e.response = None;
-    let o = crate::als::outcome(&e).unwrap();
-    assert_eq!((o.status, o.route), (0, None));
-    let empty = StreamAccessLogsMessage {
-        identifier: None,
-        log_entries: None,
-    };
-    assert!(crate::als::outcomes(&empty).is_empty());
+#[tokio::test(start_paused = true)]
+async fn a_capture_stream_is_acked_once_its_record_is_spooled() {
+    let r = rig();
+    let answer = r.open(stream("c", "orders", b"{}", Some(200))).await;
+    let trailers = answer.collect().await.unwrap().trailers().cloned();
+    assert_eq!(trailers.unwrap()[ACK], "spooled");
+    assert_eq!(r.bridge.shared.acks.waiting(), 0);
+    r.until("the record", |r| r.ids(Topic::Mutations) == ["c"])
+        .await;
 }

@@ -36,3 +36,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0028](0028-durability-level-2-and-record-encryption-wait.md) | Durability level 2 and record encryption wait for a real need |
 | [0029](0029-the-sweep-is-judged-below-saturation-and-the-soak-by-its-record.md) | The concurrency sweep is judged below saturation, request-interleaved, best of three; the soak by its record |
 | [0030](0030-pass-through-paths-are-operator-rules-under-the-tenant-grant.md) | Pass-through paths are operator rules, served under the tenant's grant, never on a namespace path |
+| [0031](0031-captured-writes-wait-for-the-bridge.md) | Captured writes wait for the bridge: the filter streams them to it and holds the answer for its acknowledgement |

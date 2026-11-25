@@ -2621,7 +2621,6 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "crc32fast",
- "envoy-types",
  "futures-util",
  "http-body-util",
  "hyper",
@@ -2636,7 +2635,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-stream",
- "tonic",
  "tower",
  "tpx-core",
  "tpx-filter",
@@ -2692,6 +2690,7 @@ dependencies = [
 name = "tpx-filter"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "stats_alloc",

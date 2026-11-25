@@ -8,7 +8,8 @@ use std::borrow::Cow;
 use tpx_core::{ErrorCode, Resolver, Route};
 use tpx_route::{CONTENT_TYPE, MapError, local_reply, map_list_response, map_metadata_response};
 
-use crate::actions::{BodyStatus, EnvoyActions, HeadersStatus};
+use crate::actions::{BodyStatus, CaptureMetric, EnvoyActions, HeadersStatus, Metric};
+use crate::capture::Phase;
 use crate::filter::{DECISION_HEADER, Filter, Routed};
 
 /// `route=query; cache=hit; region=local`.
@@ -51,13 +52,19 @@ impl<R: Resolver + 'static> Filter<R> {
         if with_decision {
             a.set_response_header(DECISION_HEADER, decision(r).as_bytes());
         }
+        let maps = r.route.maps_response();
+        if self.capture_response(a) {
+            return HeadersStatus::Stop;
+        }
         let ok = a.response_status().is_some_and(|s| (200..300).contains(&s));
-        if !r.route.maps_response() || end_of_stream || !ok {
+        if !maps || end_of_stream || !ok {
             return HeadersStatus::Continue;
         }
         // The mapped body has another length.
         a.remove_response_header("content-length");
-        r.buffering = true;
+        if let Some(r) = self.routed() {
+            r.buffering = true;
+        }
         HeadersStatus::Stop
     }
 
@@ -68,6 +75,10 @@ impl<R: Resolver + 'static> Filter<R> {
         a: &mut impl EnvoyActions,
         end_of_stream: bool,
     ) -> BodyStatus {
+        // Continue would release the held headers (P13.2).
+        if self.capture_holds_response() {
+            return BodyStatus::Buffer;
+        }
         let Some(r) = self.routed() else {
             return BodyStatus::Continue;
         };
@@ -85,12 +96,45 @@ impl<R: Resolver + 'static> Filter<R> {
     /// body callback ended, so the mapping happens here; continuing without
     /// it would release the raw body, physical names included.
     pub fn on_response_trailers(&mut self, a: &mut impl EnvoyActions) -> HeadersStatus {
+        if self.capture_holds_response() {
+            return HeadersStatus::Stop;
+        }
         if let Some(r) = self.routed()
             && r.buffering
         {
             finish(r, a);
         }
         HeadersStatus::Continue
+    }
+}
+
+impl<R: Resolver + 'static> Filter<R> {
+    /// The upstream answered: send its status, and hold a 2xx for the
+    /// acknowledgement. Returns whether the response is held.
+    pub(crate) fn capture_response(&mut self, a: &mut impl EnvoyActions) -> bool {
+        let Some(cap) = self.capture_mut() else {
+            return false;
+        };
+        if cap.phase != Phase::Admitted || cap.status.is_some() {
+            return cap.response_held;
+        }
+        let status = a.response_status().unwrap_or(0);
+        cap.status = Some(status);
+        let ok = (200..300).contains(&status);
+        let Some(s) = cap.stream else {
+            if ok {
+                a.metric(Metric::Capture(CaptureMetric::Lost));
+            }
+            return false;
+        };
+        a.capture_trailers(s, status);
+        cap.response_held = ok;
+        ok
+    }
+
+    /// Whether the response is held for the acknowledgement.
+    pub(crate) fn capture_holds_response(&mut self) -> bool {
+        self.capture_mut().is_some_and(|c| c.response_held)
     }
 }
 

@@ -28,8 +28,8 @@ speedup](#after-the-scan-speedup) has the curve since.
 - **Every module request does the production work**: the tenant
   resolves from the cache, the namespace is rewritten, the credential is
   swapped, and writes get the tenant's CMEK `encryption` injected.
-  Capture is off; it adds a mirror per write (about 0.1 ms p50, see
-  [README.md](README.md)).
+  Capture is off; it adds a capture stream per write, about 1.4 ms p50
+  on this host ([ADR 0031](../../decisions/0031-captured-writes-wait-for-the-bridge.md)).
 - **Three paths:**
   - mock: straight to the upstream, no Envoy;
   - envoy: Envoy alone, router only;
@@ -200,3 +200,15 @@ Without capture, the same Envoy streams a 256 MiB write in 1.2 MB of heap
 bridge has not read yet, with no bound. Bounding it is a change to Envoy's
 configuration for the bridge cluster, and is left for its own measured
 change.
+
+P13 replaced the mirror with a capture stream that the filter holds the
+write on (ADR 0031), which bounds that heap. `p13_ac1_a_slow_bridge_slows_writes_and_loses_none`
+sends 2.1 MiB writes from 8 clients to a bridge held to 0.1 CPU with
+`docker update --cpus`, and writes `capacity-<n>cpu-slow-bridge.json`:
+
+| Bridge | Writes/s | p50 | Refused | Published | Bridge drops and gaps | Envoy heap peak |
+|---|---|---|---|---|---|---|
+| unthrottled, 5 s | 146.6 | | | | | |
+| 0.1 CPU, 20 s | 10.5 | 799 ms | 0 | 209 of 209 | 0 | 25 MiB (bound 192 MiB) |
+
+The writes slow to the bridge's pace and none loses its capture.

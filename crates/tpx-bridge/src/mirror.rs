@@ -1,25 +1,32 @@
-//! The mirror receiver: Envoy's shadow copy of each captured request.
+//! The receiver: the filter's copy of each captured request, sent on a
+//! capture stream (ADR 0031) and answered as [`crate::capture`] describes.
+//! A request without `x-tpx-capture: 1`, such as a mirror from an Envoy
+//! still configured for ADR 0011, is refused: nothing would tell the bridge
+//! its outcome.
 //!
 //! Only the headers named here are read, and only into typed fields, so
 //! `authorization`, any configured credential header and every other header
-//! the mirror carries are dropped on receipt (ADR 0012's second guard). The
-//! answer is always immediate and empty; Envoy ignores it.
+//! the request carries are dropped on receipt (ADR 0012's second guard).
 
+use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use http_body_util::BodyExt as _;
-use hyper::body::Body;
+use hyper::body::{Body, Frame};
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use tokio::sync::{mpsc, oneshot};
 use tpx_core::{LogicalNamespace, PhysicalNamespace, Region, Route, TenantId};
 
+use crate::acks::Acks;
+use crate::capture::Answer;
 use crate::claim::{ClaimStore, Upload};
 use crate::join::{DropReason, MirrorHead, MirrorId, Payload};
 use crate::metrics::Metrics;
 use crate::pipeline::Event;
 
-/// Envoy's request id, shared with the access log entry.
+/// Envoy's request id, which the bridge dedupes records by.
 pub const REQUEST_ID: &str = "x-request-id";
 /// `tpx_filter::TENANT_HEADER`.
 pub const TENANT: &str = "x-tpx-tenant";
@@ -78,13 +85,18 @@ pub struct Mirrors {
     pub claims: ClaimStore,
     /// Counters.
     pub metrics: Arc<Metrics>,
+    /// Capture streams waiting for their record to be spooled.
+    pub acks: Acks,
+    /// How long a capture stream waits for that before it answers
+    /// `failed`.
+    pub ack_timeout: Duration,
 }
 
 /// Tells the join a mirror broke off if the handler is dropped before the
 /// body completed (the connection went away).
-struct Pending {
-    id: Option<MirrorId>,
-    events: mpsc::Sender<Event>,
+pub(crate) struct Pending {
+    pub(crate) id: Option<MirrorId>,
+    pub(crate) events: mpsc::Sender<Event>,
 }
 
 impl Pending {
@@ -108,8 +120,12 @@ impl Drop for Pending {
     }
 }
 
-fn reply(status: StatusCode) -> Response<http_body_util::Empty<Bytes>> {
-    let mut r = Response::new(http_body_util::Empty::new());
+/// The body of the receiver's answers: empty for a mirror, read reports
+/// and the acknowledgement for a capture stream.
+pub type MirrorBody = http_body_util::combinators::BoxBody<Bytes, Infallible>;
+
+pub(crate) fn reply(status: StatusCode) -> Response<MirrorBody> {
+    let mut r = Response::new(http_body_util::Empty::new().boxed());
     *r.status_mut() = status;
     r
 }
@@ -123,28 +139,33 @@ impl Mirrors {
     /// that order whatever order their tasks later run in (P09-AC4). A join
     /// too far behind to take it at once refuses it (503, `overflow`)
     /// rather than wait and lose the order.
-    pub fn handle<B>(
-        &self,
-        req: Request<B>,
-    ) -> impl Future<Output = Response<http_body_util::Empty<Bytes>>> + use<B>
+    ///
+    /// Only a request carrying `x-tpx-capture: 1` is taken; any other is
+    /// 400 and counted as `not_a_capture_stream`.
+    pub fn handle<B>(&self, req: Request<B>) -> impl Future<Output = Response<MirrorBody>> + use<B>
     where
-        B: Body<Data = Bytes> + Unpin,
+        B: Body<Data = Bytes> + Unpin + Send + 'static,
+        B::Error: Send,
     {
-        let started = self.begin(req.method().as_str(), req.headers());
+        let started = if crate::capture::is_capture(req.headers()) {
+            self.begin(req.method().as_str(), req.headers())
+        } else {
+            self.metrics.inc(
+                "tpx_bridge_dropped_total",
+                &[("reason", "not_a_capture_stream")],
+            );
+            Err(StatusCode::BAD_REQUEST)
+        };
         let this = self.clone();
         async move {
             match started {
-                Ok((rx, at)) => this.read(rx, at, req.into_body()).await,
+                Ok((answer, at)) => this.capture(answer, at, req.into_body()).await,
                 Err(status) => reply(status),
             }
         }
     }
 
-    fn begin(
-        &self,
-        method: &str,
-        headers: &HeaderMap,
-    ) -> Result<(oneshot::Receiver<Option<MirrorId>>, StoreAt), StatusCode> {
+    fn begin(&self, method: &str, headers: &HeaderMap) -> Result<(Answer, StoreAt), StatusCode> {
         let Ok(head) = head(method, headers) else {
             self.metrics
                 .inc("tpx_bridge_dropped_total", &[("reason", "invalid_mirror")]);
@@ -154,9 +175,16 @@ impl Mirrors {
         let at = StoreAt {
             physical: head.physical.clone(),
             tag: head.request_id.clone(),
+            route: head.route,
         };
         match self.events.try_send(Event::Started { head, reply: tx }) {
-            Ok(()) => Ok((rx, at)),
+            Ok(()) => Ok((
+                Answer {
+                    rx: Some(rx),
+                    events: self.events.clone(),
+                },
+                at,
+            )),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics
                     .inc("tpx_bridge_dropped_total", &[("reason", "overflow")]);
@@ -166,54 +194,66 @@ impl Mirrors {
         }
     }
 
-    async fn read<B>(
+    /// Read a body to its end: held, or streamed to the store over the
+    /// inline cap. Report the bytes read so far on `progress` at least
+    /// every [`crate::capture::REPORT_EVERY`] bytes and once at the end.
+    /// `None` when the body broke off; what was streamed is given up.
+    pub(crate) async fn read_body<B>(
         &self,
-        rx: oneshot::Receiver<Option<MirrorId>>,
-        at: StoreAt,
-        mut body: B,
-    ) -> Response<http_body_util::Empty<Bytes>>
+        at: &StoreAt,
+        body: &mut B,
+        progress: &mpsc::Sender<Frame<Bytes>>,
+    ) -> Option<BodyRead>
     where
         B: Body<Data = Bytes> + Unpin,
     {
-        let Ok(id) = rx.await else {
-            return reply(StatusCode::SERVICE_UNAVAILABLE);
-        };
-        let mut pending = Pending {
-            id,
-            events: self.events.clone(),
-        };
         let mut sink = Sink::Held(BytesMut::new());
-        let (mut seen, mut too_large) = (0usize, false);
+        let (mut seen, mut reported, mut too_large) = (0usize, 0usize, false);
+        let mut trailers = None;
         while let Some(frame) = body.frame().await {
             let Ok(frame) = frame else {
                 sink.abort().await;
-                return reply(StatusCode::BAD_REQUEST);
+                return None;
             };
-            if let Ok(data) = frame.into_data() {
-                if seen + data.len() > self.max_body_bytes {
-                    too_large = true;
-                    break;
+            match frame.into_data() {
+                Ok(data) => {
+                    // Over the limit, the stream reads on to its outcome and
+                    // keeps reporting, so the filter is not stalled.
+                    too_large |= seen + data.len() > self.max_body_bytes;
+                    seen += data.len();
+                    if !too_large {
+                        sink = self.take(sink, data, at).await;
+                    }
+                    if seen - reported >= crate::capture::REPORT_EVERY {
+                        reported = seen;
+                        let _ = progress.send(crate::capture::report(seen)).await;
+                    }
                 }
-                seen += data.len();
-                // Overflowed in the join: keep reading, hold nothing.
-                if pending.id.is_some() {
-                    sink = self.take(sink, data, &at).await;
-                }
+                Err(frame) => trailers = frame.into_trailers().ok(),
             }
         }
-        let event = if too_large {
+        // Once at the end, even of an empty body.
+        if seen != reported || seen == 0 {
+            let _ = progress.send(crate::capture::report(seen)).await;
+        }
+        let body = if too_large {
             sink.abort().await;
             Err(DropReason::BodyTooLarge)
         } else {
             sink.finish().await
         };
+        Some(BodyRead { body, trailers })
+    }
+
+    /// Tell the join how the body ended.
+    pub(crate) async fn deliver(&self, pending: &mut Pending, body: Result<Payload, DropReason>) {
         // Take a slot first and the id only then, with no wait between: a
         // handler dropped while waiting for room still holds the id, and
         // its guard tells the join the mirror broke off.
         if pending.id.is_some()
             && let Ok(permit) = self.events.reserve().await
         {
-            let ev = match event {
+            let ev = match body {
                 Ok(body) => pending.finish(|id| Event::Body { id, body }),
                 Err(reason) => pending.finish(|id| Event::Aborted { id, reason }),
             };
@@ -221,11 +261,6 @@ impl Mirrors {
                 permit.send(ev);
             }
         }
-        reply(if too_large {
-            StatusCode::PAYLOAD_TOO_LARGE
-        } else {
-            StatusCode::OK
-        })
     }
 
     /// Add `data` to the body: held while the body is within the inline
@@ -260,11 +295,21 @@ impl Mirrors {
     }
 }
 
+/// A body read to its end.
+pub(crate) struct BodyRead {
+    /// What the join gets.
+    pub(crate) body: Result<Payload, DropReason>,
+    /// The request's trailers, if it had any.
+    pub(crate) trailers: Option<HeaderMap>,
+}
+
 /// Where a streamed body goes: its namespace, and the request id that
 /// names the upload while it is in progress.
-struct StoreAt {
-    physical: PhysicalNamespace,
-    tag: String,
+pub(crate) struct StoreAt {
+    pub(crate) physical: PhysicalNamespace,
+    pub(crate) tag: String,
+    /// The write's route, for the outcome a capture stream reports.
+    pub(crate) route: Route,
 }
 
 /// A mirror's body as it arrives.

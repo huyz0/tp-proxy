@@ -1,18 +1,23 @@
-//! The capture bridge (ADR 0011): Envoy mirrors each mutating request here
-//! and sends its access log here; the bridge joins the two by request id and
-//! publishes each successful write to Kafka exactly as it was forwarded.
+//! The capture bridge (ADRs 0011, 0031): the filter streams each captured
+//! write here with the upstream's status in its trailers; the bridge joins
+//! the body to that outcome, spools the record, acknowledges the stream,
+//! and publishes each successful write to Kafka exactly as it was
+//! forwarded.
 //!
 //! - [`join`]: the sans-I/O join of mirrors and outcomes.
 //! - [`record`]: a join decision becomes a capture record.
 //! - [`claim`]: bodies over the inline cap go to object storage.
 //! - [`spool`]: joined records on disk until Kafka acknowledges them.
 //! - [`kafka`]: the `rdkafka` producer.
-//! - [`mirror`] and [`als`]: the receivers; [`pipeline`] and [`server`]:
+//! - [`capture`]: capture streams, which the filter holds its client on
+//!   until [`acks`] says the record is spooled (ADR 0031).
+//! - [`mirror`]: the receiver; [`pipeline`] and [`server`]:
 //!   the tasks and listeners; [`config`] and [`metrics`].
 //!
 //! Every piece that keeps time takes a [`tpx_core::Clock`].
 
-pub mod als;
+pub mod acks;
+pub mod capture;
 pub mod claim;
 pub mod config;
 pub mod join;

@@ -12,6 +12,7 @@
 mod actions;
 mod config;
 mod metrics;
+mod stream;
 
 pub use actions::Actions;
 pub use config::{RuntimeSpawner, new_http_filter_config};

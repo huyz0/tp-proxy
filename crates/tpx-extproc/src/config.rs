@@ -91,7 +91,12 @@ pub fn read_config(path: Option<&Path>) -> Result<FilterConfig, String> {
         Some(p) => std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?,
         None => Vec::new(),
     };
-    FilterConfig::parse(&bytes).map_err(|e| e.to_string())
+    let config = FilterConfig::parse(&bytes).map_err(|e| e.to_string())?;
+    if config.capture.is_some() {
+        // ext_proc has no side stream to the bridge (P13 leaves it out).
+        return Err("filter config: capture is not supported by the ext_proc backend".into());
+    }
+    Ok(config)
 }
 
 /// Read each `secret_ref`'s key file, as the module does. The error names
@@ -178,6 +183,8 @@ mod tests {
         assert_eq!(read_config(None).unwrap(), FilterConfig::default());
         std::fs::write(&p, br#"{"nope":1}"#).unwrap();
         assert!(read_config(Some(&p)).unwrap_err().contains("unknown field"));
+        std::fs::write(&p, br#"{"capture":{}}"#).unwrap();
+        assert!(read_config(Some(&p)).unwrap_err().contains("not supported"));
         let missing = dir.path().join("missing.json");
         assert!(
             read_config(Some(&missing))

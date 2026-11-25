@@ -19,7 +19,7 @@ identity system, whose tenants require customer-managed keys.
 - Let a client choose its encryption key, or write without the tenant's key
   when the tenant has one.
 - Put a credential, a key name or a `key_headers` value in a log, a metric, a
-  Kafka record or the mirror leg.
+  Kafka record or the capture stream.
 - Publish a mutation to Kafka that turbopuffer did not accept.
 - Block an Envoy worker on network I/O, or panic inside Envoy.
 - Buffer a whole write body in memory.

@@ -15,7 +15,6 @@ use tpx_route::{Classified, local_reply};
 use crate::actions::{BodyPart, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
 use crate::body::{Body, Step};
 use crate::classified::classified;
-use crate::sources::Sources;
 use crate::{RequestHeaders, Settings};
 
 /// Set on the forwarded request for the access log and the mirror. Never
@@ -94,6 +93,11 @@ impl<R: Resolver + 'static> Brain<R> {
         self.clock.now()
     }
 
+    /// Wake a stream once `delay` has passed.
+    pub(crate) fn wake_after(&self, delay: std::time::Duration, resume: Box<dyn crate::Resume>) {
+        self.spawner.wake_after(delay, resume);
+    }
+
     /// Resolve `req` on the runtime and wake the stream with the answer.
     pub(crate) fn spawn_resolve(
         &self,
@@ -111,36 +115,6 @@ impl<R: Resolver + 'static> Brain<R> {
         }));
     }
 
-    /// The scanner state for a scanned request under `grant`.
-    pub(crate) fn body(
-        &self,
-        headers: &RequestHeaders,
-        grant: &CachedGrant,
-        route: Route,
-    ) -> Box<Body> {
-        let g = grant.grant();
-        let sources = Sources::new(
-            self.cache.clone(),
-            headers.clone(),
-            grant.tenant(),
-            route,
-            g.permissions.allow_copy_and_branch,
-        );
-        let (rules, member) = if route == Route::AsyncCopy {
-            (&self.copy_rules, crate::encryption::ASYNC_COPY_MEMBER)
-        } else {
-            (&self.write_rules, crate::encryption::WRITE_MEMBER)
-        };
-        match &g.kms {
-            Some(k) => {
-                crate::encryption::with_member(member, k, &self.settings.context_field, |m| {
-                    Box::new(Body::new(rules, Some(m), sources))
-                })
-            }
-            None => Box::new(Body::new(rules, None, sources)),
-        }
-    }
-
     /// A filter for one new stream.
     #[must_use]
     pub fn filter(self: &Arc<Self>) -> Filter<R> {
@@ -148,6 +122,7 @@ impl<R: Resolver + 'static> Brain<R> {
             brain: Arc::clone(self),
             state: State::Start,
             body: None,
+            capture: None,
             ended: false,
         }
     }
@@ -178,6 +153,8 @@ pub struct Filter<R> {
     /// A scanned route's scanner, boxed: inline, it costs every query hit
     /// more than the box costs a write (ADR 0025, P12.12).
     pub(crate) body: Option<Box<Body>>,
+    /// A captured request's stream to the bridge (ADR 0031).
+    pub(crate) capture: Option<Box<crate::capture::Capture>>,
     /// The client has sent the whole request: end of stream or trailers.
     pub(crate) ended: bool,
 }
@@ -270,6 +247,7 @@ impl<R: Resolver + 'static> Filter<R> {
         route: Option<Route>,
         code: ErrorCode,
     ) -> HeadersStatus {
+        self.drop_capture(a);
         self.state = State::Done;
         self.body = None;
         a.metric(Metric::Request {
@@ -335,11 +313,15 @@ impl<R: Resolver + 'static> Filter<R> {
         }
     }
 
-    /// The resume after a header miss or a source miss, on the stream's
-    /// worker.
+    /// The resume after a header miss, a source miss or a capture timer,
+    /// on the stream's worker.
     pub fn on_scheduled(&mut self, a: &mut impl EnvoyActions) {
         if self.waits_on_source() {
             self.resume_source(a);
+            return;
+        }
+        if self.capture.is_some() {
+            self.capture_wake(a);
             return;
         }
         let State::Resolving {

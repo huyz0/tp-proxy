@@ -224,6 +224,20 @@ pub const GATES: &[(&str, &[Check])] = &[
                 growth_pct: SOAK_MEMORY_GROWTH_PCT,
             },
         ],
+    ), // P13: captured writes wait for the bridge (ADR 0031). The filter and
+    // the bridge hold their floors, every criterion is traced, and the
+    // capture tier passes and writes the latency record judged after it.
+    (
+        "P13",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-filter", "tpx-bridge"]),
+            Check::Traced,
+            Check::E2e(&["capture"]),
+            Check::CaptureWrite {
+                p50_us: CAPTURE_ADDED_P50_US,
+            },
+        ],
     ),
 ];
 

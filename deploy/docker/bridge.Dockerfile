@@ -6,6 +6,6 @@
 # /var/lib/tpx-bridge.
 FROM scratch
 COPY tpx-bridge /tpx-bridge
-EXPOSE 9090 9091 9092
+EXPOSE 9090 9092
 ENTRYPOINT ["/tpx-bridge"]
 CMD ["--config", "/etc/tpx/bridge.json"]

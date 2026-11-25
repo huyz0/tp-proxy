@@ -17,11 +17,11 @@
 - Every metric declared is exported and has a test that reads it. A declared
   metric nobody exports is the documentation drift the plan warns about.
 - Cache: hits, stale hits, misses, singleflight joins, evictions, negative
-  hits. Resolver: latency, outcome by gRPC code. Capture: published, dropped,
-  spooled bytes.
+  hits. Resolver: latency, outcome by gRPC code. Capture: in Envoy, writes
+  admitted, queued, refused (`capture_unavailable`) and lost
+  (`capture_lost`); in the bridge, published, dropped, spooled bytes.
 
 ## Access log
 
 Envoy's access log carries `x-tpx-tenant`, `x-tpx-logical-ns` and
-`x-tpx-physical-ns`, set by the module, and never a secret. The capture bridge
-joins on the request id.
+`x-tpx-physical-ns`, set by the module, and never a secret.

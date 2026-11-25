@@ -59,3 +59,19 @@ async fn every_captured_route_publishes_its_record() {
     assert_eq!(value["dest_encryption"], member(TENANT));
     scan(&copy).unwrap();
 }
+
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e capture"]
+async fn redpanda_starts_and_reports_ready() {
+    let net = tpx_testkit::Network::create("redpanda").await.unwrap();
+    let r = tpx_testkit::start(tpx_testkit::services::redpanda(), &net)
+        .await
+        .unwrap();
+    assert!(
+        r.internal_addr().ends_with("-redpanda:9092"),
+        "{}",
+        r.internal_addr()
+    );
+    let logs = r.logs().await.unwrap();
+    assert!(!logs.is_empty());
+}

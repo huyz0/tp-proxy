@@ -10,8 +10,10 @@ use tpx_route::Classified;
 
 use crate::RequestHeaders;
 use crate::actions::{CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome};
+use crate::body::Body;
 use crate::filter::{CREDENTIAL_STATE, Filter, Routed, State, apply};
 use crate::pool::Pool;
+use crate::sources::Sources;
 
 impl<R: Resolver + 'static> Filter<R> {
     /// Apply `grant` to the request and continue, or reply.
@@ -77,7 +79,42 @@ impl<R: Resolver + 'static> Filter<R> {
             cache,
             buffering: false,
         });
+        if route.is_captured() && brain.settings.capture.is_some() {
+            return self.begin_capture(a, headers);
+        }
         HeadersStatus::Continue
+    }
+}
+
+impl<R: Resolver + 'static> crate::Brain<R> {
+    /// The scanner state for a scanned request under `grant`.
+    pub(crate) fn body(
+        &self,
+        headers: &RequestHeaders,
+        grant: &CachedGrant,
+        route: Route,
+    ) -> Box<Body> {
+        let g = grant.grant();
+        let sources = Sources::new(
+            self.cache.clone(),
+            headers.clone(),
+            grant.tenant(),
+            route,
+            g.permissions.allow_copy_and_branch,
+        );
+        let (rules, member) = if route == Route::AsyncCopy {
+            (&self.copy_rules, crate::encryption::ASYNC_COPY_MEMBER)
+        } else {
+            (&self.write_rules, crate::encryption::WRITE_MEMBER)
+        };
+        match &g.kms {
+            Some(k) => {
+                crate::encryption::with_member(member, k, &self.settings.context_field, |m| {
+                    Box::new(Body::new(rules, Some(m), sources))
+                })
+            }
+            None => Box::new(Body::new(rules, None, sources)),
+        }
     }
 }
 

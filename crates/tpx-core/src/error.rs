@@ -28,11 +28,14 @@ pub enum ErrorCode {
     /// 502: a list or metadata response the proxy must map back to logical
     /// names could not be read, so it is not forwarded (ADR 0023).
     UpstreamResponseInvalid,
+    /// 503: a captured write the capture bridge could not take in time, so
+    /// it was not forwarded (ADR 0031).
+    CaptureUnavailable,
 }
 
 impl ErrorCode {
     /// Every code, in table order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::RouteNotSupported,
         Self::TenantRefused,
         Self::ResolverUnavailable,
@@ -43,6 +46,7 @@ impl ErrorCode {
         Self::InvalidBody,
         Self::InvalidGrant,
         Self::UpstreamResponseInvalid,
+        Self::CaptureUnavailable,
     ];
 
     /// The HTTP status.
@@ -51,7 +55,7 @@ impl ErrorCode {
         match self {
             Self::RouteNotSupported => 404,
             Self::TenantRefused | Self::OperationNotPermitted | Self::SourceNotPermitted => 403,
-            Self::ResolverUnavailable => 503,
+            Self::ResolverUnavailable | Self::CaptureUnavailable => 503,
             Self::EncryptionIsManaged | Self::InvalidBody => 400,
             Self::CompressedBodyNotSupported => 415,
             Self::InvalidGrant | Self::UpstreamResponseInvalid => 502,
@@ -72,6 +76,7 @@ impl ErrorCode {
             Self::InvalidBody => "invalid_body",
             Self::InvalidGrant => "invalid_grant",
             Self::UpstreamResponseInvalid => "upstream_response_invalid",
+            Self::CaptureUnavailable => "capture_unavailable",
         }
     }
 
@@ -94,6 +99,7 @@ impl ErrorCode {
             Self::UpstreamResponseInvalid => {
                 "the upstream response could not be mapped to the tenant's names"
             }
+            Self::CaptureUnavailable => "the write could not be captured, retry later",
         }
     }
 }
@@ -127,6 +133,7 @@ mod tests {
                 (400, "invalid_body"),
                 (502, "invalid_grant"),
                 (502, "upstream_response_invalid"),
+                (503, "capture_unavailable"),
             ]
         );
         assert_eq!(

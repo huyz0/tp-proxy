@@ -1,4 +1,4 @@
-//! Wiring: the spool, the tasks, and the three listeners. Each `serve_*`
+//! Wiring: the spool, the tasks, and the two listeners. Each `serve_*`
 //! takes a stream of connections, so the binary passes listener streams
 //! and tier 1 tests pass in-memory duplex streams.
 
@@ -14,11 +14,10 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
-use tonic::transport::server::Connected;
 use tpx_core::Clock;
 use tpx_core::capture::Producer;
 
-use crate::als::AccessLogs;
+use crate::acks::Acks;
 use crate::claim::ClaimStore;
 use crate::config::Config;
 use crate::metrics::Metrics;
@@ -34,8 +33,6 @@ pub const EVENTS: usize = 4_096;
 pub struct Bridge {
     /// The receivers' side.
     pub mirrors: Mirrors,
-    /// The access-log service.
-    pub access_logs: AccessLogs,
     /// What the tasks share.
     pub shared: Shared,
     /// The join, builder and sender tasks.
@@ -64,6 +61,7 @@ impl Bridge {
             spool: Arc::new(Mutex::new(spool)),
             gap_alert_threshold: config.gap_alert_threshold,
             appended: Arc::new(Notify::new()),
+            acks: Acks::default(),
         };
         let (events, events_rx) = mpsc::channel(EVENTS);
         let (records, records_rx) = mpsc::channel(crate::pipeline::BATCH * 4);
@@ -85,18 +83,27 @@ impl Bridge {
         ];
         Ok(Self {
             mirrors: Mirrors {
-                events: events.clone(),
+                events,
                 max_body_bytes: config.max_body_bytes,
                 inline_cap_bytes: config.inline_cap_bytes,
                 claims,
                 metrics: Arc::clone(&metrics),
+                acks: shared.acks.clone(),
+                // The join gives a record up after its timeout; a stream
+                // waits a little longer than that for the spool.
+                ack_timeout: config.limits().timeout * 2,
             },
-            access_logs: AccessLogs { events, metrics },
             shared,
             tasks,
         })
     }
 }
+
+/// HTTP/2 streams one connection may carry at once: Envoy's default limit
+/// on a cluster's requests in flight. Below it, each Envoy worker would
+/// open a second connection to the bridge under load (hyper's default is
+/// 200), and a stream waiting for it could be overtaken by a later one.
+pub const MIRROR_STREAMS: u32 = 1024;
 
 /// Serve mirrors, HTTP/1.1 or HTTP/2, on every connection `incoming` yields.
 pub async fn serve_mirrors<S, Io>(mut incoming: S, mirrors: Mirrors)
@@ -113,9 +120,9 @@ where
                 let answer = mirrors.handle(req);
                 async move { Ok::<_, Infallible>(answer.await) }
             });
-            let _ = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
-                .serve_connection(TokioIo::new(io), svc)
-                .await;
+            let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+            builder.http2().max_concurrent_streams(MIRROR_STREAMS);
+            let _ = builder.serve_connection(TokioIo::new(io), svc).await;
         });
     }
 }
@@ -151,22 +158,4 @@ where
                 .await;
         });
     }
-}
-
-/// Serve the access-log gRPC service until `incoming` ends.
-///
-/// # Errors
-///
-/// The gRPC server failed.
-pub async fn serve_access_logs<S, Io>(incoming: S, svc: AccessLogs) -> io::Result<()>
-where
-    S: Stream<Item = io::Result<Io>> + Send + 'static,
-    Io: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
-    Io::ConnectInfo: Clone + Send + Sync + 'static,
-{
-    tonic::transport::Server::builder()
-        .add_service(svc.server())
-        .serve_with_incoming(incoming)
-        .await
-        .map_err(io::Error::other)
 }

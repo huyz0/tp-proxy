@@ -15,6 +15,7 @@ use tokio::time::MissedTickBehavior;
 use tpx_core::Clock;
 use tpx_core::capture::{ProduceError, Producer, Topic};
 
+use crate::acks::{Ack, Acks};
 use crate::claim::ClaimStore;
 use crate::join::{DropReason, Emit, Join, Limits, MirrorHead, MirrorId, Outcome, Payload};
 use crate::metrics::Metrics;
@@ -72,6 +73,8 @@ pub struct Shared {
     pub appended: Arc<Notify>,
     /// `tpx_bridge_gap_alert` turns 1 once the gap total passes this.
     pub gap_alert_threshold: u64,
+    /// Capture streams waiting for their record to be spooled.
+    pub acks: Acks,
 }
 
 impl std::fmt::Debug for Shared {
@@ -193,7 +196,9 @@ pub async fn run_builder(
             }
         }
         let (n, main) = (batch.len(), main_routes(&batch));
+        let waiting = waiting_ids(&batch);
         let appended = with_spool(&shared.spool, move |s| s.append(&batch).map(|_| level(s))).await;
+        let spooled = appended.is_ok();
         match appended {
             Ok(l) => {
                 record_level(&shared.metrics, l);
@@ -204,6 +209,14 @@ pub async fn run_builder(
                 tracing_like_error("spool append failed", &e);
                 lost_routes(&shared, "spool_error", n, &main);
             }
+        }
+        for (id, main) in waiting {
+            let ack = if spooled && main {
+                Ack::Spooled
+            } else {
+                Ack::Failed
+            };
+            shared.acks.settle(&id, ack);
         }
     }
 }
@@ -228,6 +241,20 @@ fn record_level(m: &Metrics, (bytes, unacked): (u64, u64)) {
 /// bound for the main topic was a successful write, so it is a gap too.
 fn lost(shared: &Shared, reason: &'static str, entries: &[Entry]) {
     lost_routes(shared, reason, entries.len(), &main_routes(entries));
+}
+
+/// Each record's request id, and whether it is bound for the main topic:
+/// a capture stream waiting on a dead letter is answered `failed`.
+fn waiting_ids(entries: &[Entry]) -> Vec<(String, bool)> {
+    entries
+        .iter()
+        .map(|e| {
+            (
+                e.record.meta.request_id.clone(),
+                e.topic == Topic::Mutations,
+            )
+        })
+        .collect()
 }
 
 /// The routes of the records bound for the main topic.

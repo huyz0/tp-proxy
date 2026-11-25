@@ -6,15 +6,35 @@ injected encryption fields, no credential. Reads are never captured.
 
 ## How it works
 
-Envoy mirrors each mutation to the `tpx-bridge` sidecar on
-`127.0.0.1:9090` and sends its access log entry for the same request to
-`127.0.0.1:9091`. The bridge joins the two by request id, so it knows the
-upstream status, and publishes only 2xx outcomes. The mirror is
-fire-and-forget: a slow or absent bridge never delays or fails a client
-request. Measured cost on the request path: about 0.1 ms at p50.
+The filter streams each mutation to the `tpx-bridge` sidecar on
+`127.0.0.1:9090`, an HTTP/2 stream of its own beside the request (ADR
+0031). Only once the bridge has taken the stream does the request go
+upstream. The stream's trailers carry turbopuffer's status, and for a 2xx
+the client's answer waits until the bridge says the record is spooled to
+disk. So a captured 2xx always has its record, and only 2xx outcomes are
+published.
 
-[deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is the Envoy
-side. The ext_proc backend does not capture yet.
+Capture is no longer free on the request path: about 1.4 ms at p50 on a
+shared Docker host, half of it the spool's fsync (ADR 0031 has the
+breakdown). A slow bridge slows writes rather than losing captures. A
+stopped one fails them: a write waits `admit_timeout_ms` for the bridge,
+then gets `503 capture_unavailable` before turbopuffer sees it. If the
+bridge fails after turbopuffer has applied a write, the client still gets
+turbopuffer's answer and the filter counts `capture_lost`.
+
+The filter's `capture` block turns it on:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `cluster` | `tpx_bridge` | The bridge's cluster, HTTP/2 |
+| `admit_timeout_ms` | 5000 | How long a write waits for the bridge before `503 capture_unavailable` |
+| `max_unacked_bytes` | 64 MiB | Body bytes each Envoy worker may have sent and not yet acknowledged; writes past it wait |
+| `stream_window_bytes` | 4 MiB | Bytes one stream may have sent and the bridge not yet read |
+
+Envoy holds at most `workers × (max_unacked_bytes + stream_window_bytes)`
+for capture. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
+the Envoy side, the bridge's cluster included. The ext_proc backend does
+not capture.
 
 ## The bridge
 
@@ -33,7 +53,7 @@ claim-checked to S3. Every field has a default; the ones you will change:
 | `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (no outcome before `join_timeout_ms`, or a duplicate request id) |
 | `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable |
 | `inline_cap_bytes` | 768 KiB | Larger bodies go to `claim_check` and the record carries its URL and SHA-256 |
-| `max_body_bytes` | 256 MiB | A larger mirrored body is dropped (`body_too_large`); one under it streams to `claim_check` as it arrives, holding about 15 MiB |
+| `max_body_bytes` | 256 MiB | A larger body is dropped (`body_too_large`), and the filter counts its write as `capture_lost`; one under it streams to `claim_check` as it arrives, holding about 15 MiB |
 | `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |
 | `gap_alert_threshold` | 0 | Raise `tpx_bridge_gap_alert` once more than this many mutations were lost |
 | `kafka` | `{}` | Extra librdkafka settings |
@@ -45,7 +65,7 @@ never prints a setting's value, only its name.
 
 On S3 or GCS, add a lifecycle rule that expires objects under
 `<prefix>*/partial/` and aborts incomplete multipart uploads after a day:
-a mirror cut off mid-body can leave one behind (ADR 0011).
+a stream cut off mid-body can leave one behind (ADR 0011).
 
 Give the spool a persistent volume. A bridge restart then resumes from the
 spool; a lost spool loses what it held, and the gap counter says how much.
@@ -61,6 +81,10 @@ spool; a lost spool loses what it held, and the gap counter says how much.
 ## Health
 
 `GET :9092/ready` and `GET :9092/metrics`. Watch
-`tpx_bridge_gap_total` (mutations seen by Envoy that never reached Kafka),
+`tpx_bridge_gap_total` (successful mutations that never reached Kafka),
 `tpx_bridge_dead_letters_total`, `tpx_bridge_spooled_bytes` and
-`tpx_bridge_unacked`.
+`tpx_bridge_unacked`. On Envoy's side, `tpx_capture_total{event}` counts
+`queued` writes (waiting for the budget), `capture_unavailable` refusals
+and `capture_lost` writes. A rising
+`tpx_bridge_dropped_total{reason="not_a_capture_stream"}` means an Envoy
+still mirrors as before P13 and needs the new bootstrap.

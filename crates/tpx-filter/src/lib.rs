@@ -9,6 +9,9 @@
 
 mod actions;
 mod body;
+mod budget;
+mod capture;
+mod capture_headers;
 mod classified;
 mod config;
 pub mod encryption;
@@ -23,10 +26,13 @@ mod sources;
 mod wake;
 
 pub use actions::{
-    BodyPart, BodyStatus, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Resume, Spawn,
-    Task, route_label,
+    Ack, BodyPart, BodyStatus, CacheResult, CaptureEvent, CaptureMetric, CaptureStream,
+    EnvoyActions, HeadersStatus, Metric, Outcome, ReadReports, Resume, Spawn, Task, route_label,
 };
-pub use config::{ConfigError, FilterConfig, PassThroughRule, Settings};
+pub use capture::CAPTURE_HEADER;
+pub use config::{
+    Capture, CaptureConfig, ConfigError, FilterConfig, MIN_STREAM_WINDOW, PassThroughRule, Settings,
+};
 pub use filter::{
     Brain, CLUSTER_HEADER, CREDENTIAL_STATE, DECISION_HEADER, Filter, LOGICAL_HEADER, OWN_PREFIX,
     PHYSICAL_HEADER, ROUTE_HEADER, TENANT_HEADER,

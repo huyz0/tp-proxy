@@ -8,9 +8,9 @@ fn p09_judges_the_capture_budget_after_the_capture_tier_records_it() {
     let e2e = checks
         .iter()
         .position(|c| matches!(c, Check::E2e(t) if t.contains(&"capture")));
-    let budget = checks
-        .iter()
-        .position(|c| matches!(c, Check::CaptureWrite { p50_us: 200 }));
+    let budget = checks.iter().position(
+        |c| matches!(c, Check::CaptureWrite { p50_us } if *p50_us == CAPTURE_ADDED_P50_US),
+    );
     assert!(e2e.is_some() && e2e < budget, "{checks:?}");
 }
 

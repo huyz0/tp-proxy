@@ -1,0 +1,20 @@
+[package]
+name = "tpx-p13-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+# Standalone spike (P13.2), outside the root workspace and every check.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+envoy-proxy-dynamic-modules-rust-sdk = { git = "https://github.com/envoyproxy/envoy", tag = "v1.37.0" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

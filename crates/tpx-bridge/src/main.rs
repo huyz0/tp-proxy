@@ -1,4 +1,4 @@
-//! `tpx-bridge --config <file>`: the capture bridge (ADR 0011). See
+//! `tpx-bridge --config <file>`: the capture bridge (ADRs 0011, 0031). See
 //! `docs/specs/P09-capture-bridge/contracts.md` for the config file.
 
 use std::process::ExitCode;
@@ -6,11 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
+use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::TcpListenerStream;
 use tpx_bridge::claim::ClaimStore;
 use tpx_bridge::config::Config;
 use tpx_bridge::kafka::KafkaProducer;
-use tpx_bridge::server::{Bridge, serve_access_logs, serve_admin, serve_mirrors};
+use tpx_bridge::server::{Bridge, serve_admin, serve_mirrors};
 use tpx_core::SystemClock;
 
 fn config_path(args: &[String]) -> Result<&str, String> {
@@ -38,23 +39,29 @@ async fn run(args: &[String]) -> Result<(), String> {
             .map(TcpListenerStream::new)
             .map_err(|e| format!("bind {a}: {e}"))
     };
-    let mirrors = bind(config.mirror_listen).await?;
-    let logs = bind(config.access_log_listen).await?;
+    // A capture stream's answer is small frames (read reports, the ack)
+    // the filter waits on: without TCP_NODELAY, Nagle holds them for the
+    // peer's delayed ACK, about 40 ms each.
+    let mirrors = bind(config.mirror_listen).await?.map(|c| {
+        c.and_then(|s| {
+            s.set_nodelay(true)?;
+            Ok(s)
+        })
+    });
     let admin = bind(config.admin_listen).await?;
     eprintln!(
-        "tpx-bridge: mirrors on {}, access log on {}, admin on {}",
-        config.mirror_listen, config.access_log_listen, config.admin_listen
+        "tpx-bridge: capture streams on {}, admin on {}",
+        config.mirror_listen, config.admin_listen
     );
-    tokio::spawn(serve_mirrors(mirrors, bridge.mirrors.clone()));
     tokio::spawn(serve_admin(admin, Arc::clone(&bridge.shared.metrics)));
-    let r = tokio::select! {
-        r = serve_access_logs(logs, bridge.access_logs.clone()) => r.map_err(|e| e.to_string()),
-        () = stop() => Ok(()),
-    };
+    tokio::select! {
+        () = serve_mirrors(mirrors, bridge.mirrors.clone()) => {}
+        () = stop() => {}
+    }
     // Whatever is still in flight stays in the spool and is sent again after
     // a restart; this only saves the duplicates a clean stop would cause.
     producer.flush(FLUSH_ON_STOP);
-    r
+    Ok(())
 }
 
 /// How long a stop waits for Kafka to acknowledge what is in flight.

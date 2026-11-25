@@ -160,6 +160,13 @@ impl tpx_filter::Spawn for TokioSpawner {
     fn spawn(&self, task: tpx_filter::Task) {
         drop(self.0.spawn(task));
     }
+
+    fn wake_after(&self, delay: std::time::Duration, resume: Box<dyn tpx_filter::Resume>) {
+        drop(self.0.spawn(async move {
+            tokio::time::sleep(delay).await;
+            resume.resume();
+        }));
+    }
 }
 
 #[cfg(test)]

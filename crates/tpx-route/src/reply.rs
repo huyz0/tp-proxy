@@ -73,6 +73,10 @@ pub const fn local_reply(code: ErrorCode) -> LocalReply {
             "upstream_response_invalid",
             "the upstream response could not be mapped to the tenant's names"
         ),
+        ErrorCode::CaptureUnavailable => body!(
+            "capture_unavailable",
+            "the write could not be captured, retry later"
+        ),
     };
     LocalReply {
         status: code.status(),

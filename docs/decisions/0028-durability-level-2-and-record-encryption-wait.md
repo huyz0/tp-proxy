@@ -1,6 +1,6 @@
 # 0028. Durability level 2 and record encryption wait for a real need
 
-Status: Accepted (confirmed by the owner, 2026-11-24)
+Status: Accepted (confirmed by the owner, 2026-11-24); its level 2 deferral superseded by [0031](0031-captured-writes-wait-for-the-bridge.md) in P13
 Date: 2026-11-24
 Plan task: P09.7 in [P09](../plan/phases/P09-capture-bridge.md). Narrows its scope: P09 ships durability level 1 only, and no record encryption.
 
