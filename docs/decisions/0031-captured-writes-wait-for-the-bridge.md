@@ -1,0 +1,91 @@
+# 0031. Captured writes wait for the bridge
+
+Status: Accepted
+Date: 2026-11-25
+Plan task: P13.1 in [P13](../plan/phases/P13-capture-backpressure.md). Supersedes the mirror half of [ADR 0011](0011-capture-uses-mirroring-and-an-outcome-join.md); the bridge, its spool, the record and the claim check stay.
+
+## Context
+
+ADR 0011 made capture fire-and-forget: Envoy mirrors each captured request
+to the bridge and never waits, so capture adds no write latency (R2). P12's
+capacity tier showed the cost. Under saturated 2 MiB captured writes on the
+2-CPU split, the bridge published about 200 MiB/s against about 650 MiB/s
+offered. Envoy put no buffer limit on a mirror, so it held the backlog in
+its HTTP/2 send buffer to the bridge until its heap reached 2 GB. Past its
+1,024 mirrors in flight, Envoy drops mirrors, and each drop is a write
+turbopuffer applied that replay will never see.
+
+A cap on mirrors in flight (PR #23, closed) bounded Envoy at 81 MiB, and
+dropped 66 to 75% of those writes' captures, counted. Capture exists for
+replay and replication. Huy chose on 2026-11-25 that a captured write
+should wait for the bridge instead. He also chose that when the bridge is
+unreachable, a write waits a few seconds and is then refused.
+
+## Decision
+
+The module filter captures each request itself, on a stream to the
+bridge, and the client's answer waits for it.
+
+- **Admission.** For a captured route, the filter opens a stream to the
+  bridge cluster (`start_http_stream`) with the identity headers the
+  mirror carried. It forwards the request upstream only after the bridge
+  has answered the stream's headers. Until then the request waits, and it
+  retries a refused or reset stream. After `admit_timeout_ms` (5 s by
+  default) it answers `503 capture_unavailable`, and turbopuffer has seen
+  nothing.
+- **Body.** Every body byte forwarded upstream is sent on the stream too,
+  in order.
+- **Outcome.** The upstream's status goes to the bridge as the stream's
+  trailers. For a 2xx, the response headers wait for the bridge's
+  acknowledgement, which it sends once the record is in its spool. Any
+  other status is released at once, and the bridge publishes nothing.
+- **Budget.** Each worker admits captured requests while their
+  unacknowledged body bytes fit `max_unacked_bytes` (64 MiB by default).
+  A request that does not fit waits at its headers, in arrival order. A
+  request larger than the budget is admitted alone. The accounting is per
+  worker, with no lock or atomic, as the filter's pools are.
+- **Bridge.** A capture stream is answered at once with headers, read as
+  a mirror was, and joined with the outcome in its own trailers. The
+  access-log join goes once nothing uses it.
+
+## Consequences
+
+- **No capture is dropped for being slow.** When the bridge falls behind,
+  the budget fills and writes wait, so writes run at the bridge's pace.
+  That is the point, and it is also the cost: a slow bridge, or a slow
+  claim-check store behind it, now slows every captured write.
+- **Capture adds latency to every captured write.** There are two local
+  round trips: the stream's headers before the request goes upstream, and
+  the acknowledgement after the response. ADR 0011's "no added latency" no
+  longer holds. P09-AC7 keeps judging capture's added p50 against
+  `CAPTURE_ADDED_P50_US`. If the measurement in P13 needs more than 200 µs,
+  this record is amended with the number and the budget raised.
+- **Envoy's memory is bounded by the budget.** It holds at most
+  `workers × max_unacked_bytes`, plus one body over the budget per worker,
+  plus what P13.2 measures per stream.
+- **The bridge is in the write path.** When it is down, captured writes
+  fail with 503 after the admission timeout, and nothing uncaptured is
+  applied. A restart within the timeout only slows writes.
+- **One loss remains.** If the bridge fails after turbopuffer has applied
+  the write, the client still gets turbopuffer's answer, because the write
+  cannot be undone. The filter counts it as `capture_lost`.
+- **Order is simpler.** A client's next write starts after the previous
+  one's record is spooled, so sequential writes are ordered whatever
+  connection their streams use.
+
+## Alternatives rejected
+
+**Cap Envoy's mirrors and drop past the cap.** Bounded memory, no added
+latency. Rejected because capture loss under overload is what replay
+cannot tolerate (PR #23).
+
+**A larger mirror cap.** Absorbs a burst of a few seconds in memory, and
+still drops under sustained overload.
+
+**Spill mirrors to disk in the bridge.** No loss until the disk fills, no
+added latency. Rejected for now because loss stays possible and a slow
+disk brings the same growth back into Envoy. It could still be added
+behind the budget, to raise the bridge's pace.
+
+**Pause the mirror on a watermark.** Envoy applies no buffer limit to a
+mirror stream and gives no way to hold the client on it.
