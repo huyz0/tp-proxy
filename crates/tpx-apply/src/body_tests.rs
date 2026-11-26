@@ -236,3 +236,22 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn sources_are_named_once_in_order_and_null_names_none() {
+    let body = br#"{"copy_from_namespace":"a","branch_from_namespace":{"source_namespace":"b"},"source_namespace":"a","x":1}"#;
+    assert_eq!(sources(Route::Write, body).unwrap(), ["a", "b"]);
+    assert!(
+        sources(Route::Write, br#"{"copy_from_namespace":null}"#)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(sources(Route::DeleteNamespace, b"").unwrap().is_empty());
+    for bad in [
+        &br#"{"copy_from_namespace":1}"#[..],
+        br#"{"branch_from_namespace":{"x":"y"}}"#,
+        b"[",
+    ] {
+        assert!(sources(Route::Write, bad).is_err());
+    }
+}

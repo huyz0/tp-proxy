@@ -84,16 +84,7 @@ pub enum OnFailure {
     Skip,
 }
 
-/// Backoff for retried sends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Retry {
-    /// The first wait.
-    pub initial: Duration,
-    /// The longest wait, before `retry-after`.
-    pub max: Duration,
-    /// Sends per record, at most, the first included.
-    pub max_attempts: u32,
-}
+pub use tpx_apply::retry::Retry;
 
 /// The target: who the replayer is to the proxy.
 #[derive(Clone)]
