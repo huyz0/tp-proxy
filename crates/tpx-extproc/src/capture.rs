@@ -11,13 +11,14 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, StreamBody};
 use hyper::body::Frame;
 use hyper::client::conn::http2::SendRequest;
 use hyper::{HeaderMap, Request};
-use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::AbortHandle;
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -31,11 +32,29 @@ const STATUS_TRAILER: &str = "x-tpx-status";
 /// The bridge's acknowledgement trailer.
 const ACK_TRAILER: &str = "x-tpx-ack";
 
+/// How long a connect to the bridge may take. The bridge is local; one
+/// that takes longer is down, and the brain's admit deadline answers 503.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// HTTP/2 pings on the bridge connection, so a peer that vanished without
+/// a reset (a killed pod, a dropped route) is noticed and replaced rather
+/// than holding every capture stream to its deadline.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// How long a ping may go unanswered before the connection is closed.
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The service's HTTP/2 connection to the bridge, shared by every stream.
 #[derive(Debug)]
 pub struct Bridge {
     addr: Box<str>,
-    conn: Mutex<Option<SendRequest<Body>>>,
+    conn: Mutex<Conn>,
+}
+
+/// The open connection, numbered so that a stream that fails on one drops
+/// that one and not a newer one.
+#[derive(Debug, Default)]
+struct Conn {
+    made: u64,
+    open: Option<SendRequest<Body>>,
 }
 
 impl Bridge {
@@ -44,31 +63,50 @@ impl Bridge {
     pub fn new(addr: &str) -> Arc<Self> {
         Arc::new(Self {
             addr: addr.into(),
-            conn: Mutex::new(None),
+            conn: Mutex::new(Conn::default()),
         })
     }
 
     /// The open connection, or a new one when there is none or it closed.
-    async fn sender(&self) -> Option<SendRequest<Body>> {
+    async fn sender(&self) -> Option<(u64, SendRequest<Body>)> {
         let mut conn = self.conn.lock().await;
-        if let Some(c) = conn.as_ref()
+        if let Some(c) = conn.open.as_ref()
             && !c.is_closed()
         {
-            return Some(c.clone());
+            return Some((conn.made, c.clone()));
         }
-        let tcp = tokio::net::TcpStream::connect(&*self.addr).await.ok()?;
+        let connect = tokio::net::TcpStream::connect(&*self.addr);
+        let tcp = tokio::time::timeout(CONNECT_TIMEOUT, connect)
+            .await
+            .ok()?
+            .ok()?;
         // The bridge's answers are small frames the filter waits on: Nagle
         // would hold each for the peer's delayed ACK.
         tcp.set_nodelay(true).ok()?;
-        let (send, driver) =
-            hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(tcp))
-                .await
-                .ok()?;
+        let handshake = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
+            .timer(TokioTimer::new())
+            .keep_alive_interval(KEEPALIVE_INTERVAL)
+            .keep_alive_timeout(KEEPALIVE_TIMEOUT)
+            .keep_alive_while_idle(true)
+            .handshake(TokioIo::new(tcp));
+        let (send, driver) = tokio::time::timeout(CONNECT_TIMEOUT, handshake)
+            .await
+            .ok()?
+            .ok()?;
         tokio::spawn(async move {
             let _ = driver.await;
         });
-        *conn = Some(send.clone());
-        Some(send)
+        conn.made += 1;
+        conn.open = Some(send.clone());
+        Some((conn.made, send))
+    }
+
+    /// A request on connection `n` failed: open a new one next time.
+    async fn forget(&self, n: u64) {
+        let mut conn = self.conn.lock().await;
+        if conn.made == n {
+            conn.open = None;
+        }
     }
 }
 
@@ -183,10 +221,11 @@ async fn run(
     let send = |e| {
         let _ = events.send((id, e));
     };
-    let Some(mut conn) = bridge.sender().await else {
+    let Some((n, mut conn)) = bridge.sender().await else {
         return send(CaptureEvent::Reset);
     };
     let Ok(resp) = conn.send_request(req).await else {
+        bridge.forget(n).await;
         return send(CaptureEvent::Reset);
     };
     send(CaptureEvent::Headers(resp.status().as_u16()));

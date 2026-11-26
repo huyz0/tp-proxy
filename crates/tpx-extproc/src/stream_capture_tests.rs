@@ -18,8 +18,15 @@ use crate::metrics::Metrics;
 use crate::pb::{BodySendMode, HeaderSendMode};
 
 fn captured_stream(metrics: &Arc<Metrics>) -> (Stream<FakeResolver>, Arc<Notify>) {
+    captured_stream_with(metrics, br#"{"capture":{}}"#)
+}
+
+fn captured_stream_with(
+    metrics: &Arc<Metrics>,
+    config: &[u8],
+) -> (Stream<FakeResolver>, Arc<Notify>) {
     let clock = Arc::new(FakeClock::new());
-    let config = FilterConfig::parse(br#"{"capture":{}}"#).unwrap();
+    let config = FilterConfig::parse(config).unwrap();
     let keys = [("tpuf-local".to_owned(), SecretString::from("k".to_owned()))];
     let brain = Brain::new_shared_budget(
         Cache::new(CacheConfig::default(), clock.clone()),
@@ -105,6 +112,48 @@ async fn p17_ac5_a_captured_write_waits_for_the_bridge_and_its_2xx_for_the_ack()
         text.contains("tpx_capture_total{event=\"admitted\"} 1"),
         "{text}"
     );
+}
+
+/// Envoy restarts its message timer for every message it sends, so each
+/// one that arrives while the body is held for the window is answered with
+/// its own override, and one that releases nothing new gets none twice.
+#[tokio::test]
+async fn every_message_during_a_hold_is_extended() {
+    let metrics = Arc::new(Metrics::default());
+    let config = br#"{"capture":{"stream_window_bytes":65536}}"#;
+    let (mut s, wake) = captured_stream_with(&metrics, config);
+    let chunk = vec![b' '; 100 << 10];
+    let len = (3 * chunk.len()).to_string();
+    let mut out = Vec::new();
+    let h = headers_with(
+        "POST",
+        "/v2/namespaces/orders",
+        &[("x-tenant", "nokms-acme"), ("content-length", &len)],
+        false,
+    );
+    s.on_message(h, &mut out);
+    tokio::time::timeout(std::time::Duration::from_secs(5), wake.notified())
+        .await
+        .unwrap();
+    s.on_wake(&mut out);
+    s.on_capture(1, CaptureEvent::Headers(200), &mut out);
+    out.clear();
+    // Sent, and past the window: the next chunk is held.
+    s.on_message(body(&chunk, false), &mut out);
+    assert_eq!(body_answers(&out), [None]);
+    out.clear();
+    s.on_message(body(&chunk, false), &mut out);
+    assert_eq!(extended_by(&out), Some(16), "held for the window: {out:?}");
+    out.clear();
+    s.on_message(body(&chunk, false), &mut out);
+    assert_eq!(extended_by(&out), Some(16), "the next chunk: {out:?}");
+    out.clear();
+    s.on_capture(1, CaptureEvent::Read(chunk.len() as u64), &mut out);
+    assert!(
+        extended_by(&out).is_none(),
+        "no message, no override: {out:?}"
+    );
+    s.complete();
 }
 
 #[tokio::test]

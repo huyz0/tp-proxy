@@ -157,3 +157,18 @@ async fn a_reset_stream_sends_nothing_more() {
         "no event after a reset"
     );
 }
+
+/// A stream that fails on a connection drops it, so the next one opens a
+/// new connection; a failure on an older one leaves the newer in place.
+#[tokio::test]
+async fn a_failed_connection_is_dropped_and_an_older_failure_is_ignored() {
+    let (addr, _seen) = fake_bridge(StatusCode::OK, "spooled").await;
+    let bridge = Bridge::new(&addr);
+    let (first, _) = bridge.sender().await.expect("connected");
+    let (again, _) = bridge.sender().await.expect("still open");
+    assert_eq!(first, again, "an open connection is shared");
+    bridge.forget(first - 1).await;
+    assert!(bridge.conn.lock().await.open.is_some(), "an older one");
+    bridge.forget(first).await;
+    assert!(bridge.conn.lock().await.open.is_none());
+}

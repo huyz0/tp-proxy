@@ -34,7 +34,9 @@ Three things differ from the module:
 
 - **The service keeps one HTTP/2 connection to the bridge**, named by
   `--bridge HOST:PORT`, opened on the first capture and again after it
-  closes, with `TCP_NODELAY` as the bridge's own listener sets. A config
+  closes or a stream fails on it, with `TCP_NODELAY` as the bridge's own
+  listener sets, a 2 s connect timeout, and HTTP/2 pings every 10 s (5 s
+  to answer) so a bridge that vanished without a reset is replaced. A config
   with a `capture` block and no `--bridge` fails to start. The block's
   `cluster` becomes the capture streams' `:authority` only.
 - **Each capture stream is a task on that connection.** What the brain
@@ -45,9 +47,13 @@ Three things differ from the module:
   as a refusal and retries, as it does in Envoy.
 - **A captured request asks for the phases capture needs**: its body
   streamed (as a scanned write's is) and its response headers, whose
-  status ends the capture stream.
-- **Each hold tells Envoy to wait**: when the service holds a message of
-  a captured request, it sends one `override_message_timeout` of the
+  status ends the capture stream. (Apart from capture, an async copy, and
+  any request sent with `Prefer: respond-async`, asks for its response
+  headers so the `202`'s `Location` is mapped, H7.)
+- **Each hold tells Envoy to wait**: Envoy restarts its message timer for
+  every message it sends and takes one override per message, so for each
+  message that arrives while a captured request is held, the service
+  sends one `override_message_timeout` of the
   brain's own limit, `max(admit_timeout, ack_timeout)` plus a second, at
   most 60 s. The generated configs set `max_message_timeout: 60s` to
   allow it. The brain answers or gives up before Envoy does, so a slow

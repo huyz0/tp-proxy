@@ -184,7 +184,7 @@ impl GrpcResolver {
     /// all of the tenant's, that it names. A stream that fails or ends is
     /// asked for again, after a wait that doubles from
     /// [`WATCH_RETRY_INITIAL`] to [`WATCH_RETRY_MAX`] and starts over once
-    /// a stream is open. An invalidation sent while no stream is open is
+    /// a stream carries a message. An invalidation sent while no stream is open is
     /// not seen; grants still expire by their TTL. A message with an
     /// invalid tenant or namespace is skipped.
     pub fn watch_invalidations<F>(&self, on: F) -> tokio::task::JoinHandle<WatchEnd>
@@ -209,9 +209,13 @@ where
             Err(s) if s.code() == tonic::Code::Unimplemented => return WatchEnd::Unimplemented,
             Err(_) => {}
             Ok(stream) => {
-                wait = WATCH_RETRY_INITIAL;
                 let mut stream = stream.into_inner();
                 while let Ok(Some(msg)) = stream.message().await {
+                    // A stream that carried something was healthy: start
+                    // the waits over. One that ends at once keeps backing
+                    // off, so a resolver that closes every watch is not
+                    // asked ten times a second.
+                    wait = WATCH_RETRY_INITIAL;
                     if let Some((tenant, ns)) = decode_invalidation(msg) {
                         on(&tenant, ns.as_ref());
                     }

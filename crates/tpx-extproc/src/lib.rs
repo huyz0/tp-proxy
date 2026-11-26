@@ -25,7 +25,7 @@ mod service;
 mod stream;
 
 pub use actions::{CREDENTIAL_HEADER, ExtProcActions};
-pub use messages::{allowed_modes, mode_for};
+pub use messages::{allowed_modes, mode_for, prefers_async};
 pub use service::{MAX_MESSAGE, Service, TokioSpawner, bind_socket, serve};
 pub use stream::Stream;
 

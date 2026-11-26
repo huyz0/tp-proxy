@@ -54,3 +54,16 @@ async fn the_watch_outlives_a_resolver_that_is_down() {
     assert!(!task.is_finished());
     task.abort();
 }
+
+/// A resolver that ends every watch at once, with nothing on it, is asked
+/// again only after a doubling wait: 100, 200, 400 ms, not ten times a
+/// second.
+#[tokio::test(start_paused = true)]
+async fn a_watch_that_ends_empty_keeps_backing_off() {
+    let (c, seen) = client_pushing(Act::Answer, Some(Vec::new()));
+    let task = c.watch_invalidations(|_, _| {});
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let watches = seen.lock().unwrap().iter().filter(|s| s.0 == -1).count();
+    assert!((3..=5).contains(&watches), "{watches} watches in 1 s");
+    task.abort();
+}

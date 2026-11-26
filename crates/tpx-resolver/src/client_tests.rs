@@ -97,6 +97,11 @@ impl TenantResolver for TestResolver {
         let Some(pushes) = self.pushes.clone() else {
             return Err(Status::unimplemented("test"));
         };
+        // A watch is recorded as route -1.
+        self.seen
+            .lock()
+            .unwrap()
+            .push((-1, String::new(), Vec::new(), Vec::new(), false));
         let (tx, rx) = tokio::sync::mpsc::channel(pushes.len().max(1));
         for p in pushes {
             tx.send(Ok(p)).await.unwrap();

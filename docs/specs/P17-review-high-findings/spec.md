@@ -27,7 +27,7 @@ The review of 2026-11-26 found:
 - **Watch.** `GrpcResolver::watch_invalidations` runs on the resolver
   client's runtime and calls back with each tenant and namespace pushed.
   `UNIMPLEMENTED` ends it; a failed or ended stream is asked for again
-  after a wait doubling from 100 ms to 10 s, reset once a stream opens.
+  after a wait doubling from 100 ms to 10 s, reset once a stream carries a message.
   Both backends feed it to `Cache::invalidate`. Nothing on the request
   path changes: `invalidate` already bumps the epoch the hit path reads.
 

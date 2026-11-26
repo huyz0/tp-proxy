@@ -106,7 +106,9 @@ wait, which `max_message_timeout: 60s` in the config allows. Its
 
 The ext_proc backend adds a gRPC round trip per request phase, so it costs
 more latency than the module; [docs/product/perf](../product/perf/README.md)
-has the measured difference. Choose it when you cannot run a custom Envoy
+has the measured difference. An async copy, or a request sent with
+`Prefer: respond-async`, adds one more, for the response headers whose
+`Location` the brain maps. Choose it when you cannot run a custom Envoy
 image, or want to restart the brain without restarting Envoy.
 
 ## Filter config reference

@@ -9,8 +9,8 @@
 mod stack;
 
 use serde_json::json;
-use stack::up;
 use stack::writes::{copy_isolated, encryption_refused, member, received};
+use stack::{up, up_for_latency};
 
 /// P08-AC5: a copy maps to the tenant's own namespace, never another's,
 /// and `source_api_key` never reaches upstream.
@@ -194,7 +194,9 @@ async fn prove_the_encryption_and_isolation_checks_fail_without_the_module() {
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e isolation"]
 async fn p17_ac2_an_async_operation_is_polled_through_its_location() {
-    let s = up("w-loc", false).await;
+    // The decision header off, as a deploy runs: on ext_proc the mapping
+    // must not depend on the response headers it asks for.
+    let s = up_for_latency("w-loc", false).await;
     let tenant = "region-b-acme";
     s.direct_mock()
         .await

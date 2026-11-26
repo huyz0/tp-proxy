@@ -23,7 +23,7 @@ use tpx_filter::{BodyStatus, CaptureEvent, EnvoyActions as _, Filter, HeadersSta
 
 use crate::actions::{CREDENTIAL_HEADER, ExtProcActions, Op, Part};
 use crate::messages::{
-    immediate, local_reply, mode_for, mutation, request_headers, response_headers,
+    immediate, local_reply, mode_for, mutation, prefers_async, request_headers, response_headers,
 };
 use crate::pb::{
     BodyMutation, BodyResponse, CommonResponse, HeadersResponse, ProcessingRequest,
@@ -49,7 +49,7 @@ pub struct Stream<R> {
     held: VecDeque<Held>,
     /// The answer to the response headers, while the brain holds them.
     held_response: Option<ProcessingResponse>,
-    /// Envoy was told to wait for the current hold.
+    /// Envoy was told to wait since the last message it sent.
     extended: bool,
     finished: bool,
 }
@@ -105,6 +105,8 @@ impl<R: Resolver + 'static> Stream<R> {
         if self.finished {
             return;
         }
+        // Envoy restarted its timer for this message: a new override.
+        self.extended = false;
         match msg.request {
             Some(Request::RequestHeaders(h)) => {
                 self.a.load_request(request_headers(h.headers.as_ref()));
@@ -168,15 +170,14 @@ impl<R: Resolver + 'static> Stream<R> {
         self.filter.on_stream_complete(&mut self.a);
     }
 
-    /// Tell Envoy, once per hold, to wait for a captured request's held
-    /// message as long as the brain may hold it.
+    /// Tell Envoy to wait for a captured request's held messages as long
+    /// as the brain may hold them. Envoy restarts its timer for every
+    /// message it sends and takes one override per message, so each
+    /// message that arrives during a hold gets one. The brain's admit and
+    /// ack deadlines bound the hold itself.
     fn extend(&mut self, out: &mut Vec<ProcessingResponse>) {
         let holding = !self.held.is_empty() || self.held_response.is_some();
-        if !holding {
-            self.extended = false;
-            return;
-        }
-        if self.extended || self.finished || !self.filter.capturing() {
+        if !holding || self.extended || self.finished || !self.filter.capturing() {
             return;
         }
         let Some(limit) = self.filter.capture_hold_limit() else {
@@ -337,7 +338,7 @@ impl<R: Resolver + 'static> Stream<R> {
             })),
             mode_override: mode_for(
                 self.filter.routed_on(),
-                self.decision_header,
+                self.decision_header || prefers_async(self.a.original("prefer")),
                 self.filter.capturing(),
             ),
             ..ProcessingResponse::default()
