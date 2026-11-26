@@ -142,7 +142,9 @@ The config file, with defaults:
 }
 ```
 
-`kafka` holds extra `librdkafka` settings (TLS, SASL, client id); the
+`kafka` holds extra `librdkafka` settings (TLS, SASL, client id). It is
+applied after the defaults `compression.type=zstd` and
+`compression.level=1` (ADR 0036), so it can change the codec; the
 idempotence and ack settings are applied after it and cannot be overridden.
 The producer's `message.max.bytes` is `inline_cap_bytes` plus 64 KiB for
 headers, and the brokers' message limit (`message.max.bytes`, or the
