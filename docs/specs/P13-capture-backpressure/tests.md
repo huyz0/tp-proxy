@@ -12,6 +12,7 @@
 | P13-AC8 | e2e capture P09-AC7, unchanged, against `CAPTURE_ADDED_P50_US` |
 | P13-AC9 | tier 1 `queries_open_no_capture_stream`; `cargo xtask bench` query instructions unchanged |
 | P13-AC10 | tier 1 `p13_ac10_the_bridge_gets_the_body_without_the_key_name` and the `Strip` property test; e2e capture P09-AC1 (write) and `every_captured_route_publishes_its_record` (async copy), each with the upstream as positive control; every record `scan` refuses a mock key name |
+| P13-AC11 | tier 1 `p13_ac11_records_are_zstd_by_default_and_the_codec_is_the_operators` (fails without librdkafka's zstd); tpx-replay's Kafka tests all read zstd batches; e2e capture and replay tiers publish and consume compressed records |
 
 ## Tier 1 (tpx-filter, sans-I/O)
 

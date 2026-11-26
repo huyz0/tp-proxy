@@ -114,6 +114,10 @@ in the commit that adds its test.
   its record is published, then the record's body is the client's body
   (namespaces rewritten) without the injected encryption member, so no key
   name reaches the stream, the spool or Kafka (ADR 0032).
+- **P13-AC11** Given the default bridge config, when the producer is
+  built, then it is configured for zstd level 1 and librdkafka accepts
+  it; given `compression.type` in the `kafka` settings, the operator's
+  codec wins; and replay reads zstd batches (ADR 0036).
 
 ## Settled by the spike (P13.2)
 

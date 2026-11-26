@@ -11,9 +11,9 @@ publish.workspace = true
 [dependencies]
 bytes.workspace = true
 crc32fast = "1"
-# Kafka through librdkafka, built from its bundled source; no TLS or
-# compression features until a deployment needs them.
-rdkafka = { version = "0.40", default-features = false, features = ["tokio"] }
+# Kafka through librdkafka, built from its bundled source, with zstd for
+# records (ADR 0036); no TLS until a deployment needs it.
+rdkafka = { version = "0.40", default-features = false, features = ["tokio", "zstd"] }
 # The claim-check store: the local filesystem, S3 and GCS behind one trait.
 object_store = { version = "0.14", default-features = false, features = ["fs", "aws", "gcp"] }
 sha2 = { workspace = true }

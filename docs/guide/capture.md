@@ -66,7 +66,7 @@ claim-checked to S3. Every field has a default; the ones you will change:
 | `max_body_bytes` | 256 MiB | A larger body is dropped (`body_too_large`), and the filter counts its write as `capture_lost`; one under it streams to `claim_check` as it arrives, holding about 15 MiB |
 | `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |
 | `gap_alert_threshold` | 0 | Raise `tpx_bridge_gap_alert` once more than this many mutations were lost |
-| `kafka` | `{}` | Extra librdkafka settings |
+| `kafka` | `{}` | Extra librdkafka settings. Records are zstd-compressed at level 1 unless this sets `compression.type` (or `compression.codec`), for example to `lz4` or `none` (ADR 0036). The level stays 1 for another codec unless `compression.level` is set too. Consumers need zstd support (Kafka 2.1 or later) |
 
 Object store credentials come from the environment, as the S3 and GCS
 clients read them. A SASL password goes in the `kafka` map

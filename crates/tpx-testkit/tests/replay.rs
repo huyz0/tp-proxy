@@ -221,7 +221,8 @@ async fn p10_ac4_a_tampered_claim_check_stops_the_replay() {
         .headers
         .iter()
         .map(|(k, v)| match k.as_str() {
-            "request-id" => (k.clone(), "forged-1".to_owned()),
+            // Consumers dedupe by record id, then request id (P16).
+            "request-id" | "record-id" => (k.clone(), "forged-1".to_owned()),
             "body-sha256" => (
                 k.clone(),
                 format!("{:x}", Sha256::digest(b"something else")),

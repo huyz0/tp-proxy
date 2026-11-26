@@ -35,8 +35,9 @@ pub struct KafkaConfig {
     /// The largest record value plus headers, `message.max.bytes`; the
     /// brokers' limit must be at least this.
     pub max_message_bytes: usize,
-    /// More `librdkafka` settings. The idempotence and ack settings are set
-    /// after these and cannot be overridden.
+    /// More `librdkafka` settings. They override [`COMPRESSION_DEFAULTS`]; the
+    /// idempotence and ack settings are set after these and cannot be
+    /// overridden.
     pub extra: Settings,
 }
 
@@ -56,14 +57,23 @@ impl std::fmt::Debug for KafkaProducer {
     }
 }
 
+/// Settings applied before [`KafkaConfig::extra`], which may override them
+/// (ADR 0036). Records are JSON, mostly vectors written as decimals: zstd
+/// level 1 makes a batch of them about 2.7 times smaller (3.7 for small
+/// writes), at a better ratio and speed than its default level 3. The cost
+/// is bridge CPU, about a core per 150 to 280 MB/s of inline records; a
+/// sender that falls behind fills the spool, which slows captured writes,
+/// so a bridge short of CPU sets `compression.type` to `lz4` or `none`.
+pub const COMPRESSION_DEFAULTS: [(&str, &str); 2] =
+    [("compression.type", "zstd"), ("compression.level", "1")];
+
 /// The client settings for `c`, in the order they are applied.
 #[must_use]
 pub fn settings(c: &KafkaConfig) -> Vec<(String, String)> {
-    let mut s: Vec<(String, String)> = c
-        .extra
-        .0
+    let mut s: Vec<(String, String)> = COMPRESSION_DEFAULTS
         .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .chain(c.extra.0.iter().map(|(k, v)| (k.clone(), v.clone())))
         .collect();
     for (k, v) in [
         ("bootstrap.servers", c.brokers.clone()),
@@ -239,6 +249,27 @@ mod tests {
         assert_eq!(last("enable.idempotence"), Some("true"));
         assert_eq!(last("client.id"), Some("tpx-bridge-test"));
         assert_eq!(last("message.max.bytes"), Some("1000"));
+    }
+
+    /// P13-AC11: the producer is configured for zstd level 1, librdkafka
+    /// accepts it (built without zstd, `new` fails), and an operator's
+    /// `kafka` settings choose another codec or none.
+    #[test]
+    fn p13_ac11_records_are_zstd_by_default_and_the_codec_is_the_operators() {
+        let last = |s: &[(String, String)], k: &str| {
+            s.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.clone())
+        };
+        let s = settings(&config());
+        assert_eq!(last(&s, "compression.type").as_deref(), Some("zstd"));
+        assert_eq!(last(&s, "compression.level").as_deref(), Some("1"));
+        KafkaProducer::new(&config()).unwrap().flush(Duration::ZERO);
+        let mut c = config();
+        c.extra.0.insert("compression.type".into(), "none".into());
+        assert_eq!(
+            last(&settings(&c), "compression.type").as_deref(),
+            Some("none")
+        );
+        KafkaProducer::new(&c).unwrap().flush(Duration::ZERO);
     }
 
     #[tokio::test]

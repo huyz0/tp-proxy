@@ -34,10 +34,11 @@ fn job(brokers: &str, extra: &Value) -> Job {
 }
 
 /// Produce `ids` as acme/orders records to `partition`, in the bridge's
-/// encoding.
+/// encoding and with its codec, so every test reads zstd batches (ADR 0036).
 fn produce(brokers: &str, partition: i32, ids: std::ops::Range<u64>) {
     let p: BaseProducer = ClientConfig::new()
         .set("bootstrap.servers", brokers)
+        .set("compression.type", "zstd")
         .create()
         .unwrap();
     for id in ids {
