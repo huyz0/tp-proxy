@@ -51,10 +51,6 @@ pub(crate) struct Capture {
     pub(crate) phase: Phase,
     place: Place,
     limit: u64,
-    /// Charge each byte sent past `charged`: the request had no
-    /// `content-length`.
-    by_chunk: bool,
-    charged: u64,
     headers: Vec<(&'static str, Vec<u8>)>,
     pub(crate) stream: Option<u64>,
     deadline: Timestamp,
@@ -98,9 +94,9 @@ impl<R: Resolver + 'static> Filter<R> {
             content_length(original)
         };
         let limit = settings.max_unacked_bytes;
-        // Without a length, a window up front: each such stream may hold
-        // that much unread before it is charged by the byte.
-        let charged = length.unwrap_or(settings.stream_window_bytes);
+        // At most a window: no more of the body is ever sent and unread.
+        let window = settings.stream_window_bytes;
+        let charged = length.map_or(window, |l| l.min(window));
         let admit = budget::with(|b| b.admit(limit, charged, a.resumer()));
         let (place, phase) = match admit {
             Admit::Now(p) => (p, Phase::Backoff),
@@ -113,8 +109,6 @@ impl<R: Resolver + 'static> Filter<R> {
             phase,
             place,
             limit,
-            by_chunk: length.is_none(),
-            charged,
             headers: copied(a, &settings.cluster),
             stream: None,
             deadline: now.saturating_add(settings.admit_timeout),
@@ -338,11 +332,6 @@ impl<R: Resolver + 'static> Filter<R> {
             return;
         };
         cap.sent += a.capture_body(s, part, &mut cap.strip);
-        let over = cap.sent.saturating_sub(cap.charged);
-        if cap.by_chunk && over > 0 {
-            cap.charged += over;
-            budget::with(|b| b.charge(cap.place, over));
-        }
     }
 
     /// Scan the held body and let it go on, to the bridge and upstream.

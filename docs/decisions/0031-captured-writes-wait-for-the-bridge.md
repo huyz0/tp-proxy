@@ -46,7 +46,10 @@ bridge, and the client's answer waits for it.
 - **Budget.** Each worker admits captured requests while the body bytes
   of those not yet acknowledged fit `max_unacked_bytes` (64 MiB by
   default): the `content-length`, or for a request without one, a window
-  up front and each byte sent past it.
+  up front and each byte sent past it. (Since P16 a request is charged its
+  `content-length` capped at `stream_window_bytes`, or a window without
+  one, and nothing more as it sends: no more of it is ever sent and
+  unread, and one large or slow write no longer takes the whole budget.)
   A request that does not fit waits at its headers, in arrival order. A
   request larger than the budget is admitted alone. The accounting is per
   worker, with no lock or atomic, as the filter's pools are.

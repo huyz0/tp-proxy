@@ -60,8 +60,9 @@ pub struct CaptureConfig {
     /// How long a captured request may wait for the bridge to take it, from
     /// when it is routed, before it is answered 503 `capture_unavailable`.
     pub admit_timeout_ms: u64,
-    /// Per worker, the body bytes of admitted captured requests not yet
-    /// acknowledged.
+    /// Per worker, the charges of admitted captured requests not yet
+    /// acknowledged: each its `content-length`, at most
+    /// `stream_window_bytes`.
     pub max_unacked_bytes: u64,
     /// Per stream, the body bytes sent to the bridge and not yet read by it
     /// before the client's body is held.

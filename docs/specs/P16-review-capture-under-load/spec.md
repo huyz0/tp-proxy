@@ -47,9 +47,12 @@ The review of 2026-11-26 found:
   open connections, waits until every admitted stream has its answer or
   the stream ack timeout plus a second passes, then flushes Kafka. No new
   setting: a stream answers within its ack timeout anyway.
-- **Budget in flight.** A write is charged at most `stream_window_bytes`
-  up front, and the rest chunk by chunk as it is sent. A waiter that fits
-  in what is left is admitted even while a larger one waits.
+- **A window at most.** A write is charged its `content-length` capped at
+  `stream_window_bytes` (a window without a length), and nothing more as
+  it sends: the window already bounds what it has sent and unread, and
+  the charge bounds what the bridge holds for it. The review's other
+  suggestion, letting small waiters past a large one, is not needed once
+  no charge is over a window.
 - **Ack deadline.** `capture.ack_timeout_ms` bounds the wait for the
   bridge after admission. On expiry the filter counts `capture_lost`,
   resets the capture stream and releases what it held.
@@ -75,3 +78,6 @@ in the commit that adds its test.
   the bridge is told to stop, then it takes no new connection or stream,
   the admitted stream still ends `spooled`, and only then does the bridge
   stop; one that never finishes is given up after the drain timeout.
+- **P16-AC5** Given a captured write far larger than its worker's budget,
+  admitted and still sending, when another tenant's small write arrives on
+  that worker, then it is admitted at once.

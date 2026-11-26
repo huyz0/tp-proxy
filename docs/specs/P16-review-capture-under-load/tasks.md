@@ -9,5 +9,5 @@ One task, one commit, every commit green.
 | P16.3 | Bridge: outcomes and acks by stream, not request id (M4) | done |
 | P16.4 | Bridge: decide each record when it completes (H4); ADR 0035 | done |
 | P16.5 | Bridge: drain on SIGTERM (H3) | done |
-| P16.6 | Filter: charge the budget by bytes in flight (H5) | todo |
+| P16.6 | Filter: charge a captured write at most a window (H5) | done |
 | P16.7 | Filter: bound the wait for the bridge after admission (M5) | todo |
