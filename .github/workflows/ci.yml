@@ -111,9 +111,10 @@ jobs:
       - name: Toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # The bridge is a static musl build on the host, and its librdkafka
-      # needs musl-gcc; xtask adds the Rust target itself.
-      - if: contains(matrix.tiers, 'capture')
+      # The bridge and ext_proc are static musl builds on the host; the
+      # bridge's librdkafka and ext_proc's mimalloc need musl-gcc. xtask
+      # adds the Rust target itself.
+      - if: contains(matrix.tiers, 'capture') || contains(matrix.tiers, 'extproc')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       # P02-AC7: e2e fails without Docker; the runner has it. Each tier
       # builds the images it needs, then runs its tests/<tier>.rs.

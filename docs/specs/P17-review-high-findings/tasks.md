@@ -14,3 +14,4 @@ One task, one commit, every commit green.
 | P17.8 | Gate on every touched crate and tier; capture on ext_proc in CI | done |
 | P17.9 | Review fixes: Location on ext_proc without the decision header, an override per held message, bridge keepalive, watch backoff | done |
 | P17.10 | Mark the phase done | done |
+| P17.11 | CI installs musl-tools for the ext_proc tiers | done |
