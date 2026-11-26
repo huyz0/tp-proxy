@@ -16,15 +16,22 @@ object_store = { version = "0.14", default-features = false, features = ["fs", "
 serde_json = "1"
 sha2 = { workspace = true }
 thiserror = "2"
+tokio = { workspace = true, features = ["time"] }
+tpx-filter.workspace = true
+tpx-route.workspace = true
 tpx-core.workspace = true
 tpx-json.workspace = true
 url = "2"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
-tpx-route.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 tempfile.workspace = true
+tpx-testkit.workspace = true
+tpx-mock-tpuf = { path = "../tpx-mock-tpuf" }
+axum = { version = "0.8", default-features = false }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+http-body-util.workspace = true
 
 [lints]
 workspace = true

@@ -69,16 +69,31 @@ Out:
 
 Each is written in bold, and so traced, by the task that adds its test.
 
-- P15-AC1: Given a captured write for tenant `acme`, logical `orders`, when applied, then turbopuffer receives it at `t_acme__orders` with `Authorization: Bearer` the key in the file the grant's `secret_ref` names, and with the `encryption` member holding acme's key name and context.
-- P15-AC2: Given grants without `kms`, or with an empty context, when applied, then no encryption member, or a member without the context field, is sent.
-- P15-AC3: Given a record that still carries an `encryption` member naming key K1, when applied under a grant with key K2, then turbopuffer receives K2 and never K1.
-- P15-AC4: Given a resolver that refuses, a grant that does not permit the route, or a grant for another tenant, when applied, then nothing is sent and the verdict names why; given a resolver that is unavailable, then the resolve is retried with backoff and the record fails only after the last attempt.
-- P15-AC5: Given a write that copies from another namespace, when copies are off, then it is skipped; when on, then its source is resolved with the same identity and sent as the source's physical name, and a source of another tenant is refused.
+- **P15-AC1** Given a captured write for tenant `acme`, logical `orders`, when applied, then turbopuffer receives it at `t_acme__orders` with `Authorization: Bearer` the key in the file the grant's `secret_ref` names, and with the `encryption` member holding acme's key name and context.
+- **P15-AC2** Given grants without `kms`, or with an empty context, when applied, then no encryption member, or a member without the context field, is sent.
+- **P15-AC3** Given a record that still carries an `encryption` member naming key K1, when applied under a grant with key K2, then turbopuffer receives K2 and never K1.
+- **P15-AC4** Given a resolver that refuses, a grant that does not permit the route, or a grant for another tenant, when applied, then nothing is sent and the verdict names why; given a resolver that is unavailable, then the resolve is retried with backoff and the record fails only after the last attempt.
+- **P15-AC5** Given a write that copies from another namespace, when copies are off, then it is skipped; when on, then its source is resolved with the same identity and sent as the source's physical name, and a source of another tenant is refused.
 - P15-AC6: Given records with a repeated request id, two namespaces and a 429 on the first write of one, when driven, then each id is applied once, a namespace's writes are applied in order, and the checkpoint never passes an unfinished record.
-- P15-AC7: Given a claim-checked record, when applied, then the object is sent if its SHA-256 matches and refused if not.
-- P15-AC8: Given the debug output of an applier, a request and every verdict, then no API key, key name or context value appears in it.
+- **P15-AC7** Given a claim-checked record, when applied, then the object is sent if its SHA-256 matches and refused if not.
+- **P15-AC8** Given the debug output of an applier, a request and every verdict, then no API key, key name or context value appears in it.
 - P15-AC9: Given the mock turbopuffer on a loopback port, when a record is applied through `HttpTransport`, then the mock holds its rows.
 
 ## Decisions made while building
 
-(Filled in as tasks land.)
+- **A namespace delete answered 404 is applied.** At least once means a
+  repeat after a crash finds the namespace gone; reporting that as a
+  failure would stop a job on its own retry. Other 404s are rejections.
+- **Records that cannot be applied fail, they are not skipped.** A dead
+  letter, a non-2xx record or a route that is not captured is
+  `not_appliable`, as the replayer's `not_replayable`, so a job reading
+  the wrong topic stops instead of passing over records.
+- **Sources resolve with the record's route.** As the filter does
+  (`tpx_filter::sources`), so a grant that depends on the route answers a
+  source the way it would for the client's request.
+- **The resolver is retried with the same backoff as turbopuffer**, up to
+  `retry.max_attempts` resolves, each source too. A refusal or an
+  unusable grant is final.
+- **The conditional test uses `delete_by_filter`.** The mock answers
+  `upsert_condition` with `mock_unsupported`; which members count as
+  conditional is the replayer's list (`body::CONDITIONAL_KEYS`).
