@@ -108,6 +108,10 @@ async fn replay(job: &Job) -> Result<Stopped, String> {
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let cmd = match command(&args) {
         Ok(c) => c,
         Err(e) => {

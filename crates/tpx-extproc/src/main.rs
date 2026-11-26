@@ -54,6 +54,11 @@ async fn run(args: Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{}", tpx_extproc::config::USAGE);
+        return ExitCode::SUCCESS;
+    }
     let go = || -> Result<(), String> {
         let args = Args::parse(std::env::args().skip(1))?;
         let available = std::thread::available_parallelism().ok().map(usize::from);

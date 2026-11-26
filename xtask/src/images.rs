@@ -35,8 +35,8 @@ pub struct Service {
     /// A workspace binary built on the host as a static musl executable and
     /// placed alone in the build context. `None` builds from `deploy/docker`.
     pub static_bin: Option<&'static str>,
-    /// The binary links C code (librdkafka), so the musl build needs
-    /// `musl-gcc` as its C compiler.
+    /// The binary links C code (librdkafka; mimalloc in ext_proc, P18 L13),
+    /// so the musl build needs `musl-gcc` as its C compiler.
     pub links_c: bool,
 }
 
@@ -68,7 +68,7 @@ pub const SERVICES: &[Service] = &[
         dockerfile: "deploy/docker/extproc.Dockerfile",
         tag: "tpx-extproc:dev",
         static_bin: Some("tpx-extproc"),
-        links_c: false,
+        links_c: true,
     },
     Service {
         name: "bridge",

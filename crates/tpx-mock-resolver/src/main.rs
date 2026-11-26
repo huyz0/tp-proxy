@@ -7,6 +7,11 @@ use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
 use tpx_mock_resolver::{Config, MockResolver, USAGE, bind_socket, serve};
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let config = match Config::from_args(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {

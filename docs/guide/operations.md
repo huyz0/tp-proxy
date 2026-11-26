@@ -65,7 +65,15 @@ measured by `cargo xtask e2e scale` and recorded in
 ## Upgrades
 
 - The module is built for one Envoy version (v1.37.0 for this release).
-  Upgrade Envoy and the module together.
+  Upgrade Envoy and the module together. To move to a new Envoy release:
+  1. Change `ENVOY_VERSION` in `xtask/src/release.rs`.
+  2. Change every file `cargo xtask envoy-pin` names; the check runs in
+     `cargo xtask ci` and fails while any is left behind.
+  3. Re-read the notes in `crates/tpx-module-sdk/src/stream.rs` against
+     the new release's `dynamic_modules` source: the module's `unsafe`
+     relies on which callbacks Envoy runs inline.
+  4. Run `cargo xtask gate P13` and `cargo xtask gate P18` on both
+     backends.
 - The resolver proto is frozen at v1: an older resolver keeps working
   against a newer proxy.
 - Capture records carry `tpx-version`; a replayer refuses a version it does

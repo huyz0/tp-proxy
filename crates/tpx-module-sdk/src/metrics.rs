@@ -58,9 +58,7 @@ impl Metrics {
             requests: c.define_counter_vec(REQUESTS, &["route", "outcome"]).ok()?,
             local_replies: c.define_counter_vec(LOCAL_REPLIES, &["code"]).ok()?,
             capture: c.define_counter_vec(CAPTURE, &["event"]).ok()?,
-            resolver_outcomes: c
-                .define_counter_vec(RESOLVER_OUTCOMES, &["outcome"])
-                .ok()?,
+            resolver_outcomes: c.define_counter_vec(RESOLVER_OUTCOMES, &["outcome"]).ok()?,
             grant_errors: c.define_counter_vec(GRANT_ERRORS, &["reason"]).ok()?,
             resolver_latency: c.define_histogram(RESOLVER_LATENCY).ok()?,
             cache: gauges.try_into().ok()?,

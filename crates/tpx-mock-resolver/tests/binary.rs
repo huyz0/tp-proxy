@@ -50,3 +50,18 @@ fn an_unbindable_side_address_fails_after_the_socket() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(socket.exists(), "the socket was bound first");
 }
+
+/// P18-AC8: `--help` prints the usage and exits 0, before reading any
+/// config or binding anything.
+#[test]
+fn p18_ac8_help_prints_usage_and_exits_0() {
+    for flag in ["--help", "-h"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tpx-mock-resolver"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{flag}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains("usage: tpx-mock-resolver"), "{stdout}");
+    }
+}

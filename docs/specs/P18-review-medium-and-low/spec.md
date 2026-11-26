@@ -71,3 +71,15 @@ report):
   by reason; and with the access log on, each request is one line naming
   its tenant, namespace, region and status, the brain's reply told apart
   by its details, and no credential.
+- **P18-AC7** Given a file that names the Envoy release, when it names any
+  other version than `ENVOY_VERSION`, then `cargo xtask ci` fails naming
+  the file and line.
+- **P18-AC8** Given any shipped binary, when it is run with `--help`, then
+  it prints its usage and exits 0; and the ext_proc image is built as one
+  that links C.
+- **P18-AC9** Given a captured write whose CMEK member sits in one chunk,
+  then only that chunk is zeroed, and the copy for the bridge reuses one
+  buffer per thread.
+- **P18-AC10** Given two fingerprints whose map hashes collide, then they
+  are two keys, and a grant cached for one namespace is never served for
+  another.
