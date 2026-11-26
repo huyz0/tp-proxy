@@ -24,7 +24,7 @@ pull request.
 | [P13](../plan/phases/P13-capture-backpressure.md) | Capture backpressure: captured writes wait for the bridge | P12 | done |
 | [P14](../plan/phases/P14-review-isolation-and-durability.md) | Review fixes: isolation and durability | P13 | done |
 | [P15](../plan/phases/P15-apply.md) | Apply captured writes straight to turbopuffer | P10, P13 | done |
-| [P16](../plan/phases/P16-review-capture-under-load.md) | Review fixes: capture under load | P14 | in progress |
+| [P16](../plan/phases/P16-review-capture-under-load.md) | Review fixes: capture under load | P14 | done |
 
 ## Adding a phase's gate
 
