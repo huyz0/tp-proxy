@@ -10,6 +10,7 @@ members = [
     "crates/tpx-extproc",
     "crates/tpx-bridge",
     "crates/tpx-replay",
+    "crates/tpx-apply",
     "crates/tpx-mock-tpuf",
     "crates/tpx-mock-resolver",
     "crates/tpx-testkit",
@@ -40,6 +41,7 @@ tpx-filter = { path = "crates/tpx-filter" }
 tpx-resolver = { path = "crates/tpx-resolver" }
 tpx-testkit = { path = "crates/tpx-testkit" }
 tpx-bench = { path = "crates/tpx-bench" }
+tpx-apply = { path = "crates/tpx-apply" }
 
 # The resolver contract (P05). No TLS features anywhere: the resolver is a
 # sidecar on a Unix socket, and crypto-free holds the Envoy-side graph to it.

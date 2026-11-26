@@ -2604,6 +2604,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
+name = "tpx-apply"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "object_store",
+ "proptest",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tpx-core",
+ "tpx-json",
+ "tpx-route",
+ "url",
+]
+
+[[package]]
 name = "tpx-bench"
 version = "0.0.0"
 dependencies = [
@@ -2766,6 +2784,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tpx-apply",
  "tpx-core",
  "tpx-json",
  "tpx-route",

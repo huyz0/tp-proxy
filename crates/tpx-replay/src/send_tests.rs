@@ -125,34 +125,6 @@ async fn other_statuses_are_answers_not_retries() {
 }
 
 #[test]
-fn backoff_caps_retry_after_and_never_overflows() {
-    let r = retry(5);
-    assert_eq!(backoff(&r, 1, None), Duration::from_millis(100));
-    assert_eq!(backoff(&r, 64, None), Duration::from_millis(350));
-    assert_eq!(
-        backoff(&r, 1, Some(Duration::from_hours(24))),
-        RETRY_AFTER_CAP
-    );
-    assert_eq!(
-        backoff(&r, 3, Some(Duration::from_millis(1))),
-        Duration::from_millis(350)
-    );
-}
-
-#[test]
-fn every_captured_route_has_a_request_and_tpx_route_classifies_it_back() {
-    let target = LogicalNamespace::parse("orders_copy").unwrap();
-    for route in Route::ALL {
-        let made = route_request(route, &target);
-        assert_eq!(made.is_some(), route.is_captured(), "{route}");
-        if let Some((method, path)) = made {
-            let c = tpx_route::classify(method, &path).unwrap();
-            assert_eq!(c.route, route, "{method} {path}");
-        }
-    }
-}
-
-#[test]
 fn debug_of_a_request_shows_no_body() {
     let text = format!("{:?}", req());
     assert!(
