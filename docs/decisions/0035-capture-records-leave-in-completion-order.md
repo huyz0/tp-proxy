@@ -39,8 +39,8 @@ in an order the proxy chose, not the one that happened.
   physical namespace, so a consumer sees one namespace's records in spool
   order.
 
-Huy was asked on 2026-11-26 with a decision card and the recommended
-option, completion order, went ahead while the card was open.
+Huy was asked on 2026-11-26 with a decision card and chose completion
+order, the recommended option.
 
 ## Alternatives rejected
 

@@ -4,6 +4,7 @@
 
 use std::convert::Infallible;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -66,11 +67,7 @@ impl Bridge {
             gap_alert_threshold: config.gap_alert_threshold,
             appended: Arc::new(Notify::new()),
             acks: Acks::default(),
-            room: Room::new(
-                config.spool_max_bytes,
-                config.max_pending_bytes as u64,
-                spooled,
-            ),
+            room: Room::new(config.spool_max_bytes, admitted_bytes(config), spooled),
         };
         let (events, events_rx) = mpsc::channel(EVENTS);
         let (records, records_rx) = mpsc::channel(crate::pipeline::BATCH * 4);
@@ -142,6 +139,7 @@ where
     Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let graceful = GracefulShutdown::new();
+    let open = Arc::new(AtomicUsize::new(0));
     let mut stop = std::pin::pin!(stop);
     loop {
         let conn = tokio::select! {
@@ -159,16 +157,28 @@ where
         builder.http2().max_concurrent_streams(MIRROR_STREAMS);
         let conn = builder.serve_connection(TokioIo::new(io), svc).into_owned();
         let conn = graceful.watch(conn);
+        let open = Arc::clone(&open);
+        open.fetch_add(1, Ordering::Relaxed);
         tokio::spawn(async move {
             let _ = conn.await;
+            open.fetch_sub(1, Ordering::Relaxed);
         });
     }
     drop(incoming);
-    let open = graceful.count();
     match tokio::time::timeout(drain, graceful.shutdown()).await {
         Ok(()) => Drained::Complete,
-        Err(_) => Drained::Abandoned(open),
+        // Those still open when the drain gave up, not when it began.
+        Err(_) => Drained::Abandoned(open.load(Ordering::Relaxed)),
     }
+}
+
+/// What the bridge may already hold for streams it admitted, and so the
+/// spool must keep room for: inline bodies in the join, and the records
+/// decided and not yet appended (the records channel and the builder's
+/// batch), each at most the inline cap.
+fn admitted_bytes(config: &Config) -> u64 {
+    let decided = (crate::pipeline::BATCH * 5).saturating_mul(config.inline_cap_bytes);
+    u64::try_from(config.max_pending_bytes.saturating_add(decided)).unwrap_or(u64::MAX)
 }
 
 /// The admin answer for `path`.

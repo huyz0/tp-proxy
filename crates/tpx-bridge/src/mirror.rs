@@ -178,7 +178,7 @@ impl Mirrors {
             // Backpressure (ADR 0031): refused before turbopuffer sees the
             // write, rather than applied and left uncaptured.
             self.metrics
-                .inc("tpx_bridge_dropped_total", &[("reason", "spool_full")]);
+                .inc("tpx_bridge_refused_total", &[("reason", "spool_full")]);
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         let (tx, rx) = oneshot::channel();

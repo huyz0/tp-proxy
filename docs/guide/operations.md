@@ -27,7 +27,7 @@ and on the bridge's `tpx_bridge_gap_total` ([capture.md](capture.md)).
 | A forbidden route (delete, patch metadata, copy, recall) | 403 |
 | turbopuffer error | Passed through unchanged |
 | Bridge down | Captured writes get 503 `capture_unavailable` after `admit_timeout_ms`, before turbopuffer sees them; other routes are unaffected |
-| Kafka down | Nothing while the bridge spools; once the spool is within a margin of `spool_max_bytes` (`max_pending_bytes`, at most a quarter of the spool), captured writes get 503 as above until Kafka drains it (`tpx_bridge_dropped_total{reason="spool_full"}`) |
+| Kafka down | Nothing while the bridge spools; once the spool is within a margin of `spool_max_bytes` (`max_pending_bytes` plus 1,280 records at the inline cap, at most a quarter of the spool), captured writes get 503 as above until Kafka drains it (`tpx_bridge_refused_total{reason="spool_full"}`, one per retry; `tpx_bridge_dropped_total{reason="spool_full"}` counts records lost when the spool filled anyway) |
 | ext_proc service down | 500 |
 
 The soak in [docs/product/perf/soak.md](../product/perf/soak.md) runs a

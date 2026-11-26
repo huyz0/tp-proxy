@@ -35,6 +35,11 @@ pub const FAMILIES: &[(&str, &str, &str)] = &[
         "Mirrors not published, by reason.",
     ),
     (
+        "tpx_bridge_refused_total",
+        "counter",
+        "Capture streams refused at their headers, before the write was applied, by reason; the filter retries them.",
+    ),
+    (
         "tpx_bridge_dead_letters_total",
         "counter",
         "Records Kafka acknowledged on the dead-letter topic, by reason.",

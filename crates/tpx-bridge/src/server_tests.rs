@@ -143,14 +143,37 @@ async fn p16_ac4_a_stop_waits_for_admitted_streams_and_admits_no_more() {
     assert_eq!(r.serve.await.unwrap(), Drained::Complete);
 }
 
-/// A stream that never finishes is given up when the drain timeout ends.
+/// A stream that never finishes is given up when the drain timeout ends;
+/// the count is of the connections still open then, not at the stop.
 #[tokio::test]
 async fn a_stop_gives_up_on_a_stream_that_never_finishes() {
-    let mut r = rig(Duration::from_millis(200)).await;
+    let mut r = rig(Duration::from_millis(1_500)).await;
     let mut send = client(r.addr).await;
     let (_body, req) = capture("stuck");
     let resp = send.send_request(req).await.unwrap();
     assert_eq!(resp.status(), 200);
+    let mut other = client(r.addr).await;
+    let (body, req) = capture("done");
+    let done = other.send_request(req).await.unwrap();
     r.stop.take().unwrap().send(()).unwrap();
+    finish(&body).await;
+    let trailers = done
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .trailers()
+        .cloned();
+    assert_eq!(trailers.unwrap()[ACK], "spooled");
+    drop(other);
     assert_eq!(r.serve.await.unwrap(), Drained::Abandoned(1));
+}
+
+/// The spool keeps room for everything admitted: the join's bodies and
+/// the records decided but not yet appended.
+#[test]
+fn the_spool_margin_covers_what_is_decided_but_not_yet_spooled() {
+    let c = Config::default();
+    let decided = (crate::pipeline::BATCH * 5 * c.inline_cap_bytes) as u64;
+    assert_eq!(admitted_bytes(&c), c.max_pending_bytes as u64 + decided);
 }

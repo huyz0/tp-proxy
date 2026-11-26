@@ -61,7 +61,7 @@ claim-checked to S3. Every field has a default; the ones you will change:
 | `brokers` | `localhost:9092` | Bootstrap servers |
 | `topic` | `tpx.mutations` | Accepted mutations |
 | `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (a stream that ended with no outcome, after `join_timeout_ms`) |
-| `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable. Within a margin of the limit (`max_pending_bytes`, at most a quarter of it) new capture streams are refused, so captured writes get 503 before they are applied |
+| `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable. Within a margin of the limit (`max_pending_bytes` plus about 1 GiB of records decided but not yet spooled, at most a quarter of it) new capture streams are refused, so captured writes get 503 before they are applied |
 | `inline_cap_bytes` | 768 KiB | Larger bodies go to `claim_check` and the record carries its URL and SHA-256 |
 | `max_body_bytes` | 256 MiB | A larger body is dropped (`body_too_large`), and the filter counts its write as `capture_lost`; one under it streams to `claim_check` as it arrives, holding about 15 MiB |
 | `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |

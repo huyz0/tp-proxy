@@ -50,8 +50,13 @@ async fn p16_ac1_a_nearly_full_spool_refuses_streams_until_kafka_drains_it() {
     assert_eq!(refused, 503);
     assert!(taken > 0);
     assert_eq!(
-        r.metric("tpx_bridge_dropped_total", &[("reason", "spool_full")]),
+        r.metric("tpx_bridge_refused_total", &[("reason", "spool_full")]),
         1
+    );
+    assert_eq!(
+        r.metric("tpx_bridge_dropped_total", &[("reason", "spool_full")]),
+        0,
+        "a refusal is not a lost record"
     );
     assert_eq!(
         r.metric("tpx_bridge_gap_total", &[("route", "write")]),

@@ -164,6 +164,7 @@ Admin port: `GET /metrics` (Prometheus text) and `GET /ready`.
 | `tpx_bridge_outcomes_total` | `route`, `class` (`2xx`, `other`) |
 | `tpx_bridge_published_total` | `route` |
 | `tpx_bridge_dropped_total` | `reason`: `status`, `mirror_incomplete`, `overflow`, `body_too_large`, `invalid_mirror`, `spool_full`, `spool_error`, `rejected` |
+| `tpx_bridge_refused_total` | `reason`: `spool_full` (since P16): a capture stream refused at its headers, before turbopuffer saw the write; the filter retries it, so one write can count several times |
 | `tpx_bridge_dead_letters_total` | `reason` |
 | `tpx_bridge_spooled_bytes` | (gauge) bytes in the spool not yet released |
 | `tpx_bridge_unacked` | (gauge) records in the spool Kafka has not acknowledged |
