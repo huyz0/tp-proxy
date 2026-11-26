@@ -41,6 +41,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P11](phases/P11-extproc-backend.md) | ext_proc backend | P08 | done |
 | [P12](phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | done |
 | [P13](phases/P13-capture-backpressure.md) | Capture backpressure: captured writes wait for the bridge | P12 | done |
+| [P15](phases/P15-apply.md) | Apply captured writes straight to turbopuffer | P10, P13 | in progress |
 
 P02 to P06 can run in parallel threads once P00 lands, because each works in its
 own crate against contracts fixed in P00 and P03. P07 is the first integration
