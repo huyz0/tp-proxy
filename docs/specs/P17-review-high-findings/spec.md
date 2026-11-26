@@ -47,3 +47,7 @@ The review of 2026-11-26 found:
   request's physical namespace, when the client receives it, then it
   names the logical namespace, and polling it through the proxy reaches
   the operation.
+- **P17-AC4** Given the stock Envoy running as uid 101, when it connects
+  to the resolver and ext_proc sockets, then it is admitted: the ext_proc
+  service sets its socket's mode (`--socket-mode`, default `0660`), and
+  every Docker tier runs Envoy as uid 101.

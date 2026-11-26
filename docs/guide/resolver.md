@@ -119,6 +119,14 @@ you again instead of waiting for the TTL.
   that way and lasting a TTL is acceptable.
 - A message with an invalid tenant or namespace is skipped.
 
+## The socket
+
+The proxy connects to your resolver's Unix socket as Envoy's user, uid 101
+in the stock image. Connecting needs write permission on the socket, so
+create it open to that user: mode 0666 in a directory shared only with
+Envoy, or 0660 with a group Envoy is in. A socket only root can write makes
+every request fail with `503 resolver_unavailable`.
+
 ## Budget
 
 A resolve has `resolver_deadline_ms` (50 ms by default) end to end. Only the

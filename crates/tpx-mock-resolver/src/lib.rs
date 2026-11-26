@@ -191,18 +191,23 @@ pub fn calls_reply(method: &Method, path: &str, mock: &MockResolver) -> (StatusC
     }
 }
 
-/// Bind the resolver's Unix socket, replacing a stale socket file.
+/// Bind the resolver's Unix socket, replacing a stale socket file, open to
+/// every user: Envoy connects as its own (uid 101 in the stock image).
 ///
 /// # Errors
 ///
-/// If the old file cannot be removed or the socket cannot be bound.
+/// If the old file cannot be removed, or the socket cannot be bound or
+/// chmod-ed.
 pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt as _;
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    UnixListener::bind(path)
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
+    Ok(listener)
 }
 
 /// Serve the resolver on the `grpc` connections and the counter on the

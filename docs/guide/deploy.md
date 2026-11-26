@@ -49,6 +49,15 @@ docker run -p 10000:10000 -p 9901:9901 \
   tpx-module:0.1.0
 ```
 
+The stock Envoy image runs Envoy as uid 101 (`envoy`), not root, so it
+must be able to connect to the resolver's socket: connecting to a Unix
+socket needs write permission on it. Have the resolver create the socket
+open to uid 101 (mode 0666 in a directory only the two containers share,
+or 0660 with a group Envoy has, via `ENVOY_GID`), or run Envoy as the
+resolver's user with `-e ENVOY_UID=<uid>`. Envoy also reads the key files
+in `/etc/tpx/keys`, so make them readable by uid 101. If it cannot connect,
+every request gets `503 resolver_unavailable`.
+
 ## Several regions and capture
 
 [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) adds a second
@@ -75,8 +84,13 @@ sharing `/run/tpx`:
 
 ```bash
 tpx-extproc --config /etc/tpx/config.json --socket /run/tpx/extproc.sock \
-  --metrics-addr 0.0.0.0:9902
+  --socket-mode 0666 --metrics-addr 0.0.0.0:9902
 ```
+
+`--socket-mode` (octal, default `0660`) sets the socket's permissions
+after it is bound. Envoy runs as uid 101 and needs write permission to
+connect: use `0666` when `/run/tpx` is shared only by Envoy, the service
+and the resolver, or keep `0660` and give Envoy the service's group.
 
 with [deploy/extproc/config.json](../../deploy/extproc/config.json) as its
 config. The service reads the key files itself, so mount `/etc/tpx/keys`

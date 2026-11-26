@@ -23,7 +23,7 @@ async fn run(args: Args) -> Result<(), String> {
     let side = tokio::net::TcpListener::bind(&args.metrics_addr)
         .await
         .map_err(|e| format!("cannot bind {}: {e}", args.metrics_addr))?;
-    let uds = bind_socket(&args.socket)
+    let uds = bind_socket(&args.socket, args.socket_mode)
         .map_err(|e| format!("cannot bind {}: {e}", args.socket.display()))?;
     eprintln!(
         "tpx-extproc: serving {} (metrics on {})",

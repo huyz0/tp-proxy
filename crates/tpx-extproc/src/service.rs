@@ -116,18 +116,22 @@ impl<R: Resolver + Send + Sync + 'static> ExternalProcessor for Service<R> {
 }
 
 /// Bind the service's Unix socket, replacing a stale socket file left by
-/// an earlier run.
+/// an earlier run, and give it `mode`: Envoy connects as its own user
+/// (uid 101 in the stock image), which the process umask would shut out.
 ///
 /// # Errors
 ///
-/// The directory is missing or the path cannot be bound.
-pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
+/// The directory is missing, or the path cannot be bound or chmod-ed.
+pub fn bind_socket(path: &Path, mode: u32) -> io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt as _;
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    UnixListener::bind(path)
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    Ok(listener)
 }
 
 /// Serve `service` on every connection `incoming` yields (the binary's

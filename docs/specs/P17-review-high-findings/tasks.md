@@ -7,3 +7,4 @@ One task, one commit, every commit green.
 | P17.1 | Spec, phase file, gate row | done |
 | P17.2 | Both backends follow `WatchInvalidations` (H6) | done |
 | P17.3 | A 202's `Location` names the logical namespace (H7) | done |
+| P17.4 | Envoy as uid 101 reaches the resolver and ext_proc sockets (H11) | done |

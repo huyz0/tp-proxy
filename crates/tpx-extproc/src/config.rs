@@ -13,11 +13,13 @@ use tpx_core::SecretString;
 use tpx_filter::FilterConfig;
 
 /// The usage line.
-pub const USAGE: &str =
-    "usage: tpx-extproc [--config FILE] [--socket PATH] [--metrics-addr HOST:PORT] [--threads N]";
+pub const USAGE: &str = "usage: tpx-extproc [--config FILE] [--socket PATH] [--socket-mode OCTAL] [--metrics-addr HOST:PORT] [--threads N]";
 
 /// Where the service listens unless told otherwise, beside the resolver.
 pub const DEFAULT_SOCKET: &str = "/run/tpx/extproc.sock";
+/// The socket's permissions unless told otherwise: owner and group, so
+/// an Envoy of another user (uid 101 in the stock image) needs the group.
+pub const DEFAULT_SOCKET_MODE: u32 = 0o660;
 /// The metrics side port unless told otherwise.
 pub const DEFAULT_METRICS_ADDR: &str = "0.0.0.0:9902";
 
@@ -28,6 +30,8 @@ pub struct Args {
     pub config: Option<PathBuf>,
     /// The Unix socket Envoy's ext_proc filter connects to.
     pub socket: PathBuf,
+    /// The socket's permission bits, set after it is bound.
+    pub socket_mode: u32,
     /// Where `GET /metrics` is answered.
     pub metrics_addr: String,
     /// Runtime worker threads; `None` means one per available CPU.
@@ -54,6 +58,7 @@ impl Args {
         let mut out = Self {
             config: None,
             socket: DEFAULT_SOCKET.into(),
+            socket_mode: DEFAULT_SOCKET_MODE,
             metrics_addr: DEFAULT_METRICS_ADDR.into(),
             threads: None,
         };
@@ -66,6 +71,15 @@ impl Args {
             match flag.as_str() {
                 "--config" => out.config = Some(value()?.into()),
                 "--socket" => out.socket = value()?.into(),
+                "--socket-mode" => {
+                    let v = value()?;
+                    match u32::from_str_radix(&v, 8) {
+                        Ok(m) if m <= 0o777 => out.socket_mode = m,
+                        _ => {
+                            return Err(format!("--socket-mode {v}: octal, at most 0777\n{USAGE}"));
+                        }
+                    }
+                }
                 "--metrics-addr" => out.metrics_addr = value()?,
                 "--threads" => {
                     let v = value()?;
@@ -152,6 +166,12 @@ mod tests {
         assert_eq!(a.config.as_deref(), Some(Path::new("/c.json")));
         assert_eq!(a.socket, Path::new("/s"));
         assert_eq!(a.metrics_addr, "127.0.0.1:1");
+        assert_eq!(a.socket_mode, DEFAULT_SOCKET_MODE);
+        assert_eq!(args(&["--socket-mode", "0666"]).unwrap().socket_mode, 0o666);
+        for bad in ["9", "1000", "rw"] {
+            let e = args(&["--socket-mode", bad]).unwrap_err();
+            assert!(e.contains("octal"), "{e}");
+        }
     }
 
     #[test]
