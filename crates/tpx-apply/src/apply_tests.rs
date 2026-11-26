@@ -264,6 +264,42 @@ async fn p15_ac5_copies_are_skipped_unless_enabled_and_resolved_in_the_tenant() 
     assert_eq!(v, Verdict::Failed(Failure::Refused(Refusal::NotFound)));
     assert!(sent(&foreign).is_empty() && sent(&down).is_empty());
 
+    // A captured source of another physical name is remapped, resolved
+    // with the record's identity and the target request's `:path`.
+    let moved = rig_with(
+        |o| {
+            o.copies = Some(BTreeMap::from([(
+                PhysicalNamespace::parse("t_old__src").unwrap(),
+                ns("src"),
+            )]));
+        },
+        no_claims(),
+    );
+    let v = moved
+        .applier
+        .apply(&write("acme", "src", ROWS), &ns("src"))
+        .await;
+    assert!(applied(&v), "{v:?}");
+    let old = r#"{"copy_from_namespace":"t_old__src"}"#;
+    let v = moved
+        .applier
+        .apply(&write("acme", "dst", old), &ns("dst"))
+        .await;
+    assert!(applied(&v), "{v:?}");
+    assert_eq!(sent(&moved)[1].3["copy_from_namespace"], "t_acme__src");
+    let seen = moved.resolver().seen.lock().unwrap().clone();
+    let (logical, headers) = seen.last().unwrap();
+    let get = |n: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == n)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(logical, "src");
+    assert_eq!(get(":path"), Some("/v2/namespaces/dst"));
+    assert_eq!(get("x-tenant"), Some("acme"));
+    assert_eq!(get("x-tpx-apply"), Some("1"));
+
     // An async copy gets `dest_encryption` and its source mapped.
     let v = r.applier.apply(&async_copy, &ns("dst")).await;
     assert!(matches!(v, Verdict::Applied { .. }), "{v:?}");

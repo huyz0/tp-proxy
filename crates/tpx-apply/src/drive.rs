@@ -21,7 +21,9 @@ use crate::lanes::Lanes;
 use crate::outcome::{Skip, Verdict};
 use crate::transport::Transport;
 
-/// One record to apply, with where it was read.
+/// One record to apply, with where it was read. Dedupe is by request
+/// id alone: one record fanned out to two targets in one run is applied
+/// to the first only, so run one drive per target.
 #[derive(Clone)]
 pub struct Entry {
     /// Its partition.

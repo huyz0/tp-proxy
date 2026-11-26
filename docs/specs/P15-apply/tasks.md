@@ -8,4 +8,4 @@ One task, one commit, every commit green.
 | P15.2 | `tpx-apply` crate: the replayer's pure parts moved into it, re-exported by `tpx-replay` | done |
 | P15.3 | The per-record apply: resolve, checks, body, sources, credential, endpoint, send with retry | done |
 | P15.4 | The driver: dedupe, lanes, checkpoint | done |
-| P15.5 | The HTTPS transport, the mock tier, the guide, review fixes | todo |
+| P15.5 | The HTTPS transport, the mock tier, the guide, review fixes | done |

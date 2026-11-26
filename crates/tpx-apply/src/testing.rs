@@ -158,14 +158,57 @@ impl Transport for MockTransport {
     }
 }
 
+/// One resolve: the logical namespace and the headers.
+pub(crate) type Seen = (String, Vec<(String, String)>);
+
+/// The fake resolver, noting each request's namespace and headers (values
+/// in the clear: test data only).
+#[derive(Default)]
+pub(crate) struct Recording {
+    pub(crate) fake: FakeResolver,
+    pub(crate) seen: Mutex<Vec<Seen>>,
+}
+
+impl Recording {
+    pub(crate) fn calls(&self) -> u64 {
+        self.fake.calls()
+    }
+
+    pub(crate) fn set_down(&self, down: bool) {
+        self.fake.set_down(down);
+    }
+}
+
+impl tpx_core::Resolver for Recording {
+    async fn resolve(
+        &self,
+        req: tpx_core::ResolveRequest,
+    ) -> Result<tpx_core::Resolved, tpx_core::ResolveError> {
+        let headers = req
+            .headers
+            .iter()
+            .map(|h| {
+                let v = String::from_utf8_lossy(h.value.expose()).into_owned();
+                (h.name.to_string(), v)
+            })
+            .collect();
+        let ns = req
+            .logical_namespace
+            .as_ref()
+            .map_or(String::new(), |n| n.as_str().to_owned());
+        self.seen.lock().unwrap().push((ns, headers));
+        self.fake.resolve(req).await
+    }
+}
+
 /// An applier on the fake resolver and the mock, with its key file.
 pub(crate) struct Rig {
-    pub(crate) applier: Applier<FakeResolver, MockTransport>,
+    pub(crate) applier: Applier<Recording, MockTransport>,
     _dir: tempfile::TempDir,
 }
 
 impl Rig {
-    pub(crate) fn resolver(&self) -> &FakeResolver {
+    pub(crate) fn resolver(&self) -> &Recording {
         self.applier.resolver()
     }
 
@@ -200,7 +243,7 @@ pub(crate) fn rig_identity(
     );
     edit(&mut options);
     let applier = Applier::new(
-        FakeResolver::new(),
+        Recording::default(),
         MockTransport::new(),
         Arc::new(identity),
         Arc::new(files),

@@ -27,6 +27,10 @@ use crate::transport::{Request, Transport};
 /// otherwise (`context_field` in the filter's config).
 pub const CONTEXT_FIELD: &str = "encryption_context";
 
+/// The headers the applier sets on every resolve; an identity header of
+/// one of these names is dropped, so it cannot shadow them.
+pub const RESERVED: [&str; 4] = [":method", ":path", "x-request-id", APPLY_HEADER];
+
 /// How an [`Applier`] applies.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -80,6 +84,19 @@ impl<R, T> fmt::Debug for Applier<R, T> {
             .field("options", &self.options)
             .finish_non_exhaustive()
     }
+}
+
+/// `msg` with the grant's key name and every context value replaced, so
+/// an upstream error that echoes them cannot carry them into a verdict.
+fn scrub(msg: String, kms: Option<&tpx_core::Kms>) -> String {
+    let Some(k) = kms else { return msg };
+    let mut out = msg;
+    let secrets =
+        std::iter::once(k.key_name()).chain(k.encryption_context().values().map(String::as_str));
+    for s in secrets.filter(|s| !s.is_empty()) {
+        out = out.replace(s, tpx_core::REDACTED);
+    }
+    out
 }
 
 /// A resolve that ended without a usable grant.
@@ -141,6 +158,7 @@ impl<R: Resolver, T: Transport> Applier<R, T> {
         path: &str,
     ) -> Result<Resolved, Failure> {
         let mut headers = self.identity.headers(meta, logical);
+        headers.retain(|h| !RESERVED.contains(&&*h.name));
         let pseudo = [
             (":method", method),
             (":path", path),
@@ -224,7 +242,9 @@ impl<R: Resolver, T: Transport> Applier<R, T> {
             return Err(Failure::NotPermitted);
         }
         let physical = grant.physical_for(route).map_err(Failure::InvalidGrant)?;
-        let sources = self.sources(m, route, &shaped.body, &resolved).await?;
+        let sources = self
+            .sources(m, route, (method, &path), &shaped.body, &resolved)
+            .await?;
         let body = self.rebuild(route, &shaped.body, grant.kms.as_ref(), &sources)?;
         let api_key = key_for(&grant.upstream, &*self.credentials).ok_or(Failure::NoCredential)?;
         let base = self
@@ -241,23 +261,26 @@ impl<R: Resolver, T: Transport> Applier<R, T> {
             content_type: m.content_type.clone(),
             body: body.into(),
         };
-        self.send(route, &req, shaped.conditional).await
+        self.send(route, &req, grant.kms.as_ref(), shaped.conditional)
+            .await
     }
 
     /// Each source the body names, resolved with the record's identity
-    /// and required to be the target tenant's (ADR 0009).
+    /// and the target request's `:method` and `:path`, and required to be the target tenant's (ADR 0009).
     async fn sources(
         &self,
         meta: &RecordMeta,
         route: Route,
+        (method, path): (&str, &str),
         body: &[u8],
         target: &Resolved,
     ) -> Result<BTreeMap<String, PhysicalNamespace>, Failure> {
         let mut out = BTreeMap::new();
         for name in body::sources(route, body).map_err(|_| Failure::InvalidBody)? {
             let logical = LogicalNamespace::parse(&name).map_err(|_| Failure::InvalidBody)?;
-            let (method, path) = route_request(route, &logical).ok_or(Failure::NotAppliable)?;
-            let r = self.resolve(meta, &logical, method, &path).await?;
+            // As the filter does: the request's own headers, `:path`
+            // naming the target, and the source as the namespace asked.
+            let r = self.resolve(meta, &logical, method, path).await?;
             if r.tenant != target.tenant {
                 return Err(Failure::OtherTenant);
             }
@@ -305,6 +328,7 @@ impl<R: Resolver, T: Transport> Applier<R, T> {
         &self,
         route: Route,
         req: &Request,
+        kms: Option<&tpx_core::Kms>,
         conditional: Vec<&'static str>,
     ) -> Result<Verdict, Failure> {
         let retry = &self.options.retry;
@@ -329,7 +353,7 @@ impl<R: Resolver, T: Transport> Applier<R, T> {
                 Ok(r) if !retried(r.status) => {
                     return Err(Failure::Rejected {
                         status: r.status,
-                        error: error_message(&r.body),
+                        error: scrub(error_message(&r.body), kms),
                     });
                 }
                 Ok(r) => (Some(r.status), r.retry_after),

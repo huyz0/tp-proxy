@@ -13,6 +13,9 @@ bytes.workspace = true
 # Claim-checked bodies: the filesystem, S3 and GCS, read by URL, the same
 # library the bridge writes them with.
 object_store = { version = "0.14", default-features = false, features = ["fs", "aws", "gcp"] }
+# HTTPS to turbopuffer, on the rustls stack object_store's clients
+# already link; this crate never runs inside Envoy.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
 serde_json = "1"
 sha2 = { workspace = true }
 thiserror = "2"
@@ -26,9 +29,10 @@ url = "2"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "net", "io-util", "sync"] }
 tempfile.workspace = true
 tpx-testkit.workspace = true
+tpx-resolver.workspace = true
 tpx-mock-tpuf = { path = "../tpx-mock-tpuf" }
 axum = { version = "0.8", default-features = false }
 tower = { version = "0.5", default-features = false, features = ["util"] }

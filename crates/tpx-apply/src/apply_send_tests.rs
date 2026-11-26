@@ -197,6 +197,23 @@ async fn p15_ac8_debug_shows_no_key_name_or_context() {
             body: bytes::Bytes::from_static(br#"{"encryption":{"key_name":"arn:aws:kms:x"}}"#),
         }
     );
+    // turbopuffer's error echoes the key name and a context value.
+    r.transport().script.lock().unwrap().push_back(Ok(crate::Reply {
+        status: 400,
+        retry_after: None,
+        body: bytes::Bytes::from_static(
+            br#"{"error":"key arn:aws:kms:local:000000000000:key/ctxv-secret for ctxv-secret denied"}"#,
+        ),
+    }));
+    let v = r
+        .applier
+        .apply(&write("ctxv-secret", "orders", ROWS), &ns("orders"))
+        .await;
+    assert!(
+        matches!(&v, Verdict::Failed(Failure::Rejected { error, .. }) if error.contains("[redacted]")),
+        "{v:?}"
+    );
+    let _ = write!(text, "{v:?}");
     for t in ["acme", "nokms-acme", "refuse-acme"] {
         let v = r
             .applier
@@ -204,11 +221,37 @@ async fn p15_ac8_debug_shows_no_key_name_or_context() {
             .await;
         let _ = write!(text, "{v:?}");
     }
-    for secret in [KEY, "arn:aws", "service-jwt", "\"tenant\""] {
+    for secret in [KEY, "arn:aws", "service-jwt", "ctxv-secret", "\"tenant\""] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
     assert!(
         text.contains("Applied") && text.contains("PermissionDenied"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn identity_headers_cannot_shadow_the_appliers_own() {
+    let r = rig_identity(
+        HeaderIdentity::new()
+            .with(":path", "/v2/namespaces/other")
+            .with("X-TPX-Apply", "0")
+            .tenant_as("x-tenant"),
+        |_| {},
+        no_claims(),
+    );
+    let v = r
+        .applier
+        .apply(&write("acme", "orders", ROWS), &ns("orders"))
+        .await;
+    assert!(applied(&v), "{v:?}");
+    let seen = r.resolver().seen.lock().unwrap().clone();
+    let headers = &seen[0].1;
+    let values = |n: &str| headers.iter().filter(|(k, _)| k == n).count();
+    assert_eq!(
+        (values(":path"), values("x-tpx-apply")),
+        (1, 1),
+        "{headers:?}"
+    );
+    assert!(headers.contains(&(":path".into(), "/v2/namespaces/orders".into())));
 }

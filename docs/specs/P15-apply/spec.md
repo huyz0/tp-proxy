@@ -47,14 +47,16 @@ In:
      region.
   8. Retry: a resolver that is unavailable, 429, 502, 503, 504 and a
      failed connection are retried with doubling backoff, honouring
-     `retry-after` up to five minutes; anything else is the answer.
+     `retry-after` (in seconds) up to five minutes; anything else is the
+     answer. A claim check that cannot be read is not retried: the record
+     fails, and under `OnFailure::Stop` stays open for a restart.
 - `drive(applier, records, options, sink)`: records from any stream, each
   with its partition and offset. Repeats by request id inside a window
   are skipped; one write in flight per target namespace, up to
   `max_in_flight` namespaces; per partition, a checkpoint up to the first
   record not finished, handed to the sink when it moves. A failure under
   `OnFailure::Stop` stays open and ends the run.
-- `HttpTransport`: HTTPS (rustls, webpki roots) or plain HTTP, one client
+- `HttpTransport`: HTTPS (rustls with the platform verifier, so the OS trust store) or plain HTTP, one client
   for every endpoint.
 
 Out:
@@ -77,7 +79,7 @@ Each is written in bold, and so traced, by the task that adds its test.
 - **P15-AC6** Given records with a repeated request id, two namespaces and a 429 on the first write of one, when driven, then each id is applied once, a namespace's writes are applied in order, and the checkpoint never passes an unfinished record.
 - **P15-AC7** Given a claim-checked record, when applied, then the object is sent if its SHA-256 matches and refused if not.
 - **P15-AC8** Given the debug output of an applier, a request and every verdict, then no API key, key name or context value appears in it.
-- P15-AC9: Given the mock turbopuffer on a loopback port, when a record is applied through `HttpTransport`, then the mock holds its rows.
+- **P15-AC9** Given the mock turbopuffer on a loopback port, when a record is applied through `HttpTransport`, then the mock holds its rows.
 
 ## Decisions made while building
 
@@ -99,6 +101,25 @@ Each is written in bold, and so traced, by the task that adds its test.
   no Kafka client; `tpx-replay`'s runner keeps its own signal handling,
   stop positions and rate limit. A stop under `OnFailure::Stop` finishes
   what is in flight and leaves the queue for a restart.
+- **`x-tpx-apply` is a hint, not a credential** (review). The filter
+  sends a client's headers to the resolver as they are, so a client can
+  set it; the docs say to authenticate apply traffic with a token in the
+  `Identity`. Stripping `x-tpx-*` from the filter's resolve headers would
+  make it trustworthy, and is a filter change for its own task.
+- **Identity headers cannot shadow the applier's** (review): one named
+  `:method`, `:path`, `x-request-id` or `x-tpx-apply` is dropped.
+- **Upstream error text is scrubbed** (review): the grant's key name and
+  context values are replaced in `Rejected.error`.
+- **Key files are capped at 4 KiB and read on each use**, synchronously;
+  a caller applying at a high rate can wrap `Credentials` in a cache.
+- **Dedupe is by request id alone**, as in the replayer: one record fanned
+  out to two targets in one run reaches only the first, so a run drives
+  one target per record.
+- **No Docker tier.** The isolation properties of `security.md` are tested
+  for the proxy end to end; the apply path's tenant and source checks are
+  tested in tier 1 against the fake resolver and the mock's router, and
+  over a loopback socket for the transport. An e2e tier against the
+  compose stack's resolver and minifugu is a follow-up.
 - **The conditional test uses `delete_by_filter`.** The mock answers
   `upsert_condition` with `mock_unsupported`; which members count as
   conditional is the replayer's list (`body::CONDITIONAL_KEYS`).

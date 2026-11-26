@@ -40,16 +40,20 @@ the `as_str` name the report uses:
 | `ClaimUnreadable` / `ClaimMismatch` | `claim_check_unreadable` / `claim_check_mismatch` |
 | `InvalidBody` | `invalid_body` |
 | `UnmappedSource` | `unmapped_source` |
-| `Refused(ResolveError)` | `resolver_refused`, or `invalid_grant` for an unusable grant |
+| `Refused(Refusal)` | `resolver_refused` |
+| `InvalidGrant(GrantDefect)` | `invalid_grant` |
 | `ResolverUnavailable` | `resolver_unavailable`, after the last attempt |
 | `NotPermitted` | `not_permitted` |
 | `OtherTenant` | `other_tenant` (the grant's or a source's tenant is not the record's or the target's) |
-| `NoCredential` | `no_credential` (a `secret_ref` with no readable file) |
+| `NoCredential` | `no_credential` (an empty inline `api_key`, or a `secret_ref` with no readable file of at most 4 KiB) |
 | `NoEndpoint` | `no_endpoint` (no endpoint for the grant's region) |
 | `Rejected { status, error }` | `rejected` |
 | `RetriesExhausted { status }` | `retries_exhausted` |
 
 No verdict carries a key, a key name, a context value or a body.
+`Rejected.error` is turbopuffer's message, cut to 256 bytes, with the
+grant's key name and every context value replaced by `[redacted]`, since
+a CMEK error can echo them.
 
 ## Driver checkpoint
 

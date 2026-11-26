@@ -23,6 +23,9 @@ flowchart LR
   tpuf -->|CMEK calls| kms[(tenant KMS key)]
   replayer[replayer] -->|reads| kafka
   replayer -->|re-sends with target identity| envoy
+  applier[tpx-apply caller] -->|reads| kafka
+  applier -->|resolves each record| resolver
+  applier -->|writes with the grant's key, HTTPS| tpuf
 ```
 
 | Component | Process | Owns |
@@ -32,6 +35,7 @@ flowchart LR
 | resolver sidecar | sidecar, user-provided | headers to tenant, grant and `key_headers`; reference mock in this repo |
 | capture bridge | sidecar | receives a capture stream per mutation, spools its record to disk before acknowledging it, produces to Kafka |
 | replayer | separate deployment | consumes Kafka, retargets, re-sends through the proxy |
+| `tpx-apply` | library, in the caller's process | applies records straight to turbopuffer: resolves each again, injects the grant's key and CMEK member, holds turbopuffer keys (ADR 0033) |
 
 ## Request flow in the module
 
@@ -255,6 +259,7 @@ tp-proxy/
     tpx-extproc/        ext_proc backend binary
     tpx-bridge/         capture bridge binary
     tpx-replay/         replayer binary
+    tpx-apply/          applies captured records straight to turbopuffer (library)
     tpx-mock-tpuf/      mock turbopuffer server (axum)
     tpx-mock-resolver/  prefix-driven mock resolver (UDS)
     tpx-testkit/        Docker harness helpers, test client, log scan, FakeResolver
