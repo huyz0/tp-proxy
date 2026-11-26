@@ -88,14 +88,32 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
 
+  # P17 (H10 of the review): the tiers that hold tenant isolation,
+  # credential stripping and capture run on every pull request, on both
+  # backends, with their prove controls. The long and measuring tiers run
+  # nightly.
   e2e:
-    name: xtask e2e mocks
+    name: xtask e2e ${{ matrix.tiers }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        tiers:
+          - mocks
+          - read write isolation
+          - read write isolation --backend extproc
+          - capture
+          - read write isolation capture --prove
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # P02-AC7: e2e fails without Docker; the runner has it. The tier builds
-      # tpx-minifugu:0.2.2 and tpx-mock-tpuf:dev, then runs tests/mocks.rs.
-      - run: cargo xtask e2e mocks
+      # The bridge is a static musl build on the host, and its librdkafka
+      # needs musl-gcc; xtask adds the Rust target itself.
+      - if: contains(matrix.tiers, 'capture')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # P02-AC7: e2e fails without Docker; the runner has it. Each tier
+      # builds the images it needs, then runs its tests/<tier>.rs.
+      - run: cargo xtask e2e ${{ matrix.tiers }}

@@ -11,7 +11,7 @@ BYOC deployment.
 | 1. Unit, sans-I/O | Pure crates with fakes (`FakeResolver`, `FakeClock`, `FakeActions`, `InMemoryProducer`), property tests (proptest), golden fixtures | `xtask ci`, every commit | 95% line coverage per pure crate, 85% for binaries |
 | 2. Contract, minifugu | Requests through Envoy plus the module land in the physical namespace; isolation between tenants; injected CMEK key visible in `GET /v2/namespaces/{ns}/metadata` as `cmek.key_name`; a later write with a different key returns 400 | `xtask e2e`, every pull request | all pass |
 | 3. Mock turbopuffer | Exact upstream headers (client credential gone, upstream credential present), the exact injected encryption object for all three grant cases including the context field minifugu rejects, faults (429, 5xx, slow, reset), fixed-latency responses for clean latency numbers | `xtask e2e`, every pull request | all pass |
-| 4. Capture | Redpanda container; a failed write never published; no credential in any record; record headers complete; replay reproduces a namespace | `xtask e2e capture` | all pass |
+| 4. Capture | Redpanda container; a failed write never published; no credential in any record; record headers complete; replay reproduces a namespace | `xtask e2e capture`, every pull request (P17) | all pass |
 | 5. Envoy latency and scale | Stock `envoyproxy/envoy:v1.37.0` with the module; three-leg harness against the mock; concurrency sweep | `xtask perf`, nightly and on demand | budgets below |
 | 6. Fuzz | `tpx-json` scanner and splicer, `tpx-route` classifier | `xtask fuzz` short run per pull request, long run nightly | no crash, no panic, round-trip invariants hold |
 | 7. Real turbopuffer | Smoke suite against the BYOC deployment, one CMEK namespace per cloud | manual, later | not part of any gate |
@@ -83,4 +83,4 @@ single wall-clock assertion in tier 1.
 | No credential in any Kafka record | e2e consumes every record of the capture tests and searches headers and value for the test API key and client token |
 | Tenant isolation | for every route, tenant A cannot read, write, list, copy from, branch from, or delete tenant B's namespace |
 | Client cannot choose its key | a client `encryption` field is refused for every grant case |
-| Prove mode | each property above is broken on purpose once (`xtask e2e --prove`) and its check must fail |
+| Prove mode | each property above is broken on purpose once (`xtask e2e --prove`, on every pull request since P17) and its check must fail |
