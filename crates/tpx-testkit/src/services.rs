@@ -333,6 +333,7 @@ pub const BRIDGE_ADMIN_PORT: u16 = 9092;
 /// finds them when started again. Ready when admin `/ready` answers.
 #[must_use]
 pub fn bridge(config: &str) -> Service {
+    let config = listening_on_the_network(config);
     let mut s = Service::new(
         "tpx-bridge",
         "dev",
@@ -345,6 +346,20 @@ pub fn bridge(config: &str) -> Service {
     s.extra_ports.push(BRIDGE_ADMIN_PORT);
     s.cmd = vec!["--config".into(), BRIDGE_CONFIG_PATH.into()];
     s
+}
+
+/// The bridge's capture listener defaults to loopback (P14), but here Envoy
+/// is another container: listen on every interface unless the test's
+/// config says otherwise.
+fn listening_on_the_network(config: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(config) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.entry("mirror_listen")
+                .or_insert_with(|| "0.0.0.0:9090".into());
+            serde_json::Value::Object(m).to_string()
+        }
+        _ => config.to_owned(),
+    }
 }
 
 /// Where the replayer's job config is copied (`cargo xtask images

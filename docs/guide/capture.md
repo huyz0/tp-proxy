@@ -10,7 +10,11 @@ name. Replay resolves the tenant again and the proxy injects its key then
 
 The filter streams each mutation to the `tpx-bridge` sidecar on
 `127.0.0.1:9090`, an HTTP/2 stream of its own beside the request (ADR
-0031). Only once the bridge has taken the stream does the request go
+0031). The bridge takes a stream's tenant and namespaces as the filter
+states them, so only Envoy may reach that port: `mirror_listen` defaults
+to loopback, and if you set another address, allow only Envoy to it with
+a network policy. Anyone else who reaches it can forge records that
+replay writes into a tenant. Only once the bridge has taken the stream does the request go
 upstream. The stream's trailers carry turbopuffer's status, and for a 2xx
 the client's answer waits until the bridge says the record is spooled to
 disk. So a captured 2xx always has its record, and only 2xx outcomes are

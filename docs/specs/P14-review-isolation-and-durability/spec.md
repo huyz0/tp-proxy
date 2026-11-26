@@ -49,10 +49,14 @@ existing ADRs.
   the file back, resets the counters and reopens the writer, then
   returns the error. The batch's records are answered `failed`, as
   before. Nothing changes on the success path.
-- **Loopback.** `mirror_listen` and `admin_listen` default to
-  `127.0.0.1`. The shipped `deploy/bridge/config.json` says so
-  explicitly. An operator who needs another address sets it, and the
-  capture guide says the port must only be reachable from Envoy.
+- **Loopback.** `mirror_listen` defaults to `127.0.0.1:9090`, and the
+  shipped `deploy/bridge/config.json` says so explicitly. An operator
+  who needs another address sets it, and the capture guide says the port
+  must only be reachable from Envoy. `admin_listen` stays on every
+  interface: it serves only `/metrics` and `/ready`, which the kubelet and
+  Prometheus reach by the pod's address. The Docker tiers run the bridge
+  in its own container, so the testkit sets `mirror_listen` to
+  `0.0.0.0:9090` unless a test names one.
 
 ## Latency
 
@@ -83,3 +87,6 @@ in the commit that adds its test.
   (the disk fills), when the bridge goes on and later restarts, then the
   records spooled before and after it read back in order and none of the
   failed batch does.
+- **P14-AC6** Given a bridge config that names no `mirror_listen`, and
+  the guide's config, when the bridge starts, then it takes capture
+  streams on loopback only.

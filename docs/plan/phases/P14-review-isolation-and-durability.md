@@ -25,7 +25,7 @@ are quoted in the tasks.
 - The spool rolls a failed append back to the last whole frame, so a
   disk-full error neither wedges the sender nor truncates acknowledged
   records on restart (C2).
-- The bridge's capture and admin listeners default to loopback (C3).
+- The bridge's capture listener defaults to loopback (C3).
 
 Out: everything else in the review, which later phases take.
 
