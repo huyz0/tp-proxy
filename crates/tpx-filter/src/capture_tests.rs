@@ -350,3 +350,20 @@ async fn a_stream_that_never_answers_is_reset_at_the_deadline() {
     f.on_capture(&mut a, 1, CaptureEvent::Headers(200));
     assert_eq!(a.continued, 0);
 }
+
+/// What the hosts ask of a filter: whether it captures, and the longest
+/// it may hold one message, the larger of admission and ack.
+#[tokio::test]
+async fn the_host_sees_whether_a_request_captures_and_its_hold_limit() {
+    let rig = capture_rig(1 << 20);
+    let (_a, f) = admitting(&rig, 10).await;
+    assert!(f.capturing());
+    assert_eq!(
+        f.capture_hold_limit(),
+        Some(ACK_TIMEOUT.max(Duration::from_secs(5)))
+    );
+    let plain = crate::filter::tests::rig();
+    let f = plain.brain.filter();
+    assert!(!f.capturing());
+    assert_eq!(f.capture_hold_limit(), None);
+}
