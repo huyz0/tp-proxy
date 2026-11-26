@@ -68,6 +68,9 @@ pub struct Stack {
     pub envoy: Running,
     /// The ext_proc service, on that backend.
     pub extproc: Option<Running>,
+    /// With capture on ext_proc: the service the leg without capture
+    /// reaches.
+    pub extproc_nocapture: Option<Running>,
     /// With capture: the bridge and its broker.
     pub bridge: Option<Running>,
     pub redpanda: Option<Running>,
@@ -175,7 +178,7 @@ pub async fn up_configured(
         None => (None, None),
     };
     let mirror = bridge.as_ref().map(Running::internal_addr);
-    let (mut svc, extproc) = envoy_for(
+    let (mut svc, extproc, extproc_nocapture) = envoy_for(
         backend,
         &net,
         (&mock, &minifugu),
@@ -203,6 +206,7 @@ pub async fn up_configured(
         backend,
         envoy,
         extproc,
+        extproc_nocapture,
         bridge,
         redpanda,
         resolver,

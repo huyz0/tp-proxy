@@ -37,6 +37,20 @@ The review of 2026-11-26 found:
   `Location` that names another namespace, pass as they are. One header
   read, on a 202 only.
 
+- **Health.** The bridge's pipeline tasks each hold a guard that marks
+  it down when they end; `/live` and `/ready` read it, `/ready` the
+  spool's room too, and the binary exits once it is down. ext_proc's side
+  port answers `/live`, and `/ready` until SIGTERM. Envoy's `/healthz`
+  is a `health_check` filter in front of the brain.
+
+- **ext_proc capture** (ADR 0037). `--bridge HOST:PORT` names the
+  bridge; the service keeps one HTTP/2 connection to it and runs each
+  capture stream as a task, turning the bridge's answers into the
+  brain's `CaptureEvent`s. A captured request streams its body and sends
+  its response headers; each hold sends Envoy one
+  `override_message_timeout`. `Brain::new_shared_budget` keeps one
+  budget for the process.
+
 ## Acceptance criteria
 
 - **P17-AC1** Given a resolver that pushes an invalidation for a tenant's
@@ -56,6 +70,12 @@ The review of 2026-11-26 found:
   to the resolver and ext_proc sockets, then it is admitted: the ext_proc
   service sets its socket's mode (`--socket-mode`, default `0660`), and
   every Docker tier runs Envoy as uid 101.
+- **P17-AC5** Given the ext_proc backend with a `capture` block and
+  `--bridge`, when a tenant writes, then the write waits for the bridge
+  as on the module (ADR 0031): one record per successful write, none for
+  a refused one, no credential in any record, a 2xx held for the ack,
+  Envoy told to wait past its message timeout, and the capture budget one
+  for the process (ADR 0037).
 - **P17-AC6** Given a pull request, when CI runs, then it runs the
   `read`, `write`, `isolation` and `capture` Docker tiers on the module,
   the first three on ext_proc too, and their `--prove` controls; the

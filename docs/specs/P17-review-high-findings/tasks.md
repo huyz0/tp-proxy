@@ -10,3 +10,4 @@ One task, one commit, every commit green.
 | P17.4 | Envoy as uid 101 reaches the resolver and ext_proc sockets (H11) | done |
 | P17.5 | Health and readiness for Envoy, ext_proc and the bridge (H9) | done |
 | P17.6 | Run the isolation, credential and capture tiers in CI (H10) | done |
+| P17.7 | Capture on the ext_proc backend (H8, ADR 0037) | done |

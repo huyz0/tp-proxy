@@ -18,8 +18,8 @@ bytes.workspace = true
 envoy-types.workspace = true
 futures-core.workspace = true
 http-body-util.workspace = true
-hyper = { workspace = true, features = ["server", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
+hyper = { workspace = true, features = ["server", "http1", "client", "http2"] }
+hyper-util = { workspace = true, features = ["tokio", "http2"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
 tokio-stream = { workspace = true, features = ["net"] }
 tonic = { workspace = true, features = ["codegen", "server", "router"] }

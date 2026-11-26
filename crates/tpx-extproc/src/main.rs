@@ -15,13 +15,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+use tpx_extproc::capture::Bridge;
 use tpx_extproc::config::{Args, read_config};
 use tpx_extproc::metrics::serve_metrics;
 use tpx_extproc::{bind_socket, serve, shutdown_signal, start};
 
 async fn run(args: Args) -> Result<(), String> {
-    let config = read_config(args.config.as_deref())?;
-    let (service, render) = start(&config)?;
+    let config = read_config(args.config.as_deref(), args.bridge.as_deref())?;
+    let (mut service, render) = start(&config)?;
+    if let (Some(_), Some(addr)) = (&config.capture, &args.bridge) {
+        service = service.with_bridge(Bridge::new(addr));
+    }
     let side = tokio::net::TcpListener::bind(&args.metrics_addr)
         .await
         .map_err(|e| format!("cannot bind {}: {e}", args.metrics_addr))?;

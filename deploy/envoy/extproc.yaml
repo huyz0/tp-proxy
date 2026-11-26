@@ -52,6 +52,7 @@ static_resources:
               grpc_service: { envoy_grpc: { cluster_name: tpx_extproc } }
               failure_mode_allow: false
               message_timeout: 1.000s
+              max_message_timeout: 60s
               processing_mode: { request_header_mode: SEND, response_header_mode: SKIP, request_body_mode: NONE, response_body_mode: NONE, request_trailer_mode: SKIP, response_trailer_mode: SKIP }
               allow_mode_override: true
               allowed_override_modes:

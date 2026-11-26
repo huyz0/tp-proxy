@@ -17,6 +17,7 @@
 //! request with a mode override.
 
 mod actions;
+pub mod capture;
 pub mod config;
 mod messages;
 pub mod metrics;
@@ -45,6 +46,7 @@ pub mod pb {
         external_processor_server::{ExternalProcessor, ExternalProcessorServer},
         processing_request, processing_response,
     };
+    pub use envoy_types::pb::google::protobuf::Duration;
 }
 
 use std::sync::Arc;
@@ -89,7 +91,9 @@ pub fn start(
     drop(resolver.watch_invalidations(move |tenant, ns| {
         let _ = watched.invalidate(tenant, ns);
     }));
-    let brain = Brain::new(
+    // The runtime moves a stream between threads: one capture budget for
+    // the process (ADR 0037).
+    let brain = Brain::new_shared_budget(
         cache,
         Arc::new(resolver),
         Arc::new(TokioSpawner(tokio::runtime::Handle::current())),

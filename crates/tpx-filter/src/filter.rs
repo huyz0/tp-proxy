@@ -51,6 +51,8 @@ pub struct Brain<R> {
     spawner: Arc<dyn Spawn>,
     clock: Arc<dyn Clock>,
     pub(crate) settings: Settings,
+    /// The capture budget's home (ADR 0037).
+    pub(crate) budget: crate::budget::Home,
     /// What a write body may not carry and which sources it maps.
     pub(crate) write_rules: Arc<Rules>,
     /// The same for an async copy body.
@@ -64,7 +66,9 @@ impl<R> std::fmt::Debug for Brain<R> {
 }
 
 impl<R: Resolver + 'static> Brain<R> {
-    /// The shared state for one filter config.
+    /// The shared state for one filter config, for a host that runs each
+    /// stream on one thread (Envoy's workers): the capture budget is one
+    /// per thread, with no lock.
     pub fn new(
         cache: Cache,
         resolver: Arc<R>,
@@ -72,12 +76,25 @@ impl<R: Resolver + 'static> Brain<R> {
         clock: Arc<dyn Clock>,
         settings: Settings,
     ) -> Arc<Self> {
+        let home = crate::budget::Home::Worker;
+        Self::build(cache, resolver, spawner, clock, settings, home)
+    }
+
+    pub(crate) fn build(
+        cache: Cache,
+        resolver: Arc<R>,
+        spawner: Arc<dyn Spawn>,
+        clock: Arc<dyn Clock>,
+        settings: Settings,
+        budget: crate::budget::Home,
+    ) -> Arc<Self> {
         Arc::new(Self {
             cache,
             resolver,
             spawner,
             clock,
             settings,
+            budget,
             write_rules: Arc::new(Rules::turbopuffer_write()),
             copy_rules: Arc::new(Rules::turbopuffer_async_copy()),
         })

@@ -13,7 +13,7 @@ use tpx_core::SecretString;
 use tpx_filter::FilterConfig;
 
 /// The usage line.
-pub const USAGE: &str = "usage: tpx-extproc [--config FILE] [--socket PATH] [--socket-mode OCTAL] [--metrics-addr HOST:PORT] [--threads N]";
+pub const USAGE: &str = "usage: tpx-extproc [--config FILE] [--socket PATH] [--socket-mode OCTAL] [--metrics-addr HOST:PORT] [--threads N] [--bridge HOST:PORT]";
 
 /// Where the service listens unless told otherwise, beside the resolver.
 pub const DEFAULT_SOCKET: &str = "/run/tpx/extproc.sock";
@@ -36,6 +36,9 @@ pub struct Args {
     pub metrics_addr: String,
     /// Runtime worker threads; `None` means one per available CPU.
     pub threads: Option<usize>,
+    /// The capture bridge's capture stream port, which a config with a
+    /// `capture` block needs (ADR 0037).
+    pub bridge: Option<String>,
 }
 
 impl Args {
@@ -61,6 +64,7 @@ impl Args {
             socket_mode: DEFAULT_SOCKET_MODE,
             metrics_addr: DEFAULT_METRICS_ADDR.into(),
             threads: None,
+            bridge: None,
         };
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
@@ -81,6 +85,7 @@ impl Args {
                     }
                 }
                 "--metrics-addr" => out.metrics_addr = value()?,
+                "--bridge" => out.bridge = Some(value()?),
                 "--threads" => {
                     let v = value()?;
                     match v.parse::<usize>() {
@@ -95,20 +100,25 @@ impl Args {
     }
 }
 
-/// Read and check the filter config at `path`, or every default.
+/// Read and check the filter config at `path`, or every default. A
+/// `capture` block needs `bridge`, the address the service streams
+/// captured requests to, since it has no Envoy cluster of its own: the
+/// block's `cluster` names it as the capture streams' authority only.
 ///
 /// # Errors
 ///
-/// The file cannot be read or does not parse.
-pub fn read_config(path: Option<&Path>) -> Result<FilterConfig, String> {
+/// The file cannot be read or does not parse, or it captures with no
+/// bridge.
+pub fn read_config(path: Option<&Path>, bridge: Option<&str>) -> Result<FilterConfig, String> {
     let bytes = match path {
         Some(p) => std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?,
         None => Vec::new(),
     };
     let config = FilterConfig::parse(&bytes).map_err(|e| e.to_string())?;
-    if config.capture.is_some() {
-        // ext_proc has no side stream to the bridge (P13 leaves it out).
-        return Err("filter config: capture is not supported by the ext_proc backend".into());
+    if config.capture.is_some() && bridge.is_none() {
+        return Err(format!(
+            "filter config: capture needs --bridge HOST:PORT\n{USAGE}"
+        ));
     }
     Ok(config)
 }
@@ -167,6 +177,9 @@ mod tests {
         assert_eq!(a.socket, Path::new("/s"));
         assert_eq!(a.metrics_addr, "127.0.0.1:1");
         assert_eq!(a.socket_mode, DEFAULT_SOCKET_MODE);
+        assert_eq!(a.bridge, None);
+        let b = args(&["--bridge", "bridge:9090"]).unwrap().bridge;
+        assert_eq!(b.as_deref(), Some("bridge:9090"));
         assert_eq!(args(&["--socket-mode", "0666"]).unwrap().socket_mode, 0o666);
         for bad in ["9", "1000", "rw"] {
             let e = args(&["--socket-mode", bad]).unwrap_err();
@@ -199,15 +212,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("c.json");
         std::fs::write(&p, br#"{"decision_header":true}"#).unwrap();
-        assert!(read_config(Some(&p)).unwrap().decision_header);
-        assert_eq!(read_config(None).unwrap(), FilterConfig::default());
+        assert!(read_config(Some(&p), None).unwrap().decision_header);
+        assert_eq!(read_config(None, None).unwrap(), FilterConfig::default());
         std::fs::write(&p, br#"{"nope":1}"#).unwrap();
-        assert!(read_config(Some(&p)).unwrap_err().contains("unknown field"));
+        assert!(
+            read_config(Some(&p), None)
+                .unwrap_err()
+                .contains("unknown field")
+        );
+        // P17-AC5: a capture block is taken, given the bridge to stream to.
         std::fs::write(&p, br#"{"capture":{}}"#).unwrap();
-        assert!(read_config(Some(&p)).unwrap_err().contains("not supported"));
+        assert!(
+            read_config(Some(&p), None)
+                .unwrap_err()
+                .contains("--bridge")
+        );
+        let c = read_config(Some(&p), Some("bridge:9090")).unwrap();
+        assert!(c.capture.is_some());
         let missing = dir.path().join("missing.json");
         assert!(
-            read_config(Some(&missing))
+            read_config(Some(&missing), None)
                 .unwrap_err()
                 .contains("cannot read")
         );

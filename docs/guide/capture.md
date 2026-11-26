@@ -43,8 +43,10 @@ for capture. A large write is charged one window, so a worker can have
 `max_unacked_bytes / stream_window_bytes` of them (16 by default) streaming
 at once, and the bridge holds about 15 MiB for each one it claim-checks:
 size its memory for `workers × 16 × 15 MiB` at peak. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
-the Envoy side, the bridge's cluster included. The ext_proc backend does
-not capture.
+the Envoy side, the bridge's cluster included. The ext_proc backend
+captures too, on its own connection to the bridge (`tpx-extproc --bridge
+HOST:PORT`, [deploy.md](deploy.md#the-ext_proc-backend)); there one budget
+of `max_unacked_bytes` covers the whole service.
 
 ## The bridge
 

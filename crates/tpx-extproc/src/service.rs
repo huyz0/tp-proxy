@@ -17,6 +17,7 @@ use tpx_core::Resolver;
 use tpx_filter::Brain;
 
 use crate::actions::ExtProcActions;
+use crate::capture::{Bridge, Captures};
 use crate::metrics::Metrics;
 use crate::pb::{
     ExternalProcessor, ExternalProcessorServer, ProcessingRequest, ProcessingResponse,
@@ -37,6 +38,8 @@ pub struct Service<R> {
     brain: Arc<Brain<R>>,
     metrics: Arc<Metrics>,
     decision_header: bool,
+    /// The bridge captured requests stream to, when the config captures.
+    bridge: Option<Arc<Bridge>>,
 }
 
 impl<R> std::fmt::Debug for Service<R> {
@@ -55,7 +58,15 @@ impl<R: Resolver + Send + Sync + 'static> Service<R> {
             brain,
             metrics,
             decision_header,
+            bridge: None,
         }
+    }
+
+    /// Stream captured requests to `bridge` (ADR 0037).
+    #[must_use]
+    pub fn with_bridge(mut self, bridge: Arc<Bridge>) -> Self {
+        self.bridge = Some(bridge);
+        self
     }
 
     /// The tonic server for this service.
@@ -74,6 +85,7 @@ async fn run<R: Resolver + 'static>(
     mut stream: Stream<R>,
     wake: Arc<Notify>,
     mut inbound: Streaming<ProcessingRequest>,
+    mut captured: mpsc::UnboundedReceiver<(u64, tpx_filter::CaptureEvent)>,
     tx: mpsc::Sender<Result<ProcessingResponse, Status>>,
 ) {
     let mut out = Vec::with_capacity(4);
@@ -81,21 +93,24 @@ async fn run<R: Resolver + 'static>(
         tokio::select! {
             biased;
             () = wake.notified() => stream.on_wake(&mut out),
+            Some((id, e)) = captured.recv() => stream.on_capture(id, e, &mut out),
             msg = inbound.message() => match msg {
                 Ok(Some(m)) => stream.on_message(m, &mut out),
                 // Envoy closed or reset the stream: its request is over.
-                Ok(None) | Err(_) => return,
+                Ok(None) | Err(_) => break,
             },
         }
         for r in out.drain(..) {
             if tx.send(Ok(r)).await.is_err() {
+                stream.complete();
                 return;
             }
         }
         if stream.finished() {
-            return;
+            break;
         }
     }
+    stream.complete();
 }
 
 #[tonic::async_trait]
@@ -107,10 +122,15 @@ impl<R: Resolver + Send + Sync + 'static> ExternalProcessor for Service<R> {
         request: Request<Streaming<ProcessingRequest>>,
     ) -> Result<Response<Self::ProcessStream>, Status> {
         let wake = Arc::new(Notify::new());
-        let actions = ExtProcActions::new(Arc::clone(&wake), Arc::clone(&self.metrics));
+        let mut actions = ExtProcActions::new(Arc::clone(&wake), Arc::clone(&self.metrics));
+        let (events, captured) = mpsc::unbounded_channel();
+        actions.captures = self
+            .bridge
+            .as_ref()
+            .map(|b| Captures::new(Arc::clone(b), events));
         let stream = Stream::new(self.brain.filter(), actions, self.decision_header);
         let (tx, rx) = mpsc::channel(QUEUE);
-        tokio::spawn(run(stream, wake, request.into_inner(), tx));
+        tokio::spawn(run(stream, wake, request.into_inner(), captured, tx));
         Ok(Response::new(Box::pin(ReceiverStream::new(rx))))
     }
 }

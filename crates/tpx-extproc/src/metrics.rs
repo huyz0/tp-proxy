@@ -23,6 +23,8 @@ use tpx_filter::{Metric, Outcome, route_label};
 pub const REQUESTS: &str = "tpx_requests_total";
 /// Local replies by error code.
 pub const LOCAL_REPLIES: &str = "tpx_local_replies_total";
+/// Captured requests' dealings with the bridge, by event (ADR 0037).
+pub const CAPTURE: &str = "tpx_capture_total";
 /// Time a stream waited on a resolve, in microseconds.
 pub const RESOLVER_LATENCY: &str = "tpx_resolver_latency_us";
 /// The process's resident set now, in bytes.
@@ -47,6 +49,7 @@ const BUCKETS_US: [u64; 12] = [
 pub struct Metrics {
     requests: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
     local_replies: Mutex<BTreeMap<&'static str, u64>>,
+    captures: Mutex<BTreeMap<&'static str, u64>>,
     /// One per bucket bound, then the overflow.
     latency: [AtomicU64; BUCKETS_US.len() + 1],
     latency_sum_us: AtomicU64,
@@ -70,8 +73,7 @@ impl Metrics {
                 }
             }
             Metric::BodyRefused(code) => bump(&self.local_replies, code.as_str()),
-            // ext_proc does not capture.
-            Metric::Capture(_) => {}
+            Metric::Capture(c) => bump(&self.captures, c.as_str()),
             Metric::ResolverLatency(d) => {
                 let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
                 let i = BUCKETS_US
@@ -110,6 +112,15 @@ impl Metrics {
             .iter()
         {
             let _ = writeln!(out, "{LOCAL_REPLIES}{{code=\"{code}\"}} {n}");
+        }
+        let _ = writeln!(out, "# TYPE {CAPTURE} counter");
+        for (event, n) in self
+            .captures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            let _ = writeln!(out, "{CAPTURE}{{event=\"{event}\"}} {n}");
         }
         let _ = writeln!(out, "# TYPE {RESOLVER_LATENCY} histogram");
         let mut total = 0;
@@ -237,10 +248,15 @@ mod tests {
         m.record(Metric::BodyRefused(ErrorCode::InvalidBody));
         m.record(Metric::ResolverLatency(Duration::from_micros(300)));
         m.record(Metric::ResolverLatency(Duration::from_secs(5)));
+        m.record(Metric::Capture(tpx_filter::CaptureMetric::Lost));
         let text = m.render(&CacheStats {
             hits: 7,
             ..CacheStats::default()
         });
+        assert!(
+            text.contains("tpx_capture_total{event=\"capture_lost\"} 1"),
+            "{text}"
+        );
         assert_eq!(
             line(&text, "tpx_requests_total{route=\"query\",outcome=\"hit\"}"),
             Some("tpx_requests_total{route=\"query\",outcome=\"hit\"} 2")
