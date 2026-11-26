@@ -49,6 +49,36 @@ request id for your logs. You answer with:
   - `ttl_seconds`: how long the grant may be cached, capped by
     `cache_ttl_cap_secs`.
 
+## Client credentials and the turbopuffer key
+
+Clients never hold a turbopuffer key. They authenticate to the proxy however
+you choose (a JWT in `authorization`, an mTLS header, a custom header) and
+your resolver turns that into a tenant and a grant. The proxy does not parse
+or verify the client credential; it only acts on your answer:
+
+- The client's `authorization`, and every header listed in
+  `credential_headers`, is removed before the request goes upstream, on
+  every route including pass-through. It never reaches turbopuffer, the
+  capture stream, a Kafka record or a log.
+- The grant's `upstream` key goes upstream as `authorization: Bearer <key>`,
+  set by an upstream filter on the turbopuffer clusters from filter state
+  (ADR 0018), so it is in no request header the module or a log sees, and
+  never in a capture record (ADR 0012). On the ext_proc backend it is handed
+  over as a header that Envoy moves into the same filter state and removes
+  (ADR 0026).
+- **`upstream` is required.** An answer with no credential, an empty
+  `api_key` or `secret_ref`, or a `secret_ref` that `credential_files` does
+  not hold is an unusable grant: the client gets 502 `invalid_grant`, and
+  nothing is forwarded. The proxy never sends a request without the tenant's
+  key, and never falls back to the client's own `authorization`. To refuse
+  a caller, return a refusal status (below), not a grant without a key.
+
+Name `authorization` in `key_headers` when the tenant depends on the token,
+and keep `fingerprint_ttl_seconds` below the token's expiry, so an expired
+JWT is sent to you again instead of answered from the cache. (While your
+resolver is down, an expired fingerprint is still served stale for a short
+window, so revoke a compromised token through `WatchInvalidations`.)
+
 ## Saying no
 
 The gRPC status is part of the contract:
