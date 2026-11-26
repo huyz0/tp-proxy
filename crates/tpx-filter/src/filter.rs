@@ -287,7 +287,7 @@ impl<R: Resolver + 'static> Filter<R> {
             }
         }
         let brain = Arc::clone(&self.brain);
-        match brain.cache.lookup(c.namespace, &headers) {
+        match brain.cache.lookup(c.route, c.namespace, &headers) {
             Lookup::Fresh(grant) => self.route(a, &headers, &c, grant, CacheResult::Hit),
             Lookup::Stale { grant, refresh } => {
                 if let Some(ticket) = refresh {

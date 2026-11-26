@@ -45,7 +45,9 @@ pub enum ClaimFile {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// The filter's capture streams (HTTP/2).
+    /// The filter's capture streams (HTTP/2). Loopback by default: the
+    /// bridge trusts what a capture stream says about its tenant, so only
+    /// Envoy on the same host may reach it (P14, C3 of the review).
     pub mirror_listen: SocketAddr,
     /// `/metrics` and `/ready`.
     pub admin_listen: SocketAddr,
@@ -83,7 +85,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            mirror_listen: SocketAddr::from(([0, 0, 0, 0], 9090)),
+            mirror_listen: SocketAddr::from(([127, 0, 0, 1], 9090)),
             admin_listen: SocketAddr::from(([0, 0, 0, 0], 9092)),
             spool_dir: "/var/lib/tpx-bridge/spool".into(),
             brokers: "localhost:9092".into(),
@@ -187,6 +189,24 @@ mod tests {
                 dir: "/var/lib/tpx-bridge/claims".into()
             }
         );
+    }
+
+    /// P14-AC6: the capture listener is on loopback unless the operator
+    /// names another address, and so is the guide's config.
+    #[test]
+    fn p14_ac6_capture_streams_are_taken_on_loopback_by_default() {
+        let c = Config::parse("{}").unwrap();
+        assert!(c.mirror_listen.ip().is_loopback(), "{}", c.mirror_listen);
+        let text = include_str!("../../../deploy/bridge/config.json");
+        assert!(
+            Config::parse(text)
+                .unwrap()
+                .mirror_listen
+                .ip()
+                .is_loopback()
+        );
+        let set = Config::parse(r#"{"mirror_listen":"0.0.0.0:9090"}"#).unwrap();
+        assert!(set.mirror_listen.ip().is_unspecified());
     }
 
     /// The bridge config the user guide shows (P12-AC5) parses.

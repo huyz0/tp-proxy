@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tpx_core::{
     Header, KeyHeaders, LogicalNamespace, Refusal, ResolveError, ResolveRequest, Resolved,
-    Resolver, SecretBytes, TenantId, Unavailable,
+    Resolver, Route, SecretBytes, TenantId, Unavailable,
 };
 use tpx_testkit::FakeResolver;
 
@@ -30,13 +30,13 @@ async fn p06_ac6_a_refusal_is_remembered_for_five_seconds_and_unavailability_nev
     assert_eq!(r.calls(), 2);
     clock.advance(NEGATIVE_TTL.saturating_sub(Duration::from_nanos(1)));
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("refuse-x", "another-request")),
+        c.look(ns("orders"), &hdrs("refuse-x", "another-request")),
         Lookup::Refused(Refusal::PermissionDenied)
     ));
     assert_eq!(c.resolve(&r, q.clone()).await.unwrap_err(), refused);
     assert_eq!(r.calls(), 2, "refused without a resolve");
     clock.advance(Duration::from_nanos(1));
-    assert!(matches!(c.lookup(ns("orders"), &q.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &q.headers), Lookup::Miss));
     assert_eq!(c.resolve(&r, q).await.unwrap_err(), refused);
     assert_eq!(r.calls(), 3);
 
@@ -47,10 +47,7 @@ async fn p06_ac6_a_refusal_is_remembered_for_five_seconds_and_unavailability_nev
             ResolveError::Unavailable(Unavailable::NotConnected)
         );
         assert_eq!(r.calls(), n, "a resolve every time");
-        assert!(matches!(
-            c.lookup(ns("orders"), &down.headers),
-            Lookup::Miss
-        ));
+        assert!(matches!(c.look(ns("orders"), &down.headers), Lookup::Miss));
     }
 }
 
@@ -63,15 +60,15 @@ async fn a_refusal_holds_only_for_its_own_headers_and_namespace() {
         .await
         .unwrap_err();
     assert!(matches!(
-        c.lookup(ns("users"), &hdrs("refuse-x", "1")),
+        c.look(ns("users"), &hdrs("refuse-x", "1")),
         Lookup::Miss
     ));
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("refuse-y", "1")),
+        c.look(ns("orders"), &hdrs("refuse-y", "1")),
         Lookup::Miss
     ));
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("acme", "1")),
+        c.look(ns("orders"), &hdrs("acme", "1")),
         Lookup::Fresh(_)
     ));
 }
@@ -82,7 +79,7 @@ async fn before_any_answer_a_refusal_is_not_cached() {
     let r = FakeResolver::new();
     let q = req("refuse-x", Some("orders"));
     c.resolve(&r, q.clone()).await.unwrap_err();
-    assert!(matches!(c.lookup(ns("orders"), &q.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &q.headers), Lookup::Miss));
     c.resolve(&r, q).await.unwrap_err();
     assert_eq!(r.calls(), 2);
 }
@@ -99,15 +96,15 @@ fn invalidating_a_namespace_drops_only_that_grant() {
     assert_eq!(c.invalidate(&acme, Some(&orders)), 1);
     assert_eq!(c.invalidate(&acme, Some(&orders)), 0);
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("acme", "1")),
+        c.look(ns("orders"), &hdrs("acme", "1")),
         Lookup::Miss
     ));
     assert!(matches!(
-        c.lookup(ns("users"), &hdrs("acme", "1")),
+        c.look(ns("users"), &hdrs("acme", "1")),
         Lookup::Fresh(_)
     ));
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("beta", "1")),
+        c.look(ns("orders"), &hdrs("beta", "1")),
         Lookup::Fresh(_)
     ));
 }
@@ -121,13 +118,13 @@ fn invalidating_a_tenant_drops_all_its_grants_and_no_others() {
     put(&c, &req("beta", Some("orders")), |_| {});
     let acme = TenantId::parse("acme").unwrap();
     assert_eq!(c.invalidate(&acme, None), 3);
-    assert!(matches!(c.lookup(None, &hdrs("acme", "1")), Lookup::Miss));
+    assert!(matches!(c.look(None, &hdrs("acme", "1")), Lookup::Miss));
     assert!(matches!(
-        c.lookup(ns("users"), &hdrs("acme", "1")),
+        c.look(ns("users"), &hdrs("acme", "1")),
         Lookup::Miss
     ));
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("beta", "1")),
+        c.look(ns("orders"), &hdrs("beta", "1")),
         Lookup::Fresh(_)
     ));
     assert_eq!(c.grants_len(), 1);
@@ -148,6 +145,7 @@ async fn one_scheme_s_refusal_never_refuses_a_client_of_another_scheme() {
     let mut acme = answer(&req("acme", Some("orders")));
     acme.key_headers = KeyHeaders::new(["x-api-key"]).unwrap();
     c.insert(
+        Route::Query,
         &[hdr("x-api-key", "k1")],
         Some(LogicalNamespace::parse("orders").unwrap()),
         acme,
@@ -163,7 +161,7 @@ async fn one_scheme_s_refusal_never_refuses_a_client_of_another_scheme() {
     // beta token on the same namespace is asked about, not refused.
     let good = [hdr("authorization", "Bearer good")];
     assert!(matches!(
-        c.lookup(ns("orders"), good.as_slice()),
+        c.look(ns("orders"), good.as_slice()),
         Lookup::Miss
     ));
     c.resolve(&*refused, bad).await.unwrap_err();
@@ -175,11 +173,11 @@ async fn one_scheme_s_refusal_never_refuses_a_client_of_another_scheme() {
     };
     c.resolve(&*refused, keyed.clone()).await.unwrap_err();
     assert!(matches!(
-        c.lookup(ns("orders"), &keyed.headers),
+        c.look(ns("orders"), &keyed.headers),
         Lookup::Refused(_)
     ));
     assert!(matches!(
-        c.lookup(ns("orders"), &[hdr("x-api-key", "k1")][..]),
+        c.look(ns("orders"), &[hdr("x-api-key", "k1")][..]),
         Lookup::Fresh(_)
     ));
 }
@@ -214,12 +212,15 @@ async fn an_answer_asked_for_before_an_invalidation_is_not_stored() {
     let epoch = c.epoch();
     let acme = TenantId::parse("acme").unwrap();
     let _ = c.invalidate(&acme, None);
-    let g = c.insert_since(epoch, &r.headers, r.logical_namespace.clone(), answer(&r));
+    let g = c.insert_since(
+        epoch,
+        r.route,
+        &r.headers,
+        r.logical_namespace.clone(),
+        answer(&r),
+    );
     assert_eq!(g.tenant().as_str(), "acme", "returned to its caller");
     assert_eq!(c.grants_len(), 0, "but not stored");
     c.resolve(&FakeResolver::new(), r.clone()).await.unwrap();
-    assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
-        Lookup::Fresh(_)
-    ));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Fresh(_)));
 }

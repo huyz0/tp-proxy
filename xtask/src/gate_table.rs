@@ -238,6 +238,15 @@ pub const GATES: &[(&str, &[Check])] = &[
                 p50_us: CAPTURE_ADDED_P50_US,
             },
         ],
+    ), // P14: review fixes for isolation and durability. The cache, the
+    // filter and the bridge hold their floors and every criterion is traced.
+    (
+        "P14",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-cache", "tpx-filter", "tpx-bridge"]),
+            Check::Traced,
+        ],
     ),
     // P15: records applied straight to turbopuffer (ADR 0033). The new
     // crate holds its floor and every criterion is traced; its tier is

@@ -9,7 +9,7 @@ use std::time::Duration;
 use tpx_cache::{Cache, CacheConfig};
 use tpx_core::{
     Credential, FakeClock, Grant, Header, KeyHeaders, Kms, KmsProvider, LogicalNamespace,
-    Permissions, PhysicalNamespace, Region, Resolved, SecretBytes, SecretString, TenantId,
+    Permissions, PhysicalNamespace, Region, Resolved, Route, SecretBytes, SecretString, TenantId,
 };
 use tpx_filter::fake::FakeSpawner;
 use tpx_filter::null::NullActions;
@@ -112,11 +112,15 @@ pub(crate) fn write_brain() -> Option<Arc<Brain<FakeResolver>>> {
             name: "x-tenant".into(),
             value: SecretBytes::from(tenant.as_bytes()),
         }];
-        cache.insert(
-            &key,
-            Some(LogicalNamespace::parse("orders").ok()?),
-            resolved,
-        );
+        // Reads and writes are answered apart (ADR 0034).
+        for route in [Route::Query, Route::Write] {
+            cache.insert(
+                route,
+                &key,
+                Some(LogicalNamespace::parse("orders").ok()?),
+                resolved.clone(),
+            );
+        }
     }
     Some(brain(cache))
 }

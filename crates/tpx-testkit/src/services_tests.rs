@@ -84,7 +84,14 @@ fn the_bridge_reads_its_config_and_keeps_its_spool_in_a_volume() {
     let b = bridge("{}");
     assert_eq!((b.image.as_str(), b.port), ("tpx-bridge", 9090));
     assert_eq!(b.cmd, ["--config", BRIDGE_CONFIG_PATH]);
-    assert_eq!(b.files, [(BRIDGE_CONFIG_PATH.to_owned(), b"{}".to_vec())]);
+    // Envoy is another container, so the bridge listens on the network.
+    let want = br#"{"mirror_listen":"0.0.0.0:9090"}"#.to_vec();
+    assert_eq!(b.files, [(BRIDGE_CONFIG_PATH.to_owned(), want)]);
+    let set = bridge(r#"{"mirror_listen":"0.0.0.0:7000"}"#);
+    assert_eq!(
+        set.files[0].1,
+        br#"{"mirror_listen":"0.0.0.0:7000"}"#.to_vec()
+    );
     assert_eq!(b.ready_target(), (BRIDGE_ADMIN_PORT, "/ready"));
     assert_eq!(b.volumes[0].1, "/var/lib/tpx-bridge");
 }

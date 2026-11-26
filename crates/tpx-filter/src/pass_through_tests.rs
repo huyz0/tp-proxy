@@ -226,7 +226,9 @@ async fn a_body_and_its_response_pass_unread() {
 }
 
 #[tokio::test]
-async fn a_cached_list_grant_serves_pass_through_by_its_permission() {
+async fn a_cached_list_grant_does_not_serve_pass_through() {
+    // List and pass-through are route classes apart (ADR 0034): the
+    // resolver is asked again, and its permission decides.
     for (allow, want) in [(true, None), (false, Some(403))] {
         let rig = rig_with(
             recording(Permissions {
@@ -240,16 +242,18 @@ async fn a_cached_list_grant_serves_pass_through_by_its_permission() {
         assert_eq!(replied(&list), None);
         let mut a = billing(&[]);
         let mut f = rig.brain.filter();
-        let status = f.on_request_headers(&mut a, false);
+        assert_eq!(f.on_request_headers(&mut a, false), HeadersStatus::Stop);
+        assert!(f.is_resolving(), "a miss, not the list's grant");
+        let mut a = billing(&[]);
+        send(&rig, &mut a).await;
         assert_eq!(replied(&a), want, "allow {allow}");
         if allow {
-            assert_eq!(status, HeadersStatus::Continue, "a hit");
             assert_eq!(a.header(":path"), Some("/v1/billing?month=11"));
         }
         assert_eq!(
             rig.resolver.1.lock().unwrap().len(),
-            1,
-            "one resolve, for the list"
+            2,
+            "one resolve for the list, one for pass-through"
         );
     }
 }

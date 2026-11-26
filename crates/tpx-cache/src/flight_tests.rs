@@ -80,7 +80,7 @@ async fn p06_ac1_a_thousand_concurrent_misses_cost_one_resolve() {
     }
     assert_eq!(r.calls(), 1);
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("slow-50-acme", "later")),
+        c.look(ns("orders"), &hdrs("slow-50-acme", "later")),
         Lookup::Fresh(_)
     ));
 }
@@ -211,20 +211,20 @@ async fn every_counter_counts_what_it_names() {
     let r = Arc::new(FakeResolver::new());
     assert_eq!(c.stats(), crate::CacheStats::default());
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("slow-5-acme", "1")),
+        c.look(ns("orders"), &hdrs("slow-5-acme", "1")),
         Lookup::Miss
     ));
     for t in storm(&c, &r, "slow-5-acme", 4) {
         t.await.unwrap().unwrap();
     }
-    let _ = c.lookup(ns("orders"), &hdrs("slow-5-acme", "1"));
+    let _ = c.look(ns("orders"), &hdrs("slow-5-acme", "1"));
     clock.advance(Duration::from_mins(1));
     c.set_resolver_down(true); // a stale fingerprint serves only in an outage
-    let _ = c.lookup(ns("orders"), &hdrs("slow-5-acme", "1"));
+    let _ = c.look(ns("orders"), &hdrs("slow-5-acme", "1"));
     c.resolve(&*r, req("refuse-x", Some("orders")))
         .await
         .unwrap_err();
-    let _ = c.lookup(ns("orders"), &hdrs("refuse-x", "1"));
+    let _ = c.look(ns("orders"), &hdrs("refuse-x", "1"));
     // Capacity 1 is one slot per shard; fill until a live entry goes.
     let mut i = 0;
     while c.stats().evictions == 0 {

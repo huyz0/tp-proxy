@@ -28,7 +28,12 @@ fn arrive(cache: &Cache, i: u64) {
         request_id: None,
     };
     let answer = prefix_plan(&req).outcome.unwrap();
-    cache.insert(&req.headers, req.logical_namespace.clone(), answer);
+    cache.insert(
+        req.route,
+        &req.headers,
+        req.logical_namespace.clone(),
+        answer,
+    );
 }
 
 #[test]

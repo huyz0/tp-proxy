@@ -71,7 +71,7 @@ fn warm_cache(physical: &PhysicalNamespace, headers: &[Header]) -> Option<Cache>
         },
     };
     let ns = LogicalNamespace::parse("orders").ok()?;
-    cache.insert(headers, Some(ns), resolved);
+    cache.insert(Route::Query, headers, Some(ns), resolved);
     Some(cache)
 }
 
@@ -193,13 +193,17 @@ const CASES: &[Case] = &[
     // the fingerprint, find the grant.
     ("cache_hit", |i| {
         let ns = LogicalNamespaceRef::parse(black_box("orders")).ok();
-        let hit = i.cache.lookup(ns, black_box(i.headers.as_slice()));
+        let hit = i
+            .cache
+            .lookup(Route::Query, ns, black_box(i.headers.as_slice()));
         assert!(matches!(hit, Lookup::Fresh(_)));
         black_box(hit);
     }),
     ("cache_miss", |i| {
         let ns = LogicalNamespaceRef::parse(black_box("users")).ok();
-        let miss = i.cache.lookup(ns, black_box(i.headers.as_slice()));
+        let miss = i
+            .cache
+            .lookup(Route::Query, ns, black_box(i.headers.as_slice()));
         assert!(matches!(miss, Lookup::Miss));
         black_box(miss);
     }),

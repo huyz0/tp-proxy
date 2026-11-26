@@ -1,6 +1,6 @@
 # 0005. The resolver returns the headers its answer depended on, and the proxy caches by their fingerprint
 
-Status: Accepted
+Status: Accepted; the grant per `(tenant, logical namespace)` is amended by [ADR 0034](0034-cached-grants-are-per-caller-and-route-class.md): each fingerprint holds its own grant
 Date: 2026-11-24
 Plan decision: D5 in [00-requirements.md](../plan/00-requirements.md)
 

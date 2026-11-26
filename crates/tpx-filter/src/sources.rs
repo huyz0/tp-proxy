@@ -118,7 +118,7 @@ impl SourceMap for Sources {
         {
             return result.map_or_else(|code| self.refuse(code), Some);
         }
-        let found = match self.cache.lookup(Some(logical), &self.headers) {
+        let found = match self.cache.lookup(self.route, Some(logical), &self.headers) {
             // A stale source serves; its refresh is left to the next
             // request that addresses it.
             Lookup::Fresh(g) | Lookup::Stale { grant: g, .. } => self.accept(&g),

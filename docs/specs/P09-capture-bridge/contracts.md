@@ -121,7 +121,7 @@ The config file, with defaults:
 
 ```json
 {
-  "mirror_listen": "0.0.0.0:9090",
+  "mirror_listen": "127.0.0.1:9090",
   "access_log_listen": "0.0.0.0:9091",
   "admin_listen": "0.0.0.0:9092",
   "spool_dir": "/var/lib/tpx-bridge/spool",

@@ -13,7 +13,7 @@ use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 use tpx_cache::{Cache, CacheConfig};
 use tpx_core::{
     Credential, FakeClock, Grant, Header, KeyHeaders, Kms, KmsProvider, LogicalNamespace,
-    Permissions, PhysicalNamespace, Region as TpRegion, Resolved, SecretBytes, SecretString,
+    Permissions, PhysicalNamespace, Region as TpRegion, Resolved, Route, SecretBytes, SecretString,
     TenantId,
 };
 use tpx_filter::fake::FakeSpawner;
@@ -88,6 +88,7 @@ fn brain() -> Option<Arc<Brain<FakeResolver>>> {
             value: SecretBytes::from(tenant.as_bytes()),
         }];
         cache.insert(
+            Route::Write,
             &key,
             Some(LogicalNamespace::parse("orders").ok()?),
             resolved,

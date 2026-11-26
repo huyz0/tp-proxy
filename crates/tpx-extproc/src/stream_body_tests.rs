@@ -138,11 +138,12 @@ async fn a_copy_source_miss_holds_the_chunks_and_answers_them_in_order() {
 #[tokio::test]
 async fn a_cached_source_maps_without_a_hold() {
     let rig = rig();
-    // The source is already cached, so it maps on the spot.
+    // The source is already cached, so it maps on the spot. A source is
+    // cached under its write's route class (ADR 0034), so a write warms it.
     let mut warm = S::new(&rig);
     warm.call(headers(
         "POST",
-        "/v2/namespaces/orders/query",
+        "/v2/namespaces/orders",
         "nokms-acme",
         false,
     ))
@@ -156,7 +157,7 @@ async fn a_cached_source_maps_without_a_hold() {
         String::from_utf8(answers[0].clone().unwrap()).unwrap(),
         r#"{"copy_from_namespace":{"source_namespace":"t_nokms-acme__orders"}}"#
     );
-    assert_eq!(rig.resolver.calls(), 2, "the query and the write's headers");
+    assert_eq!(rig.resolver.calls(), 2, "the two writes' headers");
     assert_eq!(s.s.filter.routed_on(), Some(Route::Write));
 }
 

@@ -39,3 +39,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0031](0031-captured-writes-wait-for-the-bridge.md) | Captured writes wait for the bridge: the filter streams them to it and holds the answer for its acknowledgement |
 | [0032](0032-capture-records-carry-no-key-name.md) | Capture records carry no key name: the filter strips the member it inserted from what the bridge is sent |
 | [0033](0033-apply-writes-records-straight-to-turbopuffer.md) | Apply writes captured records straight to turbopuffer, resolving each one again |
+| [0034](0034-cached-grants-are-per-caller-and-route-class.md) | Cached grants are per caller and route class: each fingerprint holds its own grant, and a read's answer never serves a mutation |
