@@ -6,7 +6,7 @@ use tpx_core::{GrantDefect, Refusal};
 /// Why a record was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skip {
-    /// Its request id was seen within the window.
+    /// Its record id was seen within the window.
     Duplicate,
     /// It copies or branches from another namespace and copies are off.
     DependsOnSource,

@@ -35,6 +35,13 @@ pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome, Payload};
 pub struct MirrorId(u64);
 
 impl MirrorId {
+    /// The record's `record-id` header: unique per write, where a request
+    /// id may be shared, so it is what consumers deduplicate by.
+    #[must_use]
+    pub fn record_id(self) -> String {
+        format!("{:016x}", self.0)
+    }
+
     /// A handle for tests of the receivers, which never reach a real join.
     #[cfg(test)]
     pub(crate) const fn for_test(n: u64) -> Self {
@@ -72,12 +79,20 @@ pub struct Join {
 }
 
 impl Join {
-    /// An empty table.
+    /// An empty table, numbering its mirrors from 0.
     #[must_use]
     pub fn new(limits: Limits) -> Self {
+        Self::numbered_from(limits, 0)
+    }
+
+    /// An empty table, numbering its mirrors from `first`. The bridge
+    /// starts at a random number, so the record ids of two bridges, or of
+    /// one before and after a restart, do not meet.
+    #[must_use]
+    pub fn numbered_from(limits: Limits, first: u64) -> Self {
         Self {
             limits,
-            next: 0,
+            next: first,
             entries: HashMap::new(),
             bytes: 0,
             out: Vec::new(),
@@ -112,7 +127,7 @@ impl Join {
             return None;
         }
         let id = self.next;
-        self.next += 1;
+        self.next = self.next.wrapping_add(1);
         self.entries.insert(
             id,
             Entry {

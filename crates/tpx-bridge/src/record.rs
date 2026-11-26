@@ -89,6 +89,7 @@ pub async fn build(
         record: CaptureRecord {
             meta: RecordMeta {
                 request_id: h.request_id,
+                record_id: Some(r.id.record_id()),
                 tenant: h.tenant,
                 logical: h.logical,
                 physical: h.physical,

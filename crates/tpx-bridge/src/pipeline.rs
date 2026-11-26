@@ -104,6 +104,14 @@ fn count_emit(m: &Metrics, e: &Emit, gap_alert_threshold: u64) {
     }
 }
 
+/// A random number, from the seed std draws for each hash map.
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
 /// The join task: runs until every event sender is gone.
 pub async fn run_join(
     mut events: mpsc::Receiver<Event>,
@@ -112,7 +120,7 @@ pub async fn run_join(
     records: mpsc::Sender<ToRecord>,
     claims: ClaimStore,
 ) {
-    let mut join = Join::new(limits);
+    let mut join = Join::numbered_from(limits, random_u64());
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {

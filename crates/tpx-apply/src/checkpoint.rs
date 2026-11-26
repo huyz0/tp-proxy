@@ -2,7 +2,8 @@
 //! finished. Records of different namespaces share a partition and finish
 //! out of order, so a partition commits only up to its first open record;
 //! one that failed under `on_failure: stop` stays open, so a restart
-//! begins at it. Also the window of recent request ids that drops the
+//! begins at it. Also the window of recent record ids (request ids on a
+//! record older than P16) that drops the
 //! repeats the bridge can publish after a crash (P09 is at-least-once).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};

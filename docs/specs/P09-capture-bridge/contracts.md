@@ -13,6 +13,7 @@ Topic `tpx.mutations` by default; dead letters go to `tpx.mutations.dlq`.
 | key | the physical namespace |
 | `tpx-version` | `1` |
 | `request-id` | Envoy's request id, shared by the mirror and the access log entry |
+| `record-id` | since P16: the bridge's id for the capture stream, unique per write; consumers deduplicate by it, or by `request-id` when it is absent |
 | `tenant-id` | from `x-tpx-tenant` |
 | `logical-ns` | from `x-tpx-logical-ns` |
 | `physical-ns` | from `x-tpx-physical-ns`, equal to the key |

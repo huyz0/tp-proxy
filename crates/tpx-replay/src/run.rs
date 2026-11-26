@@ -150,7 +150,7 @@ impl<'s> State<'s> {
                     record,
                     target,
                 };
-                if self.window.first(&pending.record.meta.request_id) {
+                if self.window.first(pending.record.meta.dedupe_key()) {
                     let lane = pending.target.as_str().to_owned();
                     lanes.push(&lane, pending);
                 } else {

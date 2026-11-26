@@ -91,9 +91,9 @@ them as `capture_lost`.
 - Key: the physical namespace. A client's writes that follow one another keep their order; concurrent writes to one namespace arrive in the order they completed, which is no promise about the order turbopuffer applied them ([ADR 0035](../decisions/0035-capture-records-leave-in-completion-order.md)).
 - Value: the body as forwarded, less the injected encryption member (ADR
   0032), or empty with a `claim-check` header.
-- Headers: `tpx-version`, `request-id`, `tenant-id`, `logical-ns`,
+- Headers: `tpx-version`, `request-id`, `record-id`, `tenant-id`, `logical-ns`,
   `physical-ns`, `region`, `route`, `status`, `captured-at` and more (see `docs/specs/P09-capture-bridge/contracts.md`).
-- Delivery is at least once. Consumers must deduplicate by `request-id`.
+- Delivery is at least once. Consumers must deduplicate by `record-id`, one per write; two writes can share a `request-id`. A record from a bridge older than P16 has no `record-id`, so use its `request-id`.
 
 ## Health
 

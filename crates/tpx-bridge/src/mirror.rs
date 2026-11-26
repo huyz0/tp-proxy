@@ -27,7 +27,8 @@ use crate::metrics::Metrics;
 use crate::pipeline::Event;
 use crate::room::Room;
 
-/// Envoy's request id, which the bridge dedupes records by.
+/// Envoy's request id, a record header for consumers; records are told
+/// apart by their record id.
 pub const REQUEST_ID: &str = "x-request-id";
 /// `tpx_filter::TENANT_HEADER`.
 pub const TENANT: &str = "x-tpx-tenant";

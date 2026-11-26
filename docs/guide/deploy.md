@@ -56,8 +56,8 @@ region (`gcp-us-central1`) and captures mutations to a `tpx-bridge` sidecar
 on `127.0.0.1:9090`: the filter's `capture` block names the `tpx_bridge`
 cluster, and the filter streams each mutation there itself (ADR 0031;
 [capture.md](capture.md)). The listener also drops any client
-`x-request-id` before Envoy assigns one, since the bridge dedupes records
-by it. To add a region, add a cluster named `tpuf_<region>` and a route
+`x-request-id` before Envoy assigns one, so the id in the access log and on
+the record is Envoy's. To add a region, add a cluster named `tpuf_<region>` and a route
 matching `x-tpx-cluster: <region>` before the catch-all. The file is
 generated from `DEPLOY_REGIONS` in `crates/tpx-testkit/src/module_yaml.rs`;
 adding a region there and regenerating keeps the routes in step.

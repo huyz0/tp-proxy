@@ -74,7 +74,9 @@ in the commit that adds its test.
 - **P16-AC2** Given two capture streams that share an `x-request-id` (a
   retry whose first attempt broke off, or two concurrent writes), when
   each completes, then each is decided by its own outcome and acked on its
-  own stream, and neither is dead-lettered for the shared id.
+  own stream, and neither is dead-lettered for the shared id; each record
+  carries its own `record-id`, which `tpx-apply` and `tpx-replay`
+  deduplicate by, so both writes are applied.
 - **P16-AC3** Given an earlier write to a namespace still streaming its
   body, or one that will never send an outcome, when another write to
   that namespace completes, then it is spooled and acked at once; writes

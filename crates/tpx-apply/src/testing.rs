@@ -38,6 +38,7 @@ pub(crate) fn record(
     CaptureRecord {
         meta: RecordMeta {
             request_id: id.to_owned(),
+            record_id: None,
             tenant: TenantId::parse(tenant).unwrap(),
             logical: LogicalNamespace::parse(logical).unwrap(),
             physical: PhysicalNamespace::parse(&format!("t_{tenant}__{logical}")).unwrap(),

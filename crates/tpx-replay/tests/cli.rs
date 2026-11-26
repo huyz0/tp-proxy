@@ -61,6 +61,7 @@ fn record(id: u64) -> CaptureRecord {
     CaptureRecord {
         meta: RecordMeta {
             request_id: format!("rid-{id}"),
+            record_id: None,
             tenant: TenantId::parse("acme").unwrap(),
             logical: ns("orders"),
             physical: PhysicalNamespace::parse("t_acme__orders").unwrap(),

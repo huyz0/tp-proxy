@@ -70,7 +70,8 @@ async fn p16_ac1_a_nearly_full_spool_refuses_streams_until_kafka_drains_it() {
 
 /// P16-AC2: a retry whose first attempt broke off, and two concurrent
 /// streams that share a request id, are each published and acked: the
-/// outcome and the ack go to the stream that carried them.
+/// outcome and the ack go to the stream that carried them, and each record
+/// has its own record id, so a consumer that deduplicates keeps them all.
 #[tokio::test]
 async fn p16_ac2_streams_sharing_a_request_id_are_each_published() {
     let r = rig();
@@ -88,6 +89,13 @@ async fn p16_ac2_streams_sharing_a_request_id_are_each_published() {
     r.until("three records", |r| r.ids(Topic::Mutations).len() == 3)
         .await;
     assert_eq!(r.ids(Topic::Mutations), ["dup", "twin", "twin"]);
+    let keys: std::collections::HashSet<String> = r
+        .kafka
+        .records(Topic::Mutations)
+        .iter()
+        .map(|rec| rec.meta.dedupe_key().to_owned())
+        .collect();
+    assert_eq!(keys.len(), 3, "a consumer keeps all three: {keys:?}");
     assert!(
         r.ids(Topic::DeadLetter).is_empty(),
         "no duplicate dead letter"
