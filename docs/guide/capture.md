@@ -78,7 +78,7 @@ spool; a lost spool loses what it held, and the gap counter says how much.
 
 ## Records
 
-- Key: the physical namespace. Records for one namespace keep their order.
+- Key: the physical namespace. A client's writes that follow one another keep their order; concurrent writes to one namespace arrive in the order they completed, which is no promise about the order turbopuffer applied them ([ADR 0035](../decisions/0035-capture-records-leave-in-completion-order.md)).
 - Value: the body as forwarded, less the injected encryption member (ADR
   0032), or empty with a `claim-check` header.
 - Headers: `tpx-version`, `request-id`, `tenant-id`, `logical-ns`,

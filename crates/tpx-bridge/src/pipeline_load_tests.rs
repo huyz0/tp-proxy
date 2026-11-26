@@ -93,3 +93,25 @@ async fn p16_ac2_streams_sharing_a_request_id_are_each_published() {
         "no duplicate dead letter"
     );
 }
+
+/// P16-AC3: a write is spooled and acked while an earlier write to its
+/// namespace is still streaming its body; writes that follow one another
+/// keep their order.
+#[tokio::test]
+async fn p16_ac3_a_write_is_acked_while_an_earlier_one_still_streams() {
+    let r = rig();
+    let slow = r.later("slow", "orders", b"{\"big\":").await;
+    let quick = r.open(stream("quick", "orders", b"{}", Some(200))).await;
+    let acked = tokio::time::timeout(Duration::from_secs(1), quick.collect())
+        .await
+        .expect("the quick write waited for the slow one");
+    assert_eq!(acked.unwrap().trailers().unwrap()[ACK], "spooled");
+    for id in ["s1", "s2", "s3"] {
+        let w = r.open(stream(id, "orders", b"{}", Some(200))).await;
+        w.collect().await.unwrap();
+    }
+    finish(slow, 200).await;
+    r.until("five records", |r| r.ids(Topic::Mutations).len() == 5)
+        .await;
+    assert_eq!(r.ids(Topic::Mutations), ["quick", "s1", "s2", "s3", "slow"]);
+}

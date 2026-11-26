@@ -242,9 +242,9 @@ async fn a_mirror_dropped_before_the_join_answers_does_not_block_its_namespace()
 }
 
 #[tokio::test(start_paused = true)]
-async fn writes_to_one_namespace_publish_in_order() {
+async fn writes_to_one_namespace_publish_as_they_complete() {
     let r = rig();
-    // Streams first, outcomes in reverse: records still leave in stream order.
+    // Streams first, outcomes in reverse: each leaves when it completes.
     let mut open = Vec::new();
     for id in ["a", "b", "c", "d"] {
         open.push(r.later(id, "orders", b"{}").await);
@@ -254,7 +254,7 @@ async fn writes_to_one_namespace_publish_in_order() {
     }
     r.until("four", |r| r.ids(Topic::Mutations).len() == 4)
         .await;
-    assert_eq!(r.ids(Topic::Mutations), ["a", "b", "c", "d"]);
+    assert_eq!(r.ids(Topic::Mutations), ["d", "c", "b", "a"]);
 }
 
 #[tokio::test(start_paused = true)]

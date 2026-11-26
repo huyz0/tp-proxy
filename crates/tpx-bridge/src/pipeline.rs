@@ -3,9 +3,9 @@
 //! receivers -> [`Event`] -> join -> [`ToRecord`] -> builder (claim check,
 //! spool append and fsync) -> sender (Kafka, acks, watermark).
 //!
-//! One join task and one builder keep per-namespace order from the join to
-//! the spool; the spool is a single log, and the sender queues it to Kafka
-//! in that order.
+//! The join decides each stream as it completes (ADR 0035), and one
+//! builder spools in that order; the spool is a single log, and the sender
+//! queues it to Kafka in that order.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;

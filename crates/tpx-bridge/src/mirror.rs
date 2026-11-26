@@ -137,12 +137,10 @@ pub(crate) fn reply(status: StatusCode) -> Response<MirrorBody> {
 impl Mirrors {
     /// Handle one mirrored request.
     ///
-    /// The mirror joins the queue for its namespace when this is called,
-    /// not when the answer is polled: hyper calls a connection's service in
-    /// the order its requests arrived, so two mirrors on one connection keep
-    /// that order whatever order their tasks later run in (P09-AC4). A join
-    /// too far behind to take it at once refuses it (503, `overflow`)
-    /// rather than wait and lose the order.
+    /// The stream enters the join when this is called. A join too far
+    /// behind to take it at once refuses it (503, `overflow`) rather than
+    /// wait, and so does a spool that is nearly full (`spool_full`); the
+    /// filter retries a refusal until its admission timeout.
     ///
     /// Only a request carrying `x-tpx-capture: 1` is taken; any other is
     /// 400 and counted as `not_a_capture_stream`.

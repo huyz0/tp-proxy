@@ -42,7 +42,7 @@ The review of 2026-11-26 found:
   and outcome are in (or it aborts or times out). Writes that follow one
   another stay in order; concurrent writes to one namespace reach the
   spool as they finish, as turbopuffer itself orders them. The Kafka key
-  is still the physical namespace.
+  is still the physical namespace. ADR 0035 records this.
 - **Drain.** On SIGTERM the bridge stops accepting, sends GOAWAY on
   open connections, waits until every admitted stream has its answer or
   `drain_timeout` passes, then flushes Kafka.
@@ -66,3 +66,7 @@ in the commit that adds its test.
   retry whose first attempt broke off, or two concurrent writes), when
   each completes, then each is decided by its own outcome and acked on its
   own stream, and neither is dead-lettered for the shared id.
+- **P16-AC3** Given an earlier write to a namespace still streaming its
+  body, or one that will never send an outcome, when another write to
+  that namespace completes, then it is spooled and acked at once; writes
+  that follow one another keep their order.

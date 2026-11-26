@@ -95,7 +95,9 @@ bridge, and the client's answer waits for it.
   cannot be undone. The filter counts it as `capture_lost`.
 - **Order is simpler.** A client's next write starts after the previous
   one's record is spooled, so sequential writes are ordered whatever
-  connection their streams use.
+  connection their streams use. (Since [ADR 0035](0035-capture-records-leave-in-completion-order.md)
+  that is the only order kept: concurrent writes leave as they complete,
+  so none waits for another.)
 
 ## Measured (P13.8)
 
