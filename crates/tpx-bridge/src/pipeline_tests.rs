@@ -42,10 +42,15 @@ fn config(dir: &std::path::Path) -> Config {
 }
 
 fn rig_with(dir: tempfile::TempDir, kafka: InMemoryProducer) -> Rig {
+    let c = config(dir.path());
+    rig_config(dir, kafka, &c)
+}
+
+fn rig_config(dir: tempfile::TempDir, kafka: InMemoryProducer, config: &Config) -> Rig {
     let clock = Arc::new(FakeClock::new());
     let claims = ClaimStore::with_store(Arc::new(InMemory::new()), "s3://caps/".into(), "");
     let bridge = Bridge::start(
-        &config(dir.path()),
+        config,
         Arc::new(kafka.clone()),
         claims.clone(),
         clock.clone(),
@@ -372,3 +377,6 @@ async fn a_capture_stream_is_acked_once_its_record_is_spooled() {
     r.until("the record", |r| r.ids(Topic::Mutations) == ["c"])
         .await;
 }
+
+#[path = "pipeline_load_tests.rs"]
+mod load;

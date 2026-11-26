@@ -25,6 +25,7 @@ use crate::claim::{ClaimStore, Upload};
 use crate::join::{DropReason, MirrorHead, MirrorId, Payload};
 use crate::metrics::Metrics;
 use crate::pipeline::Event;
+use crate::room::Room;
 
 /// Envoy's request id, which the bridge dedupes records by.
 pub const REQUEST_ID: &str = "x-request-id";
@@ -90,6 +91,9 @@ pub struct Mirrors {
     /// How long a capture stream waits for that before it answers
     /// `failed`.
     pub ack_timeout: Duration,
+    /// Room left in the spool: a stream is refused while it is nearly
+    /// full.
+    pub room: Room,
 }
 
 /// Tells the join a mirror broke off if the handler is dropped before the
@@ -171,6 +175,13 @@ impl Mirrors {
                 .inc("tpx_bridge_dropped_total", &[("reason", "invalid_mirror")]);
             return Err(StatusCode::BAD_REQUEST);
         };
+        if !self.room.has_room() {
+            // Backpressure (ADR 0031): refused before turbopuffer sees the
+            // write, rather than applied and left uncaptured.
+            self.metrics
+                .inc("tpx_bridge_dropped_total", &[("reason", "spool_full")]);
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
         let (tx, rx) = oneshot::channel();
         let at = StoreAt {
             physical: head.physical.clone(),

@@ -57,3 +57,8 @@ The review of 2026-11-26 found:
 
 Each criterion is declared, in the bold form `cargo xtask trace` reads,
 in the commit that adds its test.
+
+- **P16-AC1** Given a spool within its margin of `spool_max_bytes`,
+  when a capture stream arrives, then it is refused with 503 at its
+  headers, every stream admitted before is still spooled, and streams
+  are taken again once Kafka drains the spool.

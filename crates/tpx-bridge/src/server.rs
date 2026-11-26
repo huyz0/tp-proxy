@@ -23,6 +23,7 @@ use crate::config::Config;
 use crate::metrics::Metrics;
 use crate::mirror::Mirrors;
 use crate::pipeline::{Shared, run_builder, run_join, run_sender};
+use crate::room::Room;
 use crate::spool::Spool;
 
 /// Events in flight from the receivers to the join, at most.
@@ -54,7 +55,8 @@ impl Bridge {
         let spool = Spool::open(&config.spool_dir, config.spool())
             .map_err(|e| format!("spool {}: {e}", config.spool_dir.display()))?;
         let metrics = Arc::new(Metrics::default());
-        metrics.set("tpx_bridge_spooled_bytes", spool.bytes());
+        let spooled = spool.bytes();
+        metrics.set("tpx_bridge_spooled_bytes", spooled);
         let shared = Shared {
             clock,
             metrics: Arc::clone(&metrics),
@@ -62,6 +64,11 @@ impl Bridge {
             gap_alert_threshold: config.gap_alert_threshold,
             appended: Arc::new(Notify::new()),
             acks: Acks::default(),
+            room: Room::new(
+                config.spool_max_bytes,
+                config.max_pending_bytes as u64,
+                spooled,
+            ),
         };
         let (events, events_rx) = mpsc::channel(EVENTS);
         let (records, records_rx) = mpsc::channel(crate::pipeline::BATCH * 4);
@@ -92,6 +99,7 @@ impl Bridge {
                 // The join gives a record up after its timeout; a stream
                 // waits a little longer than that for the spool.
                 ack_timeout: config.limits().timeout * 2,
+                room: shared.room.clone(),
             },
             shared,
             tasks,

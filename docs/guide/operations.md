@@ -26,7 +26,8 @@ and on the bridge's `tpx_bridge_gap_total` ([capture.md](capture.md)).
 | Grant names a region with no cluster | 502 |
 | A forbidden route (delete, patch metadata, copy, recall) | 403 |
 | turbopuffer error | Passed through unchanged |
-| Bridge or Kafka down | Nothing; the bridge spools, then counts a gap if the spool fills |
+| Bridge down | Captured writes get 503 `capture_unavailable` after `admit_timeout_ms`, before turbopuffer sees them; other routes are unaffected |
+| Kafka down | Nothing while the bridge spools; once the spool is within a margin of `spool_max_bytes` (`max_pending_bytes`, at most a quarter of the spool), captured writes get 503 as above until Kafka drains it (`tpx_bridge_dropped_total{reason="spool_full"}`) |
 | ext_proc service down | 500 |
 
 The soak in [docs/product/perf/soak.md](../product/perf/soak.md) runs a

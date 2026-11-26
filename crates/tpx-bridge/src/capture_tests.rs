@@ -26,6 +26,7 @@ fn mirrors(max: usize, ack_timeout: Duration) -> (Mirrors, mpsc::Receiver<Event>
         metrics: Arc::new(Metrics::default()),
         acks: Acks::default(),
         ack_timeout,
+        room: crate::room::Room::unbounded(),
     };
     (m, rx)
 }

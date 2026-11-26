@@ -20,6 +20,7 @@ use crate::claim::ClaimStore;
 use crate::join::{DropReason, Emit, Join, Limits, MirrorHead, MirrorId, Outcome, Payload};
 use crate::metrics::Metrics;
 use crate::record::{ToRecord, build};
+use crate::room::Room;
 use crate::spool::{Entry, Spool, SpoolError};
 
 /// What the receivers tell the join.
@@ -75,6 +76,8 @@ pub struct Shared {
     pub gap_alert_threshold: u64,
     /// Capture streams waiting for their record to be spooled.
     pub acks: Acks,
+    /// The spool's size, for admission.
+    pub room: Room,
 }
 
 impl std::fmt::Debug for Shared {
@@ -201,10 +204,13 @@ pub async fn run_builder(
         let spooled = appended.is_ok();
         match appended {
             Ok(l) => {
-                record_level(&shared.metrics, l);
+                record_level(&shared, l);
                 shared.appended.notify_one();
             }
-            Err(SpoolError::Full) => lost_routes(&shared, "spool_full", n, &main),
+            Err(SpoolError::Full) => {
+                shared.room.full();
+                lost_routes(&shared, "spool_full", n, &main);
+            }
             Err(e) => {
                 tracing_like_error("spool append failed", &e);
                 lost_routes(&shared, "spool_error", n, &main);
@@ -232,9 +238,10 @@ fn level(s: &Spool) -> (u64, u64) {
     (s.bytes(), s.unacked())
 }
 
-fn record_level(m: &Metrics, (bytes, unacked): (u64, u64)) {
-    m.set("tpx_bridge_spooled_bytes", bytes);
-    m.set("tpx_bridge_unacked", unacked);
+fn record_level(shared: &Shared, (bytes, unacked): (u64, u64)) {
+    shared.room.set(bytes);
+    shared.metrics.set("tpx_bridge_spooled_bytes", bytes);
+    shared.metrics.set("tpx_bridge_unacked", unacked);
 }
 
 /// Records that will never reach Kafka: dropped as `reason`, and each one
@@ -350,7 +357,7 @@ pub async fn send_round<P: Producer + ?Sized>(producer: &P, shared: &Shared) -> 
     })
     .await;
     match done {
-        Ok(l) => record_level(&shared.metrics, l),
+        Ok(l) => record_level(shared, l),
         Err(e) => tracing_like_error("spool checkpoint failed", &e),
     }
     (n, failed || retry_from.is_some())
