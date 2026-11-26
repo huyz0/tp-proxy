@@ -17,6 +17,7 @@
 //! open.
 
 mod frame;
+mod rollback;
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 pub use frame::Entry;
 use frame::{HEADER, Read, decode, encode};
+use rollback::Mark;
 
 /// Why the spool refused.
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +75,12 @@ pub struct Spool {
     done: BTreeSet<u64>,
     /// The next record [`Spool::unsent`] returns: segment, offset, sequence.
     cursor: (usize, u64, u64),
+    /// Tests only: fail the write of this frame of the next batch after
+    /// half of it reached the file, as a disk filling up would.
+    /// A failed append could not be rolled back.
+    broken: bool,
+    #[cfg(test)]
+    fail_frame: Option<usize>,
 }
 
 const ACKED: &str = "acked";
@@ -157,6 +165,9 @@ impl Spool {
             persisted: stored,
             done: BTreeSet::new(),
             cursor: (0, 0, 0),
+            broken: false,
+            #[cfg(test)]
+            fail_frame: None,
         };
         spool.cursor = spool.position(acked)?;
         Ok(spool)
@@ -197,23 +208,39 @@ impl Spool {
     }
 
     /// Append `batch` and `fsync` it. Returns the first record's sequence
-    /// number. All or nothing: a full spool takes none of the batch.
+    /// number. All or nothing: a full spool takes none of the batch, and a
+    /// write or sync that fails part way is rolled back to the last whole
+    /// frame before the batch, so the spool reads back exactly what it
+    /// acknowledged.
     ///
     /// # Errors
     ///
-    /// [`SpoolError::Full`], or the write or sync failed.
+    /// [`SpoolError::Full`], or the write or sync failed. If the rollback
+    /// fails too, the spool refuses every later append until it is
+    /// reopened, whose recovery truncates a torn tail.
     pub fn append(&mut self, batch: &[Entry]) -> Result<u64, SpoolError> {
+        if self.broken {
+            return Err(SpoolError::Io(io::Error::other(
+                "an earlier append could not be rolled back; reopen the spool",
+            )));
+        }
         let frames: Vec<Vec<u8>> = batch.iter().map(encode).collect();
         let size: u64 = frames.iter().map(|f| f.len() as u64).sum();
         if self.bytes() + size > self.options.max_bytes {
             return Err(SpoolError::Full);
         }
         let first = self.next;
-        for f in &frames {
-            self.write_frame(f)?;
-        }
-        if let Some(w) = &self.writer {
-            w.sync_data()?;
+        let mark = Mark {
+            segments: self.segments.len(),
+            last: self.segments.last().map(|s| (s.count, s.len)),
+            next: self.next,
+        };
+        let written = self.write_batch(&frames);
+        if let Err(e) = written {
+            if self.roll_back(&mark).is_err() {
+                self.broken = true;
+            }
+            return Err(e);
         }
         Ok(first)
     }

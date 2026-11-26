@@ -79,3 +79,7 @@ in the commit that adds its test.
 - **P14-AC4** Given grants of several callers for one namespace, when it
   is invalidated, then every one is dropped, and an answer asked for
   before the invalidation is not stored.
+- **P14-AC5** Given a spool append that fails part way through a batch
+  (the disk fills), when the bridge goes on and later restarts, then the
+  records spooled before and after it read back in order and none of the
+  failed batch does.

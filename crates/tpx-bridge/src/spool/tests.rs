@@ -279,3 +279,57 @@ fn frames_refuse_what_they_did_not_write() {
     let f = frame::encode(&dl);
     assert!(matches!(frame::decode(&f), frame::Read::Frame(e, _) if *e == dl));
 }
+
+/// P14-AC5: a batch whose write fails part way leaves no trace: the
+/// records before it and after it read back, now and after a reopen.
+#[test]
+fn p14_ac5_a_failed_append_rolls_back_to_the_last_whole_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Spool::open(dir.path(), OPTS).unwrap();
+    append(&mut s, &["a"]);
+    let len = s.bytes();
+    s.fail_frame = Some(1);
+    let batch = [entry("b"), entry("c")];
+    assert!(matches!(s.append(&batch), Err(SpoolError::Io(_))));
+    assert_eq!(s.bytes(), len, "the torn batch is cut off");
+    assert_eq!(s.next_seq(), 1);
+    assert_eq!(append(&mut s, &["d"]), 1);
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["a", "d"]);
+    drop(s);
+    let mut s = Spool::open(dir.path(), OPTS).unwrap();
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["a", "d"], "after a restart");
+}
+
+/// P14-AC5: the same when the failing frame had opened a new segment.
+#[test]
+fn p14_ac5_a_failed_roll_removes_the_segment_it_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = Options {
+        segment_bytes: 1,
+        max_bytes: 1 << 30,
+    };
+    let mut s = Spool::open(dir.path(), small).unwrap();
+    append(&mut s, &["a"]);
+    let read = s.unsent(10).unwrap();
+    assert_eq!(ids(&read), ["a"]);
+    s.fail_frame = Some(0);
+    assert!(s.append(&[entry("b")]).is_err());
+    let segs = || {
+        fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "seg")
+            })
+            .count()
+    };
+    assert_eq!(segs(), 1, "the new segment is gone");
+    append(&mut s, &["c"]);
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["c"]);
+    drop(s);
+    let mut s = Spool::open(dir.path(), small).unwrap();
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["a", "c"]);
+}
