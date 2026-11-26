@@ -71,6 +71,8 @@ pub(crate) const RETRY: Retry = Retry {
 pub(crate) struct MockTransport {
     pub(crate) mock: Arc<Mock>,
     pub(crate) script: Mutex<VecDeque<Result<Reply, TransportError>>>,
+    /// Scripted answers for URLs ending in a given path, taken first.
+    pub(crate) by_path: Mutex<Vec<(String, u16)>>,
     pub(crate) sent: Mutex<Vec<String>>,
 }
 
@@ -80,6 +82,7 @@ impl MockTransport {
         Self {
             mock,
             script: Mutex::new(VecDeque::new()),
+            by_path: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
         }
     }
@@ -104,6 +107,20 @@ fn bearer(req: &Request) -> Vec<u8> {
 impl Transport for MockTransport {
     async fn send(&self, req: &Request) -> Result<Reply, TransportError> {
         self.sent.lock().unwrap().push(req.url.clone());
+        let hit = {
+            let mut by_path = self.by_path.lock().unwrap();
+            let at = by_path
+                .iter()
+                .position(|(p, _)| req.url.ends_with(p.as_str()));
+            at.map(|i| by_path.remove(i).1)
+        };
+        if let Some(status) = hit {
+            return Ok(Reply {
+                status,
+                retry_after: None,
+                body: Bytes::new(),
+            });
+        }
         if let Some(r) = self.script.lock().unwrap().pop_front() {
             return r;
         }

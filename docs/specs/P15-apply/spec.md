@@ -74,7 +74,7 @@ Each is written in bold, and so traced, by the task that adds its test.
 - **P15-AC3** Given a record that still carries an `encryption` member naming key K1, when applied under a grant with key K2, then turbopuffer receives K2 and never K1.
 - **P15-AC4** Given a resolver that refuses, a grant that does not permit the route, or a grant for another tenant, when applied, then nothing is sent and the verdict names why; given a resolver that is unavailable, then the resolve is retried with backoff and the record fails only after the last attempt.
 - **P15-AC5** Given a write that copies from another namespace, when copies are off, then it is skipped; when on, then its source is resolved with the same identity and sent as the source's physical name, and a source of another tenant is refused.
-- P15-AC6: Given records with a repeated request id, two namespaces and a 429 on the first write of one, when driven, then each id is applied once, a namespace's writes are applied in order, and the checkpoint never passes an unfinished record.
+- **P15-AC6** Given records with a repeated request id, two namespaces and a 429 on the first write of one, when driven, then each id is applied once, a namespace's writes are applied in order, and the checkpoint never passes an unfinished record.
 - **P15-AC7** Given a claim-checked record, when applied, then the object is sent if its SHA-256 matches and refused if not.
 - **P15-AC8** Given the debug output of an applier, a request and every verdict, then no API key, key name or context value appears in it.
 - P15-AC9: Given the mock turbopuffer on a loopback port, when a record is applied through `HttpTransport`, then the mock holds its rows.
@@ -94,6 +94,11 @@ Each is written in bold, and so traced, by the task that adds its test.
 - **The resolver is retried with the same backoff as turbopuffer**, up to
   `retry.max_attempts` resolves, each source too. A refusal or an
   unusable grant is final.
+- **The driver takes a stream, not a consumer.** `drive` reads any
+  `Stream<Item = Entry>` and hands checkpoints to a `Sink`, so it carries
+  no Kafka client; `tpx-replay`'s runner keeps its own signal handling,
+  stop positions and rate limit. A stop under `OnFailure::Stop` finishes
+  what is in flight and leaves the queue for a restart.
 - **The conditional test uses `delete_by_filter`.** The mock answers
   `upsert_condition` with `mock_unsupported`; which members count as
   conditional is the replayer's list (`body::CONDITIONAL_KEYS`).

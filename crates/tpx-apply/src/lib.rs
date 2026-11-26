@@ -13,6 +13,7 @@ pub mod body;
 pub mod checkpoint;
 pub mod claim;
 pub mod credentials;
+pub mod drive;
 pub mod identity;
 pub mod lanes;
 pub mod outcome;
@@ -24,6 +25,7 @@ mod testing;
 
 pub use apply::{Applier, CONTEXT_FIELD, Options};
 pub use credentials::{CredentialFiles, Credentials};
+pub use drive::{Done, DriveOptions, Entry, OnFailure, Sink, Summary, drive};
 pub use identity::{APPLY_HEADER, HeaderIdentity, Identity};
 pub use outcome::{Failure, Skip, Verdict};
 pub use retry::Retry;
