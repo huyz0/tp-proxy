@@ -16,7 +16,7 @@ pub use crate::module_yaml::{
     ModuleBootstrap, NO_REGION_BODY, RegionCluster, deploy_bootstrap, module_bootstrap,
 };
 pub use crate::yaml_limits::{
-    ACCESS_LOG, STREAM_IDLE_TIMEOUT_SECS, UPSTREAM_TIMEOUT_SECS, with_access_log,
+    ACCESS_LOG, ACCESS_LOG_STRIP, STREAM_IDLE_TIMEOUT_SECS, UPSTREAM_TIMEOUT_SECS, with_access_log,
 };
 
 /// A stock Envoy listening on `listen_port` that forwards every request to

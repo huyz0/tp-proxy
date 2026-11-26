@@ -10,9 +10,9 @@ ext_proc service serves the same names on `GET :9902/metrics`.
 | `tpx_requests_total{route,outcome}` | Requests by route and how the tenant was found (`hit`, `miss`, `stale`, ...) |
 | `tpx_local_replies_total{code}` | Requests the proxy answered itself, by reason (`tenant_refused`, `resolver_unavailable`, ...) |
 | `tpx_resolver_latency_us` | Time a request waited on the resolver |
-| `tpx_resolver_outcomes_total{outcome}` | Resolves a request waited on, by result: `ok`, a refusal or failure by its gRPC code name (`permission_denied`, `unavailable`, `deadline_exceeded`, ...), `not_connected`, `invalid_grant`, or `cancelled` |
+| `tpx_resolver_outcomes_total{outcome}` | Resolves a request waited on (its tenant, or the source of a copy or branch), by result: `ok`, a refusal or failure by its gRPC code name (`permission_denied`, `unavailable`, `deadline_exceeded`, ...), `not_connected`, `invalid_grant`, or `cancelled` |
 | `tpx_grant_errors_total{reason}` | Grants the proxy could not use: `unroutable` (the grant gives no physical namespace or list prefix for the request) or `no_credential` (a `secret_ref` with no `credential_files` entry, or an empty key) |
-| `tpx_capture_total{event}` | Captured writes: `queued` (waiting for the capture budget), `capture_unavailable` (refused before turbopuffer saw them) and `capture_lost` (applied, but the record may be missing) |
+| `tpx_capture_total{event}` | Captured writes: `admitted`, `queued` (waiting for the capture budget), `retried`, `capture_unavailable` (refused before turbopuffer saw them) and `capture_lost` (applied, but the record may be missing) |
 | `tpx_cache_hits`, `_misses`, `_stale_hits`, `_negative_hits`, `_joins`, `_evictions`, `_refresh_errors` | The resolution cache |
 | `tpx_process_resident_bytes`, `tpx_process_peak_resident_bytes` | Memory (ext_proc service) |
 
@@ -58,8 +58,25 @@ access_log:
         upstream: '%UPSTREAM_CLUSTER%'
 ```
 
-Each request is one JSON line. `tenant`, `namespace` and `region` are the
-brain's decision; `details` is `tpx_local_reply` when the proxy answered
+and with it this early header mutation, which drops every `x-tpx-*`
+header the client sent before any filter runs (on a listener that already
+has `early_header_mutation_extensions`, such as a capturing one, add the
+`remove_on_match` item to its `mutations` instead):
+
+```yaml
+early_header_mutation_extensions:
+- name: envoy.http.early_header_mutation.header_mutation
+  typed_config:
+    '@type': type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+    mutations:
+    - remove_on_match:
+        key_matcher: { prefix: x-tpx- }
+```
+
+Without it a client could put any tenant in the line of a request the
+proxy refused: the brain removes those headers only on a request it
+forwards. Each request is one JSON line. `tenant`, `namespace` and `region` are the
+brain's decision, empty on a request it answered itself; `details` is `tpx_local_reply` when the proxy answered
 itself, `direct_response` when the grant named a region with no cluster,
 and Envoy's own reason otherwise. Add no `%REQ(...)%` of a header the
 client sends: `authorization` and your resolver's headers carry the
@@ -93,7 +110,9 @@ liveness and readiness probes at the sidecars' `/live` and `/ready`.
 | ext_proc service down | 500 |
 | Envoy config update (a new listener or filter config) | Nothing directly, but the filter's cache, resolver connection and runtime belong to its config, so the new one starts cold: every caller's next request is a cache miss, and the resolver sees a burst of one resolve per active caller. Size the resolver for it, or roll config changes across nodes |
 
-Every 503 the proxy sends carries `Retry-After: 1`. The full list of what
+Every 503 the brain answers itself (`resolver_unavailable`,
+`capture_unavailable`) carries `Retry-After: 1`; a 503 from Envoy or from
+turbopuffer is theirs, unchanged. The full list of what
 clients can get back is in [errors.md](errors.md).
 
 The soak in [docs/product/perf/soak.md](../product/perf/soak.md) runs a

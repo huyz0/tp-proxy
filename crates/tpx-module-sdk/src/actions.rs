@@ -40,6 +40,9 @@ fn concat(
     }
 }
 
+/// The most of [`SCRATCH`]'s buffer a worker keeps between callbacks.
+const SCRATCH_KEEP_BYTES: usize = 1 << 20;
+
 thread_local! {
     /// The captured chunks of the current callback, and each one's length.
     static SCRATCH: std::cell::RefCell<(Vec<u8>, Vec<usize>)> =
@@ -123,9 +126,15 @@ impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
                 lens.push(b.as_slice().len());
             }
             drop(buffers);
-            send_kept(bytes, lens, strip, |piece| {
+            let sent = send_kept(bytes, lens, strip, |piece| {
                 crate::stream::data(self.envoy, stream, piece);
-            })
+            });
+            // One large callback must not pin its size on the worker.
+            if bytes.capacity() > SCRATCH_KEEP_BYTES {
+                bytes.clear();
+                bytes.shrink_to(SCRATCH_KEEP_BYTES);
+            }
+            sent
         })
     }
 

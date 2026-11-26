@@ -34,7 +34,7 @@ Envoy v1.37.0.
   and the ext_proc service.
 - Diagnostics: resolver outcomes by gRPC code, grant errors by reason, and
   an optional JSON access log (off by default).
-- Every 503 carries `Retry-After: 1`; turbopuffer routes time out after
+- The proxy's own 503s carry `Retry-After: 1`; turbopuffer routes time out after
   120 s (504); the shipped configs keep Envoy's admin API on localhost.
 - `tpx-mock-resolver`, the resolver the proxy's own tests use.
 - A user guide (`docs/guide/`) whose configurations are tested files under

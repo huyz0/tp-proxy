@@ -321,9 +321,13 @@ impl<R: Resolver + 'static> Filter<R> {
                 body.waiting = Some(w);
                 return;
             }
-            r => r.ok(),
+            r => r,
         };
         a.metric(Metric::ResolverLatency(now.saturating_since(w.started)));
+        a.metric(Metric::ResolverOutcome(crate::actions::resolve_outcome(
+            &answer,
+        )));
+        let answer = answer.ok();
         body.scanner.source_map_mut().answer(w.logical, answer);
         if let Step::Continue = self.advance(a, BodyPart::Buffered) {
             self.pass_held(a);

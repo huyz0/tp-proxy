@@ -64,7 +64,19 @@ async fn p08_ac5_a_copy_source_maps_to_the_tenants_namespace_at_every_split() {
         assert_eq!(a.local_reply, None, "cut {cut}");
         assert_eq!(String::from_utf8_lossy(&a.forwarded), want, "cut {cut}");
         assert_eq!(a.continued, 1, "cut {cut}");
-        assert!(matches!(a.metrics.last(), Some(Metric::ResolverLatency(_))));
+        // The source resolve counts its wait and its outcome (P18-AC6).
+        assert!(
+            matches!(
+                a.metrics.as_slice(),
+                [
+                    ..,
+                    Metric::ResolverLatency(_),
+                    Metric::ResolverOutcome("ok")
+                ]
+            ),
+            "cut {cut}: {:?}",
+            a.metrics
+        );
     }
     // Cached now: the same source maps on the worker. A source is
     // resolved for the write's route class (ADR 0034), so a write warms it.

@@ -18,11 +18,14 @@ gets is turbopuffer's own answer, passed through unchanged.
 | 502 | `upstream_response_invalid` | A namespace list or metadata answer could not be mapped back to the tenant's names | Retry; report it if it persists |
 | 503 | `resolver_unavailable` | The resolver did not answer within its deadline and nothing usable was cached | Retry after `Retry-After` |
 | 503 | `capture_unavailable` | Capture is on and the bridge could not take the write (down, or its spool is full, or it stopped answering before the body was all upstream). turbopuffer did not apply the write | Retry after `Retry-After` |
+| 503 | (Envoy's or turbopuffer's) | Envoy found no healthy turbopuffer endpoint or its connection reset, or turbopuffer itself was unavailable | Retry only if the operation is idempotent: a write may have been applied |
 | 504 | (Envoy's) | turbopuffer did not answer within 120 s | Retry if the operation is idempotent; a write may have been applied |
 | 500 | (Envoy's) | ext_proc backend only: the ext_proc service is down | Retry |
 
-Every 503 carries `Retry-After: 1`. A write that got 503 was not applied,
-so it is always safe to retry.
+The proxy's own 503s, `resolver_unavailable` and `capture_unavailable`,
+carry `Retry-After: 1`, and a write that got one of them was not applied,
+so it is always safe to retry. Any other 503 comes from Envoy or
+turbopuffer and promises neither.
 
 With the `decision_header` filter option on, each response also carries
 `x-tpx-decision` naming the route, the cache result and the region, for

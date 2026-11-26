@@ -18,6 +18,15 @@
 //! while the call that started or reset it still holds it.
 //! [`swallow_inline`] makes every such inner call return before it touches
 //! the filter, and turns a start that ended inline into a refusal.
+//!
+//! Sending data or trailers is not known to run a callback inline in
+//! v1.37.0 (the router picks its upstream at headers, and writes flush on
+//! the event loop), but nothing in the SDK promises it, and the filter is
+//! held then too. So [`data`] and [`trailers`] swallow inline callbacks as
+//! [`reset`] does (P18, from the review of P18). A stream that did end
+//! inside one is then never reported: the filter's ack timeout bounds the
+//! wait, and the write goes on counted `capture_lost`, rather than the
+//! filter being entered twice.
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
@@ -30,6 +39,7 @@ enum Inline {
     Idle,
     Starting { failed: bool },
     Resetting,
+    Sending,
 }
 
 thread_local! {
@@ -50,7 +60,7 @@ pub(crate) fn swallow_inline() -> bool {
             c.set(Inline::Starting { failed: true });
             true
         }
-        Inline::Resetting => true,
+        Inline::Resetting | Inline::Sending => true,
     })
 }
 
@@ -66,18 +76,23 @@ pub(crate) fn start(start: impl FnOnce() -> Option<u64>) -> Option<u64> {
 
 /// Send `data` on `stream`, never ending it: its trailers do (P13.2).
 pub(crate) fn data<EHF: EnvoyHttpFilter>(envoy: &mut EHF, stream: u64, data: &[u8]) {
-    // SAFETY: see the module doc; Envoy checks the handle.
+    set(Inline::Sending);
+    // SAFETY: see the module doc; Envoy checks the handle, and an inline
+    // callback is swallowed.
     unsafe {
         envoy.send_http_stream_data(stream, data, false);
     }
+    set(Inline::Idle);
 }
 
 /// Send the outcome trailer, which ends `stream`'s request.
 pub(crate) fn trailers<EHF: EnvoyHttpFilter>(envoy: &mut EHF, stream: u64, status: &[u8]) {
+    set(Inline::Sending);
     // SAFETY: as in `data`.
     unsafe {
         envoy.send_http_stream_trailers(stream, vec![("x-tpx-status", status)]);
     }
+    set(Inline::Idle);
 }
 
 /// Abandon `stream`. Its reset callback, which Envoy runs inline, is
@@ -104,6 +119,35 @@ mod tests {
         assert!(swallow_inline());
         set(Inline::Idle);
         assert!(!swallow_inline());
+    }
+
+    /// P18-AC5: a callback Envoy ran inside a data or trailers send is
+    /// swallowed too, and the worker is idle again after each.
+    #[test]
+    fn p18_ac5_a_callback_inside_a_send_is_swallowed() {
+        use envoy_proxy_dynamic_modules_rust_sdk::MockEnvoyHttpFilter;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut envoy = MockEnvoyHttpFilter::new();
+        let swallowed = Arc::new(AtomicUsize::new(0));
+        let (d, t) = (Arc::clone(&swallowed), Arc::clone(&swallowed));
+        envoy
+            .expect_send_http_stream_data()
+            .returning(move |_, _, _| {
+                d.fetch_add(usize::from(swallow_inline()), Ordering::Relaxed);
+                true
+            });
+        envoy
+            .expect_send_http_stream_trailers()
+            .returning(move |_, _| {
+                t.fetch_add(usize::from(swallow_inline()), Ordering::Relaxed);
+                true
+            });
+        data(&mut envoy, 1, b"x");
+        assert!(!swallow_inline(), "idle after data");
+        trailers(&mut envoy, 1, b"200");
+        assert!(!swallow_inline(), "idle after trailers");
+        assert_eq!(swallowed.load(Ordering::Relaxed), 2);
     }
 
     /// P18-AC5: a stream the router answers locally as it starts runs its

@@ -53,11 +53,42 @@ pub const ACCESS_LOG: &str = "          access_log:
                   upstream: '%UPSTREAM_CLUSTER%'
 ";
 
-/// `yaml` with [`ACCESS_LOG`] on every connection manager.
+/// The mutation that goes with [`ACCESS_LOG`]: it drops every `x-tpx-*`
+/// header the client sent before any filter runs. The brain removes them
+/// before it forwards, but a reply it makes itself (a refusal, a 503) comes
+/// first, and on the ext_proc backend Envoy applies no header mutation with
+/// an immediate response; without this, a client could make its refused
+/// request's line name any tenant.
+pub const ACCESS_LOG_STRIP: &str = "              - remove_on_match:
+                  key_matcher: { prefix: x-tpx- }
+";
+
+/// The early header mutation block holding [`ACCESS_LOG_STRIP`], for a
+/// connection manager that has none yet.
+const STRIP_BLOCK: &str = "          early_header_mutation_extensions:
+          - name: envoy.http.early_header_mutation.header_mutation
+            typed_config:
+              '@type': type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+              mutations:
+";
+
+/// `yaml` with [`ACCESS_LOG`] and [`ACCESS_LOG_STRIP`] on every connection
+/// manager. A capturing one already has an early header mutation (it drops
+/// the client's `x-request-id`): the strip joins its list.
 #[must_use]
 pub fn with_access_log(yaml: &str) -> String {
     let idle = idle_timeout();
-    yaml.replace(&idle, &format!("{idle}{ACCESS_LOG}"))
+    let capture = crate::module_capture::early_header_mutation();
+    let marker = "\u{0}capturing\u{0}";
+    yaml.replace(&format!("{idle}{capture}"), marker)
+        .replace(
+            &idle,
+            &format!("{idle}{ACCESS_LOG}{STRIP_BLOCK}{ACCESS_LOG_STRIP}"),
+        )
+        .replace(
+            marker,
+            &format!("{idle}{ACCESS_LOG}{capture}{ACCESS_LOG_STRIP}"),
+        )
 }
 
 #[cfg(test)]
@@ -79,13 +110,35 @@ mod tests {
         let y = crate::envoy::deploy_bootstrap().unwrap();
         assert!(!y.contains("access_log"), "off by default");
         let logged = with_access_log(&y);
+        let managers = y.matches("stream_idle_timeout").count();
+        assert_eq!(logged.matches("access_log:").count(), managers);
+        assert_eq!(logged.matches("prefix: x-tpx-").count(), managers);
         assert_eq!(
-            logged.matches("access_log:").count(),
-            y.matches("stream_idle_timeout").count()
+            logged.matches("early_header_mutation_extensions:").count(),
+            managers
         );
         for header in ["AUTHORIZATION", "%REQ(X-TENANT", "%REQ(X-API"] {
             assert!(!ACCESS_LOG.to_uppercase().contains(header), "{header}");
         }
+    }
+
+    /// A capturing connection manager keeps one early header mutation:
+    /// the strip joins the one that drops the client's `x-request-id`.
+    #[test]
+    fn the_strip_joins_a_capturing_managers_early_mutation() {
+        let capture = crate::module_capture::early_header_mutation();
+        let y = format!("a:\n{}{capture}b:\n{}", idle_timeout(), idle_timeout());
+        let logged = with_access_log(&y);
+        assert_eq!(
+            logged.matches("early_header_mutation_extensions:").count(),
+            2
+        );
+        assert_eq!(logged.matches("prefix: x-tpx-").count(), 2);
+        let first = &logged[..logged.find("b:\n").unwrap()];
+        assert!(
+            first.contains(&format!("{capture}{ACCESS_LOG_STRIP}")),
+            "{first}"
+        );
     }
 
     /// The operations guide shows the same access log, so what an operator
@@ -97,12 +150,18 @@ mod tests {
             "/../../docs/guide/operations.md"
         ))
         .unwrap();
-        let mut block = String::new();
-        for l in ACCESS_LOG.lines() {
-            block.push_str(l.strip_prefix("          ").unwrap_or(l));
-            block.push('\n');
-        }
-        assert!(guide.contains(&format!("```yaml\n{block}```")), "{block}");
+        let dedent = |text: &str| {
+            let mut block = String::new();
+            for l in text.lines() {
+                block.push_str(l.strip_prefix("          ").unwrap_or(l));
+                block.push('\n');
+            }
+            block
+        };
+        let log = dedent(ACCESS_LOG);
+        assert!(guide.contains(&format!("```yaml\n{log}```")), "{log}");
+        let strip = dedent(&format!("{STRIP_BLOCK}{ACCESS_LOG_STRIP}"));
+        assert!(guide.contains(&format!("```yaml\n{strip}```")), "{strip}");
     }
 
     /// P18-AC2: every shipped config bounds turbopuffer's answer and a

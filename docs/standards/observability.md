@@ -28,4 +28,6 @@ cost. The one the guide offers (`ACCESS_LOG` in `tpx-testkit`, held equal to
 the block in `docs/guide/operations.md` by a test, and run by the e2e tier on
 both backends) logs the brain's decision headers `x-tpx-tenant`,
 `x-tpx-logical-ns` and `x-tpx-cluster`, the status and Envoy's response code
-details. Never a header the client sent: those carry its credential.
+details, with an early header mutation that drops any `x-tpx-*` header the
+client sent so it cannot forge them. Never a header the client sent: those
+carry its credential.
