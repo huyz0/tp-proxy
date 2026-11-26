@@ -77,6 +77,6 @@ The review of 2026-11-26 found:
   Envoy told to wait past its message timeout, and the capture budget one
   for the process (ADR 0037).
 - **P17-AC6** Given a pull request, when CI runs, then it runs the
-  `read`, `write`, `isolation` and `capture` Docker tiers on the module,
-  the first three on ext_proc too, and their `--prove` controls; the
+  `read`, `write`, `isolation` and `capture` Docker tiers on both
+  backends, and their `--prove` controls; the
   `extproc`, `docs` and `replay` tiers run nightly.

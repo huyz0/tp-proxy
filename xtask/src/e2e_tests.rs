@@ -245,6 +245,7 @@ fn p17_ac6_pull_requests_run_the_isolation_credential_and_capture_tiers() {
         "read write isolation",
         "read write isolation --backend extproc",
         "capture",
+        "capture --backend extproc",
         "read write isolation capture --prove",
     ] {
         assert!(runs.contains(&want), "{want} missing from {runs:?}");

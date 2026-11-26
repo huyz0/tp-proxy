@@ -104,6 +104,7 @@ jobs:
           - read write isolation
           - read write isolation --backend extproc
           - capture
+          - capture --backend extproc
           - read write isolation capture --prove
     steps:
       - uses: actions/checkout@v4
