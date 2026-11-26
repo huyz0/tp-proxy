@@ -93,7 +93,13 @@ async fn p15_ac6_driving_dedupes_keeps_order_and_checkpoints() {
         .map(|x| x.3["upsert_rows"][0]["n"].clone())
         .collect();
     assert_eq!(a, [0, 2], "the mock saw a's writes in capture order");
-    let order: Vec<&str> = notes.done.iter().map(|d| d.request_id.as_str()).collect();
+    // Applied ones only: the duplicate of r1 is reported when it is read.
+    let order: Vec<&str> = notes
+        .done
+        .iter()
+        .filter(|d| matches!(d.verdict, Verdict::Applied { .. }))
+        .map(|d| d.request_id.as_str())
+        .collect();
     assert!(
         order.iter().position(|i| *i == "r2") < order.iter().position(|i| *i == "r1"),
         "b ran while a retried: {order:?}"
