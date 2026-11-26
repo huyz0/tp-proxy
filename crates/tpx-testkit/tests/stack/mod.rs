@@ -311,6 +311,29 @@ impl Stack {
         self.direct_mock().await.mock_requests().await.unwrap()
     }
 
+    /// Push an invalidation through the mock resolver, retrying until the
+    /// proxy's watch is open to receive it; `ns` empty is the whole tenant.
+    pub async fn invalidate(&self, tenant: &str, ns: &str) {
+        let base = self.resolver.url().await.unwrap();
+        let url = format!("{base}/_mock/invalidate/{tenant}/{ns}");
+        for _ in 0..100 {
+            let v: Value = self
+                .http
+                .post(&url)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if v["watchers"].as_u64() > Some(0) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("the proxy never opened its invalidation watch");
+    }
+
     /// Resolves the mock resolver has answered.
     pub async fn resolver_calls(&self) -> u64 {
         let url = format!("{}/_mock/calls", self.resolver.url().await.unwrap());

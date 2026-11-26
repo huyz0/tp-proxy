@@ -6,7 +6,9 @@
 //! singleflight and caching:
 //!
 //! - `GET /_mock/calls` answers `{"calls":N}`;
-//! - `DELETE /_mock/calls` sets it back to zero.
+//! - `DELETE /_mock/calls` sets it back to zero;
+//! - `POST /_mock/invalidate/{tenant}[/{namespace}]` pushes an
+//!   `Invalidation` to every open `WatchInvalidations` stream.
 
 use std::convert::Infallible;
 use std::io;
@@ -71,13 +73,34 @@ impl Config {
     }
 }
 
-/// The gRPC service. Clones share the counter.
-#[derive(Debug, Clone, Default)]
+/// The gRPC service. Clones share the counter and the watchers.
+#[derive(Debug, Clone)]
 pub struct MockResolver {
     calls: Arc<AtomicU64>,
+    pushes: tokio::sync::broadcast::Sender<proto::Invalidation>,
+}
+
+impl Default for MockResolver {
+    fn default() -> Self {
+        Self {
+            calls: Arc::default(),
+            pushes: tokio::sync::broadcast::channel(64).0,
+        }
+    }
 }
 
 impl MockResolver {
+    /// Push an invalidation to every open watch; returns how many got it.
+    #[must_use = "the count says whether anyone watches"]
+    pub fn invalidate(&self, tenant: &str, namespace: &str) -> usize {
+        self.pushes
+            .send(proto::Invalidation {
+                tenant_id: tenant.to_owned(),
+                logical_namespace: namespace.to_owned(),
+            })
+            .unwrap_or(0)
+    }
+
     /// `Resolve` calls answered since start or the last reset.
     #[must_use]
     pub fn calls(&self) -> u64 {
@@ -129,13 +152,18 @@ impl TenantResolver for MockResolver {
         }
     }
 
-    type WatchInvalidationsStream = tokio_stream::Empty<Result<proto::Invalidation, Status>>;
+    type WatchInvalidationsStream =
+        std::pin::Pin<Box<dyn Stream<Item = Result<proto::Invalidation, Status>> + Send + 'static>>;
 
     async fn watch_invalidations(
         &self,
         _: Request<proto::WatchRequest>,
     ) -> Result<Response<Self::WatchInvalidationsStream>, Status> {
-        Err(Status::unimplemented("the mock pushes no invalidations"))
+        // A watcher that falls behind skips what it missed.
+        let pushes = tokio_stream::wrappers::BroadcastStream::new(self.pushes.subscribe())
+            .filter_map(Result::ok)
+            .map(Ok);
+        Ok(Response::new(Box::pin(pushes)))
     }
 }
 
@@ -149,6 +177,12 @@ pub fn calls_reply(method: &Method, path: &str, mock: &MockResolver) -> (StatusC
         (&Method::DELETE, "/_mock/calls") => {
             mock.calls.store(0, Ordering::Relaxed);
             (StatusCode::OK, "{\"calls\":0}".to_owned())
+        }
+        (&Method::POST, p) if p.starts_with("/_mock/invalidate/") => {
+            let rest = &p["/_mock/invalidate/".len()..];
+            let (tenant, ns) = rest.split_once('/').unwrap_or((rest, ""));
+            let n = mock.invalidate(tenant, ns);
+            (StatusCode::OK, format!("{{\"watchers\":{n}}}"))
         }
         _ => (
             StatusCode::NOT_FOUND,

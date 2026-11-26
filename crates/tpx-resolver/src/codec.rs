@@ -333,3 +333,18 @@ mod tests;
 #[cfg(test)]
 #[path = "codec_request_tests.rs"]
 mod request_tests;
+
+/// What one pushed `Invalidation` names: a tenant, and one of its
+/// namespaces or, when the namespace is empty, all of them. `None` for a
+/// message whose tenant or namespace is not valid, which is dropped.
+#[must_use]
+pub fn decode_invalidation(
+    msg: proto::Invalidation,
+) -> Option<(TenantId, Option<LogicalNamespace>)> {
+    let tenant = TenantId::try_from(msg.tenant_id).ok()?;
+    if msg.logical_namespace.is_empty() {
+        return Some((tenant, None));
+    }
+    let ns = LogicalNamespace::parse(&msg.logical_namespace).ok()?;
+    Some((tenant, Some(ns)))
+}

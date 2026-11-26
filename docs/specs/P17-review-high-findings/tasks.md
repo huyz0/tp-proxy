@@ -5,3 +5,4 @@ One task, one commit, every commit green.
 | ID | Task | Status |
 |---|---|---|
 | P17.1 | Spec, phase file, gate row | done |
+| P17.2 | Both backends follow `WatchInvalidations` (H6) | done |

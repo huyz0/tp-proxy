@@ -20,8 +20,8 @@ bytes.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
-tokio-stream = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+tokio-stream = { workspace = true, features = ["net", "sync"] }
 tonic = { workspace = true, features = ["codegen", "server", "router"] }
 
 [dev-dependencies]

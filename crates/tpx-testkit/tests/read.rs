@@ -369,3 +369,29 @@ async fn prove_the_log_scan_finds_a_logged_credential() {
         "the scan missed a token Envoy logged"
     );
 }
+
+/// P17-AC1: a pushed invalidation drops the cached grant at once.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e read"]
+async fn p17_ac1_a_pushed_invalidation_drops_the_cached_grant() {
+    let s = up("p17ac1", false).await;
+    // A whole-tenant invalidation drops the tenant's List grant too.
+    let path = "/v1/namespaces";
+    for _ in 0..2 {
+        assert_eq!(s.call("GET", path, Some("acme"), None).await.status, 200);
+    }
+    assert_eq!(s.resolver_calls().await, 1, "the second was a hit");
+    s.invalidate("acme", "").await;
+    let mut missed = false;
+    for _ in 0..50 {
+        let r = s.call("GET", path, Some("acme"), None).await;
+        assert_eq!(r.status, 200);
+        if decision(&r).is_some_and(|d| d.contains("cache=miss")) {
+            missed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(missed, "the invalidation never dropped the grant");
+    assert_eq!(s.resolver_calls().await, 2);
+}

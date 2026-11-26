@@ -16,10 +16,13 @@ use std::time::Duration;
 
 use hyper_util::rt::TokioIo;
 use tonic::transport::{Channel, Endpoint, Uri};
-use tpx_core::{Clock, ResolveError, ResolveRequest, Resolved, Resolver, Unavailable};
+use tpx_core::{
+    Clock, LogicalNamespace, ResolveError, ResolveRequest, Resolved, Resolver, TenantId,
+    Unavailable,
+};
 
 use crate::proto::tenant_resolver_client::TenantResolverClient;
-use crate::{decode_response, encode_request, map_status};
+use crate::{decode_invalidation, decode_response, encode_request, map_status, proto};
 
 /// The per-call deadline when config names none (the plan's default).
 pub const DEFAULT_DEADLINE: Duration = Duration::from_millis(50);
@@ -77,6 +80,21 @@ pub enum StartError {
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// How long a ping may go unanswered before the connection is dropped.
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The first wait before the invalidation watch asks again, after its
+/// stream failed or ended.
+pub const WATCH_RETRY_INITIAL: Duration = Duration::from_millis(100);
+
+/// The longest wait between invalidation watch attempts.
+pub const WATCH_RETRY_MAX: Duration = Duration::from_secs(10);
+
+/// Why the invalidation watch stopped. It stops only when the resolver
+/// does not offer it; a stream that fails or ends is asked for again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchEnd {
+    /// The resolver answered `UNIMPLEMENTED`: grants expire by TTL only.
+    Unimplemented,
+}
 
 /// The resolver sidecar client. Cheap to clone; clones share the channel.
 #[derive(Debug, Clone)]
@@ -157,6 +175,51 @@ impl GrpcResolver {
             deadline,
             runtime,
         })
+    }
+}
+
+impl GrpcResolver {
+    /// Follow the resolver's `WatchInvalidations` stream on the client's
+    /// runtime, calling `on` with each tenant, and namespace or `None` for
+    /// all of the tenant's, that it names. A stream that fails or ends is
+    /// asked for again, after a wait that doubles from
+    /// [`WATCH_RETRY_INITIAL`] to [`WATCH_RETRY_MAX`] and starts over once
+    /// a stream is open. An invalidation sent while no stream is open is
+    /// not seen; grants still expire by their TTL. A message with an
+    /// invalid tenant or namespace is skipped.
+    pub fn watch_invalidations<F>(&self, on: F) -> tokio::task::JoinHandle<WatchEnd>
+    where
+        F: Fn(&TenantId, Option<&LogicalNamespace>) + Send + 'static,
+    {
+        let client = self.client.clone();
+        self.runtime.spawn(watch(client, on))
+    }
+}
+
+async fn watch<F>(mut client: TenantResolverClient<Channel>, on: F) -> WatchEnd
+where
+    F: Fn(&TenantId, Option<&LogicalNamespace>),
+{
+    let mut wait = WATCH_RETRY_INITIAL;
+    loop {
+        match client
+            .watch_invalidations(tonic::Request::new(proto::WatchRequest {}))
+            .await
+        {
+            Err(s) if s.code() == tonic::Code::Unimplemented => return WatchEnd::Unimplemented,
+            Err(_) => {}
+            Ok(stream) => {
+                wait = WATCH_RETRY_INITIAL;
+                let mut stream = stream.into_inner();
+                while let Ok(Some(msg)) = stream.message().await {
+                    if let Some((tenant, ns)) = decode_invalidation(msg) {
+                        on(&tenant, ns.as_ref());
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(WATCH_RETRY_MAX);
     }
 }
 

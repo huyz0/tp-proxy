@@ -24,4 +24,16 @@ The review of 2026-11-26 found:
 
 ## Design
 
-Each task adds its design and acceptance criteria here with its tests.
+- **Watch.** `GrpcResolver::watch_invalidations` runs on the resolver
+  client's runtime and calls back with each tenant and namespace pushed.
+  `UNIMPLEMENTED` ends it; a failed or ended stream is asked for again
+  after a wait doubling from 100 ms to 10 s, reset once a stream opens.
+  Both backends feed it to `Cache::invalidate`. Nothing on the request
+  path changes: `invalidate` already bumps the epoch the hit path reads.
+
+## Acceptance criteria
+
+- **P17-AC1** Given a resolver that pushes an invalidation for a tenant's
+  namespace, when the next request for it arrives, then it misses the
+  cache and is resolved again, on both backends; a resolver that answers
+  `UNIMPLEMENTED` ends the watch, and one that is down does not.

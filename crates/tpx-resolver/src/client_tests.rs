@@ -31,6 +31,9 @@ type Seen = Arc<Mutex<Vec<(i32, String, Vec<String>, Vec<u8>, bool)>>>;
 struct TestResolver {
     act: Act,
     seen: Seen,
+    /// Pushed on each `WatchInvalidations`, which then ends; `None`
+    /// answers `UNIMPLEMENTED`.
+    pushes: Option<Vec<proto::Invalidation>>,
 }
 
 fn answer() -> proto::ResolveResponse {
@@ -91,13 +94,24 @@ impl TenantResolver for TestResolver {
         &self,
         _: Request<proto::WatchRequest>,
     ) -> Result<Response<Self::WatchInvalidationsStream>, Status> {
-        Err(Status::unimplemented("test"))
+        let Some(pushes) = self.pushes.clone() else {
+            return Err(Status::unimplemented("test"));
+        };
+        let (tx, rx) = tokio::sync::mpsc::channel(pushes.len().max(1));
+        for p in pushes {
+            tx.send(Ok(p)).await.unwrap();
+        }
+        Ok(Response::new(ReceiverStream::new(rx)))
     }
 }
 
 /// A client whose every connect opens a fresh duplex pair served by a
 /// `TestResolver`.
 fn client(act: Act) -> (GrpcResolver, Seen) {
+    client_pushing(act, None)
+}
+
+fn client_pushing(act: Act, pushes: Option<Vec<proto::Invalidation>>) -> (GrpcResolver, Seen) {
     let seen = Seen::default();
     let server_seen = Arc::clone(&seen);
     let connector = tower::service_fn(move |_: Uri| {
@@ -105,6 +119,7 @@ fn client(act: Act) -> (GrpcResolver, Seen) {
         let svc = TenantResolverServer::new(TestResolver {
             act,
             seen: Arc::clone(&server_seen),
+            pushes: pushes.clone(),
         });
         tokio::spawn(
             tonic::transport::Server::builder()
@@ -371,3 +386,6 @@ fn only_tonics_own_timeout_counts_as_the_deadline() {
         ResolveError::Refused(Refusal::NotFound)
     );
 }
+
+#[path = "client_watch_tests.rs"]
+mod watch;
