@@ -10,3 +10,4 @@ One task, one commit, every commit green.
 | P18.4 | Docs pass: ordering, cache cold on config update, perf evidence, resolver outage bound, capture alerts and superseded ADRs, record encryption pointer, P12 tag status, sizing, upgrade order, image names, README, client error reference (M3, M8, M10, M14, M18, L3, L4, L5, L6, L10, L11, L12) | done |
 | P18.5 | Review fixes: the access log drops client-sent `x-tpx-*` headers before any filter, only the proxy's own 503s promise Retry-After and a safe retry, source resolves count their outcome, data and trailer sends swallow inline callbacks, the capture scratch buffer is bounded, sharper metric tests | done |
 | P18.6 | Cover the host's capture accessors, which only the out-of-workspace module and the ext_proc service called, so tpx-filter holds its 95% floor | done |
+| P18.7 | Gate passed: P18 marked done | done |
