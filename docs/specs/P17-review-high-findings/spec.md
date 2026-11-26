@@ -35,7 +35,9 @@ The review of 2026-11-26 found:
   `/namespaces/{name}` segment is the request's physical namespace to the
   logical one, on a path or an absolute URL. Other statuses, and a
   `Location` that names another namespace, pass as they are. One header
-  read, on a 202 only.
+  read, on a 202 only. On ext_proc, an async copy and a request sent with
+  `Prefer: respond-async` ask for their response headers; nothing else
+  pays for it.
 
 - **Health.** The bridge's pipeline tasks each hold a guard that marks
   it down when they end; `/live` and `/ready` read it, `/ready` the
@@ -47,8 +49,9 @@ The review of 2026-11-26 found:
   bridge; the service keeps one HTTP/2 connection to it and runs each
   capture stream as a task, turning the bridge's answers into the
   brain's `CaptureEvent`s. A captured request streams its body and sends
-  its response headers; each hold sends Envoy one
-  `override_message_timeout`. `Brain::new_shared_budget` keeps one
+  its response headers; each message Envoy sends during a hold is answered
+  with one `override_message_timeout`, since Envoy restarts its timer per
+  message. `Brain::new_shared_budget` keeps one
   budget for the process.
 
 ## Acceptance criteria
