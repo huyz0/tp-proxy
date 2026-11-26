@@ -28,8 +28,8 @@ pub struct CacheConfig { pub capacity: usize, pub ttl_cap: Duration } // 100,000
 pub struct Cache;
 impl Cache {
     pub fn new(config: CacheConfig, clock: Arc<dyn Clock>) -> Self;
-    pub fn lookup<H: HeaderSource + ?Sized>(&self, ns: Option<LogicalNamespaceRef<'_>>, headers: &H) -> Lookup;
-    pub fn insert(&self, headers: &[Header], ns: Option<LogicalNamespace>, resolved: Resolved) -> Arc<CachedGrant>;
+    pub fn lookup<H: HeaderSource + ?Sized>(&self, route: Route, ns: Option<LogicalNamespaceRef<'_>>, headers: &H) -> Lookup;
+    pub fn insert(&self, route: Route, headers: &[Header], ns: Option<LogicalNamespace>, resolved: Resolved) -> Arc<CachedGrant>;
 }
 
 pub struct CachedGrant; // tenant(), logical_namespace(), grant()
@@ -52,9 +52,11 @@ impl Cache {
 }
 ```
 
-`lookup` allocates nothing and never awaits. `insert` stores the grant under
-`(tenant, namespace)` and the fingerprint for the answer's `key_headers`
-under the request's values; it is what a resolve does with an answer, public
+`lookup` allocates nothing and never awaits. `insert` stores the grant in
+the fingerprint entry for the answer's `key_headers`, the request's values,
+the namespace and the route's class (amended by
+[ADR 0033](../../decisions/0033-cached-grants-are-per-caller-and-route-class.md):
+it was stored once per `(tenant, namespace)` and shared by every caller); it is what a resolve does with an answer, public
 so benches and tests can fill a cache directly.
 
 ## Resolving a miss

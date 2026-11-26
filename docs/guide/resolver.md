@@ -28,6 +28,8 @@ request id for your logs. You answer with:
   answer is reused across the routes of its class, so to make a caller
   read-only, refuse its mutations; to allow writes but not deletes, use
   `permissions`. A refusal is remembered for 5 s for that route only.
+  The source namespace of a copy or branch is resolved with the write's
+  route (`WRITE` or `ASYNC_COPY`), so answer it as a mutation.
 - `fingerprint_ttl_seconds`: how long that reuse is allowed. Keep it below
   the credential's expiry.
 - `grant`:

@@ -257,8 +257,10 @@ impl Cache {
             grant: resolved.grant,
         });
         // A grant is found only through its fingerprint, so with either TTL
-        // zero there is nothing to keep.
-        if grant_ttl.is_zero() || fp_ttl.is_zero() || self.epoch() != epoch {
+        // zero there is nothing to keep. An invalidation since `epoch` is
+        // handled after the insert, under the shard lock: one check, and the
+        // one every stale answer goes through.
+        if grant_ttl.is_zero() || fp_ttl.is_zero() {
             return cached;
         }
         let remembered = self
@@ -292,8 +294,8 @@ impl Cache {
         let dead_at = fresh_until.min(grant_fresh_until).saturating_add(cap);
         let mut shard = self.inner.fingerprints.shard(fp.prehash());
         let evicted = shard.insert(fp, entry, dead_at, now);
-        // An invalidation that bumped the epoch after the check above may
-        // have swept before this entry landed: take it out again.
+        // An invalidation since the resolve started may have swept before
+        // this entry landed: take it out again.
         if self.epoch() != epoch
             && shard
                 .peek_mut(&fp)

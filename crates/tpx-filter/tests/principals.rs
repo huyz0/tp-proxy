@@ -62,6 +62,8 @@ impl Resolver for PerRoute {
                 (Permissions::default(), "reader-key")
             }
             b"admin" => (Permissions::ALL, "admin-key"),
+            // May mutate, but its grant does not allow deleting a namespace.
+            b"writer" => (Permissions::default(), "writer-key"),
             _ => return Err(ResolveError::Refused(Refusal::Unauthenticated)),
         };
         let mut g = grant(perms, secret);
@@ -88,8 +90,11 @@ fn rig() -> Rig {
     let spawner = Arc::new(FakeSpawner::new());
     let resolver = Arc::new(PerRoute::default());
     let key = |r: &str| (r.to_owned(), SecretString::from(format!("tpuf-{r}")));
-    let settings =
-        FilterConfig::default().settings(HashMap::from([key("reader-key"), key("admin-key")]));
+    let settings = FilterConfig::default().settings(HashMap::from([
+        key("reader-key"),
+        key("admin-key"),
+        key("writer-key"),
+    ]));
     let brain = Brain::new(
         Cache::new(CacheConfig::default(), clock.clone()),
         Arc::clone(&resolver),
@@ -190,6 +195,11 @@ async fn p14_ac1_a_principal_never_gets_another_principals_grant() {
         "the reader was sent upstream with {:?}",
         key.clone().map(String::from_utf8)
     );
+    assert_eq!(
+        rig.resolver.calls.load(Ordering::SeqCst),
+        2,
+        "the reader's second read is a cache hit"
+    );
     // And the reader's delete, which its grant does not permit.
     let mut d = req("DELETE", "/v2/namespaces/orders", "reader");
     send(&rig, &mut d).await;
@@ -198,5 +208,24 @@ async fn p14_ac1_a_principal_never_gets_another_principals_grant() {
         Some(403),
         "the reader's DELETE was routed to {:?} with the admin's permissions",
         d.header(":path")
+    );
+}
+
+/// A cached mutation grant still carries its own permissions: a principal
+/// whose grant allows schema updates but not deletes is refused a delete
+/// from the cache, without asking the resolver again.
+#[tokio::test]
+async fn p14_ac1_a_cached_grant_keeps_its_principals_permissions() {
+    let rig = rig();
+    let mut w = req("POST", "/v1/namespaces/orders/schema", "writer");
+    send(&rig, &mut w).await;
+    assert_eq!(status(&w), None, "the schema update is routed");
+    let mut d = req("DELETE", "/v2/namespaces/orders", "writer");
+    send(&rig, &mut d).await;
+    assert_eq!(status(&d), Some(403), "the grant does not allow deletes");
+    assert_eq!(
+        rig.resolver.calls.load(Ordering::SeqCst),
+        1,
+        "the delete was decided from the cached grant"
     );
 }

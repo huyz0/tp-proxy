@@ -90,11 +90,24 @@ impl RouteClass {
 
 /// The tag a refusal is remembered under: one per route, apart from the
 /// class tags.
-fn route_tag(route: Route) -> u8 {
-    let i = Route::ALL.iter().position(|r| *r == route).unwrap_or(0);
-    #[allow(clippy::cast_possible_truncation)] // fourteen routes
-    let i = i as u8;
-    0x80 | i
+const fn route_tag(route: Route) -> u8 {
+    // Exhaustive, so a new route cannot share another's tag.
+    0x80 | match route {
+        Route::Write => 0,
+        Route::AsyncCopy => 1,
+        Route::Query => 2,
+        Route::ExplainQuery => 3,
+        Route::DeleteNamespace => 4,
+        Route::GetSchema => 5,
+        Route::UpdateSchema => 6,
+        Route::GetMetadata => 7,
+        Route::PatchMetadata => 8,
+        Route::HintCacheWarm => 9,
+        Route::Recall => 10,
+        Route::PollOperation => 11,
+        Route::List => 12,
+        Route::PassThrough => 13,
+    }
 }
 
 /// `n` as a LEB128 varint: one byte below 128, so a typical request

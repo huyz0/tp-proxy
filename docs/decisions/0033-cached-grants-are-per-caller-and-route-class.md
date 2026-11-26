@@ -33,7 +33,9 @@ the mirror problem: one refused route made every route of the namespace
 - **The fingerprint carries a route class.** `Read` (query, explain,
   schema and metadata reads, cache warming, operation polls, `List`),
   `Mutate` (writes, copies, deletes, schema updates, metadata patches,
-  recall) and `PassThrough`. An answer is reused within its class and
+  recall) and `PassThrough`. Recall changes no data, but it is one of the
+  risky routes a resolver may decide on its own, so it is never answered
+  from a read's grant. An answer is reused within its class and
   never across. Within a class the grant's `Permissions` still decide
   route by route. A copy or branch source is cached under its write's
   class, the route it is resolved with.

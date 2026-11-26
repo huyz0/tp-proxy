@@ -22,7 +22,7 @@ pull request.
 | [P11](../plan/phases/P11-extproc-backend.md) | ext_proc backend | P08 | done |
 | [P12](../plan/phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | done |
 | [P13](../plan/phases/P13-capture-backpressure.md) | Capture backpressure: captured writes wait for the bridge | P12 | done |
-| [P14](../plan/phases/P14-review-isolation-and-durability.md) | Review fixes: isolation and durability | P13 | in progress |
+| [P14](../plan/phases/P14-review-isolation-and-durability.md) | Review fixes: isolation and durability | P13 | done |
 
 ## Adding a phase's gate
 

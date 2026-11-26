@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 pub use frame::Entry;
 use frame::{HEADER, Read, decode, encode};
-use rollback::Mark;
+use rollback::{Cleanup, Mark};
 
 /// Why the spool refused.
 #[derive(Debug, thiserror::Error)]
@@ -75,12 +75,19 @@ pub struct Spool {
     done: BTreeSet<u64>,
     /// The next record [`Spool::unsent`] returns: segment, offset, sequence.
     cursor: (usize, u64, u64),
+    /// File work a failed append's rollback could not finish; retried
+    /// before the next append, which waits for it.
+    pending: Option<Cleanup>,
     /// Tests only: fail the write of this frame of the next batch after
     /// half of it reached the file, as a disk filling up would.
-    /// A failed append could not be rolled back.
-    broken: bool,
     #[cfg(test)]
     fail_frame: Option<usize>,
+    /// Tests only: fail the next batch's sync after every frame is written.
+    #[cfg(test)]
+    fail_sync: bool,
+    /// Tests only: fail this many cleanups.
+    #[cfg(test)]
+    fail_cleanups: u32,
 }
 
 const ACKED: &str = "acked";
@@ -165,9 +172,13 @@ impl Spool {
             persisted: stored,
             done: BTreeSet::new(),
             cursor: (0, 0, 0),
-            broken: false,
+            pending: None,
             #[cfg(test)]
             fail_frame: None,
+            #[cfg(test)]
+            fail_sync: false,
+            #[cfg(test)]
+            fail_cleanups: 0,
         };
         spool.cursor = spool.position(acked)?;
         Ok(spool)
@@ -215,14 +226,17 @@ impl Spool {
     ///
     /// # Errors
     ///
-    /// [`SpoolError::Full`], or the write or sync failed. If the rollback
-    /// fails too, the spool refuses every later append until it is
-    /// reopened, whose recovery truncates a torn tail.
+    /// [`SpoolError::Full`], or the write or sync failed. The batch's
+    /// frames are forgotten at once, so nothing reads them. If cutting them
+    /// off the file fails too, the next append retries that first and
+    /// refuses until it succeeds; a restart meanwhile may send the failed
+    /// batch's whole frames again (at least once), and truncates a torn one.
     pub fn append(&mut self, batch: &[Entry]) -> Result<u64, SpoolError> {
-        if self.broken {
-            return Err(SpoolError::Io(io::Error::other(
-                "an earlier append could not be rolled back; reopen the spool",
-            )));
+        if let Some(c) = self.pending.take()
+            && let Err(e) = self.clean(&c)
+        {
+            self.pending = Some(c);
+            return Err(e);
         }
         let frames: Vec<Vec<u8>> = batch.iter().map(encode).collect();
         let size: u64 = frames.iter().map(|f| f.len() as u64).sum();
@@ -237,8 +251,9 @@ impl Spool {
         };
         let written = self.write_batch(&frames);
         if let Err(e) = written {
-            if self.roll_back(&mark).is_err() {
-                self.broken = true;
+            let c = self.roll_back(&mark);
+            if self.clean(&c).is_err() {
+                self.pending = Some(c);
             }
             return Err(e);
         }

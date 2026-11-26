@@ -333,3 +333,42 @@ fn p14_ac5_a_failed_roll_removes_the_segment_it_opened() {
     let mut s = Spool::open(dir.path(), small).unwrap();
     assert_eq!(ids(&s.unsent(10).unwrap()), ["a", "c"]);
 }
+
+/// P14-AC5: a sync that fails after every frame is written rolls the batch
+/// back too.
+#[test]
+fn p14_ac5_a_failed_sync_rolls_the_batch_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Spool::open(dir.path(), OPTS).unwrap();
+    append(&mut s, &["a"]);
+    let len = s.bytes();
+    s.fail_sync = true;
+    assert!(s.append(&[entry("b"), entry("c")]).is_err());
+    assert_eq!(s.bytes(), len);
+    assert_eq!(append(&mut s, &["d"]), 1);
+    drop(s);
+    let mut s = Spool::open(dir.path(), OPTS).unwrap();
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["a", "d"]);
+}
+
+/// P14-AC5: when cutting the batch off fails as well, the spool refuses
+/// appends until a retry of the cut succeeds, and never reads the batch.
+#[test]
+fn p14_ac5_a_failed_cleanup_is_retried_before_the_next_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Spool::open(dir.path(), OPTS).unwrap();
+    append(&mut s, &["a"]);
+    s.fail_frame = Some(1);
+    s.fail_cleanups = 2;
+    assert!(s.append(&[entry("b"), entry("c")]).is_err());
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["a"], "the batch is forgotten");
+    assert!(
+        s.append(&[entry("d")]).is_err(),
+        "the retry failed: refused"
+    );
+    assert_eq!(append(&mut s, &["e"]), 1, "the retry succeeded");
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["e"]);
+    drop(s);
+    let mut s = Spool::open(dir.path(), OPTS).unwrap();
+    assert_eq!(ids(&s.unsent(10).unwrap()), ["a", "e"], "after a restart");
+}
