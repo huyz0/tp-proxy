@@ -22,9 +22,9 @@ H4, H5, M4, M5) are quoted in the tasks.
   complete, not behind earlier writes to its namespace (H4).
 - On SIGTERM the bridge stops admitting, waits for the streams it
   admitted, then flushes Kafka (H3).
-- The per-worker capture budget charges bytes in flight, so a large or
-  slow write no longer blocks every other captured write on its worker
-  (H5).
+- The per-worker capture budget charges each write at most one stream
+  window, so a large or slow write no longer blocks every other captured
+  write on its worker (H5).
 - The filter bounds its wait for the bridge after admission (M5).
 
 Out: everything else in the review, which later phases take.

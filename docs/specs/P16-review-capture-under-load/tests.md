@@ -14,5 +14,7 @@
 - Admission reads one atomic more.
 - Writes no longer wait for other writes in their namespace, so their
   latency can only drop.
-- The budget does per-chunk integer accounting on the same per-worker
-  structure; the ack deadline is one timer per captured write.
+- The budget charges a write once, at admission, at most a window; it
+  no longer accounts per chunk. The quiet-bridge deadline is at most one
+  pending timer per captured write, however often the window holds its
+  body.

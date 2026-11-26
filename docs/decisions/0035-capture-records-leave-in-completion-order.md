@@ -30,7 +30,10 @@ in an order the proxy chose, not the one that happened.
   per-namespace queue.
 - **Sequential writes keep their order.** A client's next write starts
   only after the previous one's record is spooled, so its record is
-  spooled after it, on any connection.
+  spooled after it, on any connection. The exception is a write whose
+  ack timed out (the filter's `ack_timeout_ms`, or the bridge's own,
+  twice `join_timeout_ms`): its 2xx went on counted `capture_lost`, and if its
+  record is spooled after all it can follow the client's next one.
 - **Concurrent writes reach the spool as they complete.** The spool is
   one log and the sender queues it to Kafka in that order, keyed by the
   physical namespace, so a consumer sees one namespace's records in spool

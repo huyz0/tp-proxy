@@ -39,7 +39,10 @@ The filter's `capture` block turns it on:
 | `stream_window_bytes` | 4 MiB | Bytes one stream may have sent and the bridge not yet read |
 
 Envoy holds at most `workers × (max_unacked_bytes + stream_window_bytes)`
-for capture. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
+for capture. A large write is charged one window, so a worker can have
+`max_unacked_bytes / stream_window_bytes` of them (16 by default) streaming
+at once, and the bridge holds about 15 MiB for each one it claim-checks:
+size its memory for `workers × 16 × 15 MiB` at peak. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
 the Envoy side, the bridge's cluster included. The ext_proc backend does
 not capture.
 
@@ -88,7 +91,7 @@ them as `capture_lost`.
 
 ## Records
 
-- Key: the physical namespace. A client's writes that follow one another keep their order; concurrent writes to one namespace arrive in the order they completed, which is no promise about the order turbopuffer applied them ([ADR 0035](../decisions/0035-capture-records-leave-in-completion-order.md)).
+- Key: the physical namespace. A client's writes that follow one another keep their order, unless one was answered after its ack timed out (`capture_lost`); concurrent writes to one namespace arrive in the order they completed, which is no promise about the order turbopuffer applied them ([ADR 0035](../decisions/0035-capture-records-leave-in-completion-order.md)).
 - Value: the body as forwarded, less the injected encryption member (ADR
   0032), or empty with a `claim-check` header.
 - Headers: `tpx-version`, `request-id`, `record-id`, `tenant-id`, `logical-ns`,

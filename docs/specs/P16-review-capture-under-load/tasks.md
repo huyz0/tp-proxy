@@ -13,3 +13,4 @@ One task, one commit, every commit green.
 | P16.7 | Filter: bound the wait for the bridge after admission (M5) | done |
 | P16.8 | Record: a `record-id` per write, which consumers deduplicate by (review of P16) | done |
 | P16.9 | Bridge: an outcome before its body, so a 2xx with no record is a gap, failed at once (review of P16) | done |
+| P16.10 | Filter: one quiet-bridge timer per write; docs match the code (review of P16) | done |

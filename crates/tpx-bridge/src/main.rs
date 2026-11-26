@@ -54,8 +54,10 @@ async fn run(args: &[String]) -> Result<(), String> {
         config.mirror_listen, config.admin_listen
     );
     tokio::spawn(serve_admin(admin, Arc::clone(&bridge.shared.metrics)));
-    // On SIGTERM, refuse new streams and wait for the admitted ones: each
-    // ends once its record is spooled, so none is lost to the stop.
+    // On SIGTERM, refuse new streams and wait, up to `drain`, for the
+    // admitted ones: each ends once its record is spooled. One still
+    // uploading or waiting on turbopuffer past that is abandoned, and the
+    // filter counts it `capture_lost`.
     let drain = bridge.mirrors.ack_timeout + DRAIN_MARGIN;
     if let Drained::Abandoned(n) =
         serve_mirrors(mirrors, bridge.mirrors.clone(), stop(), drain).await

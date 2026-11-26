@@ -6,6 +6,10 @@
 //! ```text
 //! Queued (budget) -> Backoff <-> Admitting -> Admitted -> stream ends
 //!            \__________ deadline passed: 503 capture_unavailable
+//!                                               Admitted, bridge silent
+//!                                               for ack_timeout -> reset:
+//!                                               a held 2xx goes on lost,
+//!                                               a held body gets 503
 //! ```
 //!
 //! Until admitted, the request's headers are stopped and its body is held
@@ -70,6 +74,9 @@ pub(crate) struct Capture {
     /// When the bridge was last heard from, or the filter began to wait
     /// on it: a wait past this plus the ack timeout gives up.
     pub(crate) heard: Timestamp,
+    /// When the pending quiet-bridge wake fires, if one is pending: a
+    /// window held and released chunk by chunk adds no timer of its own.
+    pub(crate) quiet_at: Option<Timestamp>,
 }
 
 impl Drop for Capture {
@@ -124,6 +131,7 @@ impl<R: Resolver + 'static> Filter<R> {
             response_held: false,
             status: None,
             heard: now,
+            quiet_at: None,
         }));
         self.brain.wake_after(settings.admit_timeout, a.resumer());
         if phase == Phase::Backoff {

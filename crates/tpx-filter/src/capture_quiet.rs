@@ -8,13 +8,21 @@
 //! stream had been reset: a held 2xx goes on and counts `capture_lost`; a
 //! body not all upstream yet is given up there with 503.
 
+use std::time::Duration;
+
 use tpx_core::Resolver;
 
 use crate::actions::EnvoyActions;
 use crate::filter::Filter;
 
+/// How early a wake may fire and still count as the quiet-bridge one, so
+/// a timer that rounds down never ends its chain.
+const SLACK: Duration = Duration::from_millis(1);
+
 impl<R: Resolver + 'static> Filter<R> {
-    /// The filter begins to wait on the bridge: start the clock on it.
+    /// The filter begins to wait on the bridge: start the clock on it. One
+    /// wake is pending at a time: one already set fires no later than this
+    /// wait's deadline, and sets the next.
     pub(crate) fn wait_on_bridge(&mut self, a: &mut impl EnvoyActions) {
         let Some(timeout) = self.brain.settings.capture.as_ref().map(|c| c.ack_timeout) else {
             return;
@@ -24,6 +32,10 @@ impl<R: Resolver + 'static> Filter<R> {
             return;
         };
         cap.heard = now;
+        if cap.quiet_at.is_some() {
+            return;
+        }
+        cap.quiet_at = Some(now.saturating_add(timeout));
         self.brain.wake_after(timeout, a.resumer());
     }
 
@@ -38,6 +50,13 @@ impl<R: Resolver + 'static> Filter<R> {
         let Some(cap) = self.capture_mut() else {
             return;
         };
+        match cap.quiet_at {
+            // Another wake (the admission timer's): the quiet one is still
+            // to come.
+            Some(at) if now.saturating_add(SLACK) < at => return,
+            Some(_) => cap.quiet_at = None,
+            None => {}
+        }
         let Some(stream) = cap.stream else {
             return;
         };
@@ -46,6 +65,7 @@ impl<R: Resolver + 'static> Filter<R> {
         }
         let due = cap.heard.saturating_add(timeout);
         if now < due {
+            cap.quiet_at = Some(due);
             self.brain
                 .wake_after(due.saturating_since(now), a.resumer());
             return;
