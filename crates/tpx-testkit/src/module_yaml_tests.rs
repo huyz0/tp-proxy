@@ -152,3 +152,26 @@ fn deploy_module_yaml_is_the_generated_one() {
         "deploy/envoy/module.yaml drifted from deploy_bootstrap; regenerate it"
     );
 }
+
+/// P17-AC3: both shipped bootstraps answer `/healthz` in Envoy, before
+/// the brain sees the request.
+#[test]
+fn p17_ac3_both_bootstraps_answer_healthz_before_the_brain() {
+    for (y, brain) in [
+        (
+            deploy_bootstrap().unwrap(),
+            "envoy.filters.http.dynamic_modules",
+        ),
+        (
+            crate::extproc_yaml::deploy_extproc_bootstrap().unwrap(),
+            "envoy.filters.http.ext_proc",
+        ),
+    ] {
+        let health = y
+            .find("envoy.filters.http.health_check")
+            .expect("a health check");
+        assert!(health < y.find(brain).unwrap(), "{y}");
+        assert!(y.contains("pass_through_mode: false"));
+        assert!(y.contains("string_match: { exact: /healthz }"));
+    }
+}

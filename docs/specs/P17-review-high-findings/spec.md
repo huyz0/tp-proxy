@@ -47,6 +47,11 @@ The review of 2026-11-26 found:
   request's physical namespace, when the client receives it, then it
   names the logical namespace, and polling it through the proxy reaches
   the operation.
+- **P17-AC3** Given a running deployment, when a probe asks each piece
+  whether it is healthy, then Envoy answers `/healthz` itself before the
+  brain, the ext_proc service's `/ready` fails once it drains, and the
+  bridge's `/live` and `/ready` fail once a pipeline task has stopped
+  (and the bridge exits), `/ready` also while the spool is full.
 - **P17-AC4** Given the stock Envoy running as uid 101, when it connects
   to the resolver and ext_proc sockets, then it is admitted: the ext_proc
   service sets its socket's mode (`--socket-mode`, default `0660`), and

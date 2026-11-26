@@ -100,7 +100,10 @@ them as `capture_lost`.
 
 ## Health
 
-`GET :9092/ready` and `GET :9092/metrics`. Watch
+`GET :9092/live` fails once a pipeline task has stopped, and the bridge
+then exits non-zero; `GET :9092/ready` also fails while the spool is full
+([operations.md](operations.md#health-checks)). `GET :9092/metrics` has
+the counters. Watch
 `tpx_bridge_gap_total` (successful mutations that never reached Kafka),
 `tpx_bridge_dead_letters_total`, `tpx_bridge_spooled_bytes` and
 `tpx_bridge_unacked`. On Envoy's side, `tpx_capture_total{event}` counts

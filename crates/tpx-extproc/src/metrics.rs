@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use bytes::Bytes;
@@ -28,8 +29,13 @@ pub const RESOLVER_LATENCY: &str = "tpx_resolver_latency_us";
 pub const RESIDENT: &str = "tpx_process_resident_bytes";
 /// The process's peak resident set, in bytes (P11-AC4 reads it).
 pub const PEAK_RESIDENT: &str = "tpx_process_peak_resident_bytes";
-/// The path the side port answers.
+/// The path the side port answers with the metrics.
 pub const PATH: &str = "/metrics";
+/// Answers 200 while the process runs.
+pub const LIVE: &str = "/live";
+/// Answers 200 while the service takes streams, and 503 once it drains
+/// (P17, H9 of the review).
+pub const READY: &str = "/ready";
 
 /// Histogram bucket bounds in microseconds.
 const BUCKETS_US: [u64; 12] = [
@@ -158,10 +164,11 @@ pub fn render_memory(status: &str) -> String {
     out
 }
 
-/// Answer `GET /metrics` with `render()`, and 404 to anything else, on
-/// every connection `conns` yields (the binary's TCP listener; tier 1
-/// tests pass in-memory streams), until it ends.
-pub async fn serve_metrics<C, Io, F>(mut conns: C, render: F)
+/// Answer `GET /metrics` with `render()`, `GET /live` with 200, `GET
+/// /ready` with 200 while `ready` holds and 503 once it does not, and 404
+/// to anything else, on every connection `conns` yields (the binary's TCP
+/// listener; tier 1 tests pass in-memory streams), until it ends.
+pub async fn serve_metrics<C, Io, F>(mut conns: C, render: F, ready: Arc<AtomicBool>)
 where
     C: tokio_stream::Stream<Item = io::Result<Io>> + Unpin,
     Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -171,18 +178,22 @@ where
         // A failed accept loses that connection, not the side port.
         let Ok(io) = conn else { continue };
         let render = render.clone();
+        let ready = Arc::clone(&ready);
         tokio::spawn(async move {
             let svc = hyper::service::service_fn(move |req: hyper::Request<_>| {
-                let found = req.method() == Method::GET && req.uri().path() == PATH;
-                let render = render.clone();
+                let get = req.method() == Method::GET;
+                let (status, body) = match req.uri().path() {
+                    PATH if get => (StatusCode::OK, render()),
+                    LIVE if get => (StatusCode::OK, "live\n".to_owned()),
+                    READY if get && ready.load(Ordering::Acquire) => {
+                        (StatusCode::OK, "ready\n".to_owned())
+                    }
+                    READY if get => (StatusCode::SERVICE_UNAVAILABLE, "draining\n".to_owned()),
+                    _ => (StatusCode::NOT_FOUND, String::new()),
+                };
                 async move {
-                    let mut resp = if found {
-                        Response::new(Full::new(Bytes::from(render())))
-                    } else {
-                        let mut r = Response::new(Full::new(Bytes::new()));
-                        *r.status_mut() = StatusCode::NOT_FOUND;
-                        r
-                    };
+                    let mut resp = Response::new(Full::new(Bytes::from(body)));
+                    *resp.status_mut() = status;
                     resp.headers_mut().insert(
                         hyper::header::CONTENT_TYPE,
                         hyper::header::HeaderValue::from_static("text/plain; version=0.0.4"),
@@ -267,22 +278,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_side_port_answers_metrics_and_404s_the_rest() {
+    async fn p17_ac3_the_side_port_answers_metrics_live_and_ready_and_404s_the_rest() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let get = |path: &'static str| async move {
-            let (mut ours, theirs) = tokio::io::duplex(4096);
-            let conns = tokio_stream::iter([Err(io::Error::other("accept failed")), Ok(theirs)]);
-            tokio::spawn(serve_metrics(conns, || "tpx_x 1\n".to_owned()));
-            let req = format!("GET {path} HTTP/1.1\r\nhost: m\r\nconnection: close\r\n\r\n");
-            ours.write_all(req.as_bytes()).await.unwrap();
-            let mut reply = String::new();
-            ours.read_to_string(&mut reply).await.unwrap();
-            reply
+        let ready = Arc::new(AtomicBool::new(true));
+        let get = |path: &'static str| {
+            let ready = Arc::clone(&ready);
+            async move {
+                let (mut ours, theirs) = tokio::io::duplex(4096);
+                let conns =
+                    tokio_stream::iter([Err(io::Error::other("accept failed")), Ok(theirs)]);
+                tokio::spawn(serve_metrics(conns, || "tpx_x 1\n".to_owned(), ready));
+                let req = format!("GET {path} HTTP/1.1\r\nhost: m\r\nconnection: close\r\n\r\n");
+                ours.write_all(req.as_bytes()).await.unwrap();
+                let mut reply = String::new();
+                ours.read_to_string(&mut reply).await.unwrap();
+                reply
+            }
         };
         let reply = get(PATH).await;
         assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
         assert!(reply.contains("text/plain"), "{reply}");
         assert!(reply.ends_with("tpx_x 1\n"), "{reply}");
         assert!(get("/nope").await.starts_with("HTTP/1.1 404"));
+        assert!(get(LIVE).await.starts_with("HTTP/1.1 200"));
+        assert!(get(READY).await.starts_with("HTTP/1.1 200"));
+        ready.store(false, Ordering::Release);
+        assert!(
+            get(READY).await.starts_with("HTTP/1.1 503"),
+            "a draining service is not ready"
+        );
+        assert!(get(LIVE).await.starts_with("HTTP/1.1 200"));
     }
 }

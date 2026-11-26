@@ -17,6 +17,17 @@ Alert on a rising `tpx_cache_stale_hits` (the resolver is down and you are
 running on stale grants), on `tpx_local_replies_total{code="resolver_unavailable"}`,
 and on the bridge's `tpx_bridge_gap_total` ([capture.md](capture.md)).
 
+## Health checks
+
+| Piece | Probe | Fails when |
+|---|---|---|
+| Envoy | `GET :10000/healthz` on the client listener | Envoy is draining, or `POST :9901/healthcheck/fail` was sent. Envoy answers it before the brain, so it never reaches the resolver or turbopuffer |
+| ext_proc service | `GET :9902/live`, `GET :9902/ready` | `/ready` fails from SIGTERM on, while open streams finish; `/live` holds while the process serves |
+| Bridge | `GET :9092/live`, `GET :9092/ready` | Both fail once a pipeline task (join, builder or sender) has stopped, and the bridge then exits non-zero so its supervisor restarts it. `/ready` also fails while the spool is full and every captured write would be refused |
+
+Point a load balancer at Envoy's `/healthz`, and the orchestrator's
+liveness and readiness probes at the sidecars' `/live` and `/ready`.
+
 ## When things fail
 
 | Failure | What clients see |

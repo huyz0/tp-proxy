@@ -218,3 +218,17 @@ async fn p17_ac2_an_async_operation_is_polled_through_its_location() {
     assert_eq!(polled.status, 200, "{:?}", polled.body);
     assert_eq!(polled.body["status"], "finished");
 }
+
+/// P17-AC3: Envoy answers `/healthz` itself, before the brain: no resolve,
+/// nothing upstream, whatever the caller sends.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e isolation"]
+async fn p17_ac3_envoy_answers_healthz_before_the_brain() {
+    let s = up("w-hz", false).await;
+    for tenant in [None, Some("region-b-acme")] {
+        let r = s.call("GET", "/healthz", tenant, None).await;
+        assert_eq!(r.status, 200, "{tenant:?}");
+    }
+    assert_eq!(s.resolver_calls().await, 0);
+    assert!(s.recorded().await.is_empty());
+}

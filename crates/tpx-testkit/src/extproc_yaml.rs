@@ -141,8 +141,9 @@ static_resources:
 {routes}              - match: {{ prefix: / }}
                 direct_response: {{ status: 502, body: {{ inline_string: '{body}' }} }}
           http_filters:
-{filters}{router}",
+{health}{filters}{router}",
         listen = b.listen_port,
+        health = crate::module_yaml::health_check(),
         filters = extproc_filters(b.message_timeout_ms),
         router = router(),
     );

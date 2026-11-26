@@ -39,6 +39,13 @@ static_resources:
               - match: { prefix: / }
                 direct_response: { status: 502, body: { inline_string: '{"status":"error","error":"invalid_grant: the tenant resolver returned an unusable grant"}' } }
           http_filters:
+          - name: envoy.filters.http.health_check
+            typed_config:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.health_check.v3.HealthCheck
+              pass_through_mode: false
+              headers:
+              - name: ':path'
+                string_match: { exact: /healthz }
           - name: envoy.filters.http.ext_proc
             typed_config:
               '@type': type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor

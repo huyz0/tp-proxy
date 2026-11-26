@@ -23,7 +23,7 @@ struct Rig {
     addr: std::net::SocketAddr,
     stop: Option<oneshot::Sender<()>>,
     serve: tokio::task::JoinHandle<Drained>,
-    _bridge: Bridge,
+    bridge: Bridge,
     _dir: tempfile::TempDir,
 }
 
@@ -56,7 +56,7 @@ async fn rig(drain: Duration) -> Rig {
         addr,
         stop: Some(stop),
         serve,
-        _bridge: bridge,
+        bridge,
         _dir: dir,
     }
 }
@@ -176,4 +176,43 @@ fn the_spool_margin_covers_what_is_decided_but_not_yet_spooled() {
     let c = Config::default();
     let decided = (crate::pipeline::BATCH * 5 * c.inline_cap_bytes) as u64;
     assert_eq!(admitted_bytes(&c), c.max_pending_bytes as u64 + decided);
+}
+
+/// `/live` and `/ready` fail once a pipeline task has stopped, and
+/// `/ready` while the spool is full (P17, H9 of the review).
+#[tokio::test]
+async fn p17_ac3_ready_fails_on_a_stopped_pipeline_or_a_full_spool() {
+    let r = rig(Duration::from_secs(1)).await;
+    let admin = r.bridge.admin();
+    let status = |path| admin_reply(path, &admin).0;
+    assert_eq!(
+        (status("/live"), status("/ready")),
+        (StatusCode::OK, StatusCode::OK)
+    );
+    assert!(
+        admin_reply("/metrics", &admin)
+            .1
+            .contains("tpx_bridge_spooled_bytes")
+    );
+    assert_eq!(status("/nope"), StatusCode::NOT_FOUND);
+
+    admin.room.full();
+    assert_eq!(
+        status("/live"),
+        StatusCode::OK,
+        "a full spool is not a dead bridge"
+    );
+    assert_eq!(
+        admin_reply("/ready", &admin),
+        (StatusCode::SERVICE_UNAVAILABLE, "spool full\n".into())
+    );
+    admin.room.set(0);
+    assert_eq!(status("/ready"), StatusCode::OK);
+
+    r.bridge.tasks[2].abort();
+    tokio::time::timeout(Duration::from_secs(5), r.bridge.health.stopped())
+        .await
+        .unwrap();
+    assert_eq!(status("/live"), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status("/ready"), StatusCode::SERVICE_UNAVAILABLE);
 }

@@ -1,8 +1,10 @@
 //! `tpx-extproc`: the ext_proc backend. Serves Envoy's External Processing
-//! filter on a Unix socket, and its metrics on a side port, until SIGTERM
-//! or Ctrl-C.
+//! filter on a Unix socket, and its metrics, `/live` and `/ready` on a side
+//! port, until SIGTERM or Ctrl-C.
 
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// musl's own allocator, which the static binary would otherwise link,
 /// keeps memory a process has freed under churn: a 20-minute soak grew by
@@ -30,8 +32,19 @@ async fn run(args: Args) -> Result<(), String> {
         args.socket.display(),
         args.metrics_addr
     );
-    let side = tokio::spawn(serve_metrics(TcpListenerStream::new(side), render));
-    let served = serve(service, UnixListenerStream::new(uds), shutdown_signal()).await;
+    // Ready once the socket is bound, and not once a stop begins: the
+    // drain finishes the streams already open while a balancer moves on.
+    let ready = Arc::new(AtomicBool::new(true));
+    let side = tokio::spawn(serve_metrics(
+        TcpListenerStream::new(side),
+        render,
+        Arc::clone(&ready),
+    ));
+    let stopping = async move {
+        shutdown_signal().await;
+        ready.store(false, Ordering::Release);
+    };
+    let served = serve(service, UnixListenerStream::new(uds), stopping).await;
     side.abort();
     served.map_err(|e| format!("ext_proc server: {e}"))
 }

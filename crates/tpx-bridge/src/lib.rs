@@ -12,7 +12,7 @@
 //! - [`capture`]: capture streams, which the filter holds its client on
 //!   until [`acks`] says the record is spooled (ADR 0031).
 //! - [`mirror`]: the receiver; [`pipeline`] and [`server`]:
-//!   the tasks and listeners; [`config`] and [`metrics`].
+//!   the tasks and listeners; [`config`], [`metrics`] and [`health`].
 //!
 //! Every piece that keeps time takes a [`tpx_core::Clock`].
 
@@ -20,6 +20,7 @@ pub mod acks;
 pub mod capture;
 pub mod claim;
 pub mod config;
+pub mod health;
 pub mod join;
 pub mod kafka;
 pub mod metrics;

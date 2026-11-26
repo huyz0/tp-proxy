@@ -57,6 +57,20 @@ fn region_valid(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
+/// Envoy answers `GET /healthz` itself, before the brain (P17, H9 of the
+/// review): 200 while it serves, 503 once it drains or the admin API's
+/// `/healthcheck/fail` is posted. One exact `:path` match per request.
+pub(crate) fn health_check() -> &'static str {
+    "          - name: envoy.filters.http.health_check
+            typed_config:
+              '@type': type.googleapis.com/envoy.extensions.filters.http.health_check.v3.HealthCheck
+              pass_through_mode: false
+              headers:
+              - name: ':path'
+                string_match: { exact: /healthz }
+"
+}
+
 pub(crate) fn router() -> &'static str {
     "          - name: envoy.filters.http.router
             typed_config:
@@ -202,7 +216,7 @@ fn module_listener(
 {routes}              - match: {{ prefix: / }}
                 direct_response: {{ status: 502, body: {{ inline_string: '{body}' }} }}
           http_filters:
-          - name: envoy.filters.http.dynamic_modules
+{health}          - name: envoy.filters.http.dynamic_modules
             typed_config:
               '@type': type.googleapis.com/envoy.extensions.filters.http.dynamic_modules.v3.DynamicModuleFilter
               dynamic_module_config: {{ name: tpx_module }}
@@ -212,6 +226,7 @@ fn module_listener(
                 value: '{config}'
 {router}",
         log = if log { early_header_mutation() } else { "" },
+        health = health_check(),
         router = router(),
     )
 }

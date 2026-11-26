@@ -169,7 +169,6 @@ async fn p07_ac4_an_unknown_route_is_404_and_never_reaches_upstream() {
     for (m, p) in [
         ("GET", "/v2/namespaces/orders/export"),
         ("PUT", "/v2/namespaces/orders/query"),
-        ("GET", "/healthz"),
         // `POST /v2/namespaces/{ns}` is the write route since P08.
         ("PATCH", "/v2/namespaces/orders"),
     ] {
