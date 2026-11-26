@@ -1,6 +1,6 @@
 //! The keys and entries the cache's maps hold.
 
-use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use tpx_core::{Fingerprint, Grant, LogicalNamespace, LogicalNamespaceRef, TenantId, Timestamp};
@@ -33,55 +33,14 @@ impl CachedGrant {
     pub fn grant(&self) -> &Grant {
         &self.grant
     }
-}
 
-/// `(tenant, logical namespace)`, hashed once when made.
-#[derive(Debug)]
-pub(crate) struct GrantKey {
-    pub(crate) tenant: TenantId,
-    pub(crate) namespace: Option<LogicalNamespace>,
-    pub(crate) hash: u64,
-}
-
-impl GrantKey {
-    pub(crate) fn new(
-        hasher: &RandomState,
-        tenant: TenantId,
-        namespace: Option<LogicalNamespace>,
-    ) -> Self {
-        let hash = hasher.hash_one((
-            tenant.as_str(),
-            namespace.as_ref().map(LogicalNamespace::as_str),
-        ));
-        Self {
-            tenant,
-            namespace,
-            hash,
-        }
-    }
-
+    /// Whether this grant was answered for `namespace`: a guard against a
+    /// fingerprint collision serving another namespace's grant.
     pub(crate) fn is_for(&self, namespace: Option<LogicalNamespaceRef<'_>>) -> bool {
-        self.namespace.as_ref().map(LogicalNamespace::borrowed) == namespace
-    }
-}
-
-impl PartialEq for GrantKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.hash == other.hash && self.tenant == other.tenant && self.namespace == other.namespace
-    }
-}
-
-impl Eq for GrantKey {}
-
-impl Hash for GrantKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        state.write_u64(self.hash);
-    }
-}
-
-impl Prehashed for Arc<GrantKey> {
-    fn prehash(&self) -> u64 {
-        self.hash
+        self.logical_namespace
+            .as_ref()
+            .map(LogicalNamespace::borrowed)
+            == namespace
     }
 }
 
@@ -114,20 +73,21 @@ impl Prehashed for FpKey {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct GrantEntry {
-    pub(crate) cached: Arc<CachedGrant>,
-    pub(crate) fresh_until: Timestamp,
-}
-
-/// Where a fingerprint points, and its refresh state. A refresh
-/// revalidates one request's mapping and its grant together, so the ticket
-/// belongs to the fingerprint.
+/// One request's answer: the grant the resolver gave for exactly these key
+/// header values, namespace and route class (ADR 0033), and its refresh
+/// state. Every caller holds its own grant: two callers of one tenant are
+/// two entries, so one can never be served the other's credential or
+/// permissions.
 #[derive(Debug)]
 pub(crate) struct FpEntry {
-    pub(crate) key: Arc<GrantKey>,
+    pub(crate) cached: Arc<CachedGrant>,
+    /// The fingerprint's own fresh time, from `fingerprint_ttl`.
     pub(crate) fresh_until: Timestamp,
+    /// The grant's fresh time, from its `ttl`.
+    pub(crate) grant_fresh_until: Timestamp,
     /// A [`Refresh`] ticket is out for this entry.
+    ///
+    /// [`Refresh`]: crate::Refresh
     pub(crate) refreshing: bool,
     /// Tells this entry from a later one under the same fingerprint.
     pub(crate) generation: u64,

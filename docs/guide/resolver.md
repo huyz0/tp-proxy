@@ -19,7 +19,15 @@ request id for your logs. You answer with:
   example `authorization`, or `authorization` and `:authority` if the
   tenant depends on the host. The proxy hashes exactly these headers into a
   fingerprint and reuses your answer for any request with the same values,
-  so leaving one out lets two different callers share an answer.
+  namespace and route class, so leaving one out lets two different callers
+  share an answer. Two callers of one tenant may get different grants
+  (another key, other permissions): each keeps its own (ADR 0033).
+  The route classes are reads (query, explain, schema and metadata reads,
+  cache warming, operation polls, list), mutations (writes, copies,
+  deletes, schema updates, metadata patches, recall) and pass-through. An
+  answer is reused across the routes of its class, so to make a caller
+  read-only, refuse its mutations; to allow writes but not deletes, use
+  `permissions`. A refusal is remembered for 5 s for that route only.
 - `fingerprint_ttl_seconds`: how long that reuse is allowed. Keep it below
   the credential's expiry.
 - `grant`:

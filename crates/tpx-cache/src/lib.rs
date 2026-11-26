@@ -12,6 +12,8 @@ mod shard;
 mod stats;
 
 pub use cache::{Cache, CacheConfig, CachedGrant, Lookup, NEGATIVE_TTL};
-pub use fingerprint::{HeaderSource, KeySets, MAX_KEY_SETS, Remembered, fingerprint};
+pub use fingerprint::{
+    HeaderSource, KeySets, MAX_KEY_SETS, Remembered, RouteClass, fingerprint, refusal_fingerprint,
+};
 pub use refresh::Refresh;
 pub use stats::CacheStats;

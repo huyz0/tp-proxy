@@ -49,6 +49,7 @@ fn p07_ac8_a_hit_allocates_within_its_budget() {
         request_id: None,
     };
     cache.insert(
+        req.route,
         &req.headers,
         req.logical_namespace.clone(),
         prefix_plan(&req).outcome.unwrap(),

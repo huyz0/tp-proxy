@@ -26,7 +26,7 @@ async fn p06_ac4_a_stale_grant_is_served_and_exactly_one_refresh_starts() {
     clock.advance(FRESH);
     let mut tickets = Vec::new();
     for _ in 0..100 {
-        let Lookup::Stale { grant, refresh } = c.lookup(ns("orders"), &r.headers) else {
+        let Lookup::Stale { grant, refresh } = c.look(ns("orders"), &r.headers) else {
             panic!("a stale grant is served")
         };
         assert_eq!(grant.tenant().as_str(), "acme");
@@ -38,10 +38,7 @@ async fn p06_ac4_a_stale_grant_is_served_and_exactly_one_refresh_starts() {
     assert!(format!("{ticket:?}").starts_with("Refresh { fingerprint: Fingerprint("));
     c.refresh(&resolver, r.clone(), ticket).await;
     assert_eq!(resolver.calls(), 1);
-    assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
-        Lookup::Fresh(_)
-    ));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Fresh(_)));
 }
 
 #[tokio::test]
@@ -50,11 +47,11 @@ async fn a_dropped_ticket_lets_the_next_lookup_refresh() {
     let r = req("acme", Some("orders"));
     put(&c, &r, short);
     clock.advance(FRESH);
-    let Lookup::Stale { refresh, .. } = c.lookup(ns("orders"), &r.headers) else {
+    let Lookup::Stale { refresh, .. } = c.look(ns("orders"), &r.headers) else {
         panic!()
     };
     drop(refresh);
-    let Lookup::Stale { refresh, .. } = c.lookup(ns("orders"), &r.headers) else {
+    let Lookup::Stale { refresh, .. } = c.look(ns("orders"), &r.headers) else {
         panic!()
     };
     assert!(refresh.is_some(), "the right came back");
@@ -63,12 +60,12 @@ async fn a_dropped_ticket_lets_the_next_lookup_refresh() {
     let old = refresh.unwrap();
     put(&c, &r, short);
     clock.advance(FRESH);
-    let Lookup::Stale { refresh: new, .. } = c.lookup(ns("orders"), &r.headers) else {
+    let Lookup::Stale { refresh: new, .. } = c.look(ns("orders"), &r.headers) else {
         panic!()
     };
     assert!(new.is_some());
     drop(old);
-    let Lookup::Stale { refresh, .. } = c.lookup(ns("orders"), &r.headers) else {
+    let Lookup::Stale { refresh, .. } = c.look(ns("orders"), &r.headers) else {
         panic!()
     };
     assert!(refresh.is_none(), "the new ticket is still out");
@@ -84,7 +81,7 @@ async fn p06_ac5_an_outage_serves_stale_until_stale_until_then_unavailable() {
     resolver.set_down(true);
     clock.advance(FRESH);
     for _ in 0..3 {
-        let Lookup::Stale { grant, refresh } = c.lookup(ns("orders"), &r.headers) else {
+        let Lookup::Stale { grant, refresh } = c.look(ns("orders"), &r.headers) else {
             panic!("served stale while the resolver is down")
         };
         assert_eq!(grant.tenant().as_str(), "acme");
@@ -94,11 +91,11 @@ async fn p06_ac5_an_outage_serves_stale_until_stale_until_then_unavailable() {
     // stale_until is fresh_until plus the cap.
     clock.advance(Duration::from_mins(5).saturating_sub(Duration::from_nanos(1)));
     assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
+        c.look(ns("orders"), &r.headers),
         Lookup::Stale { .. }
     ));
     clock.advance(Duration::from_nanos(1));
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
     assert_eq!(
         c.resolve(&resolver, r.clone()).await.unwrap_err(),
         ResolveError::Unavailable(Unavailable::NotConnected)
@@ -106,7 +103,7 @@ async fn p06_ac5_an_outage_serves_stale_until_stale_until_then_unavailable() {
 }
 
 #[tokio::test]
-async fn a_refused_refresh_unmaps_the_request_but_keeps_the_grant() {
+async fn a_refused_refresh_drops_the_requests_own_grant() {
     let (c, clock) = cache(10_000);
     // The refuse- prefix refuses, so put a grant that a refresh will lose.
     let r = req("refuse-acme", Some("orders"));
@@ -114,18 +111,19 @@ async fn a_refused_refresh_unmaps_the_request_but_keeps_the_grant() {
     let answer = crate::cache::tests::answer(&ok);
     let mut a = answer;
     short(&mut a);
-    c.insert(&r.headers, r.logical_namespace.clone(), a);
+    c.insert(r.route, &r.headers, r.logical_namespace.clone(), a);
     clock.advance(FRESH);
-    let Lookup::Stale { refresh, .. } = c.lookup(ns("orders"), &r.headers) else {
+    let Lookup::Stale { refresh, .. } = c.look(ns("orders"), &r.headers) else {
         panic!()
     };
     c.refresh(&FakeResolver::new(), r.clone(), refresh.unwrap())
         .await;
     assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
+        c.look(ns("orders"), &r.headers),
         Lookup::Refused(tpx_core::Refusal::PermissionDenied)
     ));
-    assert_eq!(c.grants_len(), 1);
+    // The grant was this request's alone (ADR 0033), so it goes with it.
+    assert_eq!(c.grants_len(), 0);
 }
 
 #[test]
@@ -139,7 +137,7 @@ fn the_refresh_future_and_its_ticket_are_send() {
     let Lookup::Stale {
         refresh: Some(ticket),
         ..
-    } = c.lookup(None, &r.headers)
+    } = c.look(None, &r.headers)
     else {
         panic!()
     };
@@ -159,23 +157,20 @@ async fn a_miss_that_finds_the_resolver_down_serves_a_stale_fingerprint() {
     });
     clock.advance(FRESH);
     // The credential's time is up and the resolver is believed up: miss.
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
     let resolver = FakeResolver::new();
     resolver.set_down(true);
     let g = c.resolve(&resolver, r.clone()).await.unwrap();
     assert_eq!(g.tenant().as_str(), "acme", "served stale in the outage");
     assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
+        c.look(ns("orders"), &r.headers),
         Lookup::Stale { .. }
     ));
     // Back up: the next refresh answers and the entry is fresh again.
     resolver.set_down(false);
-    let Lookup::Stale { refresh, .. } = c.lookup(ns("orders"), &r.headers) else {
+    let Lookup::Stale { refresh, .. } = c.look(ns("orders"), &r.headers) else {
         panic!()
     };
     c.refresh(&resolver, r.clone(), refresh.unwrap()).await;
-    assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
-        Lookup::Fresh(_)
-    ));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Fresh(_)));
 }

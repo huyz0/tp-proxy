@@ -35,6 +35,26 @@ pub(crate) fn req(tenant: &str, ns: Option<&str>) -> ResolveRequest {
     }
 }
 
+/// The route a test request names: a query on a namespace, else `List`.
+pub(crate) fn rt(ns: Option<LogicalNamespaceRef<'_>>) -> Route {
+    if ns.is_some() {
+        Route::Query
+    } else {
+        Route::List
+    }
+}
+
+impl Cache {
+    /// [`Cache::lookup`] for the route [`rt`] picks.
+    pub(crate) fn look<H: HeaderSource + ?Sized>(
+        &self,
+        ns: Option<LogicalNamespaceRef<'_>>,
+        headers: &H,
+    ) -> Lookup {
+        self.lookup(rt(ns), ns, headers)
+    }
+}
+
 pub(crate) fn answer(r: &ResolveRequest) -> Resolved {
     prefix_plan(r).outcome.unwrap()
 }
@@ -56,7 +76,7 @@ pub(crate) fn cache(capacity: usize) -> (Cache, Arc<FakeClock>) {
 pub(crate) fn put(c: &Cache, r: &ResolveRequest, edit: impl FnOnce(&mut Resolved)) {
     let mut a = answer(r);
     edit(&mut a);
-    c.insert(&r.headers, r.logical_namespace.clone(), a);
+    c.insert(r.route, &r.headers, r.logical_namespace.clone(), a);
 }
 
 fn tenant_of(l: &Lookup) -> Option<&str> {
@@ -70,12 +90,12 @@ fn tenant_of(l: &Lookup) -> Option<&str> {
 fn an_empty_cache_misses_and_a_stored_answer_hits_for_any_unnamed_header() {
     let (c, _) = cache(10_000);
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("acme", "r1")),
+        c.look(ns("orders"), &hdrs("acme", "r1")),
         Lookup::Miss
     ));
     let r = req("acme", Some("orders"));
     put(&c, &r, |_| {});
-    let hit = c.lookup(ns("orders"), &hdrs("acme", "r2"));
+    let hit = c.look(ns("orders"), &hdrs("acme", "r2"));
     assert_eq!(tenant_of(&hit), Some("acme"));
     let Lookup::Fresh(g) = hit else {
         unreachable!()
@@ -87,21 +107,21 @@ fn an_empty_cache_misses_and_a_stored_answer_hits_for_any_unnamed_header() {
     );
     // Another tenant, another namespace and List all miss.
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("beta", "r1")),
+        c.look(ns("orders"), &hdrs("beta", "r1")),
         Lookup::Miss
     ));
     assert!(matches!(
-        c.lookup(ns("users"), &hdrs("acme", "r1")),
+        c.look(ns("users"), &hdrs("acme", "r1")),
         Lookup::Miss
     ));
-    assert!(matches!(c.lookup(None, &hdrs("acme", "r1")), Lookup::Miss));
+    assert!(matches!(c.look(None, &hdrs("acme", "r1")), Lookup::Miss));
 }
 
 #[test]
 fn list_grants_are_cached_apart_from_namespace_grants() {
     let (c, _) = cache(10_000);
     put(&c, &req("acme", None), |_| {});
-    let Lookup::Fresh(g) = c.lookup(None, &hdrs("acme", "r9")) else {
+    let Lookup::Fresh(g) = c.look(None, &hdrs("acme", "r9")) else {
         panic!("list grant not cached")
     };
     assert!(g.logical_namespace().is_none());
@@ -123,21 +143,21 @@ fn a_grant_is_fresh_for_its_ttl_then_stale_for_one_cap_then_gone() {
         a.fingerprint_ttl = Duration::from_mins(10); // capped to 5 min
     });
     clock.advance(Duration::from_secs(9));
-    assert_eq!(tenant_of(&c.lookup(ns("orders"), &r.headers)), Some("acme"));
+    assert_eq!(tenant_of(&c.look(ns("orders"), &r.headers)), Some("acme"));
     clock.advance(Duration::from_secs(1));
-    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    assert!(is_stale(&c.look(ns("orders"), &r.headers)));
     clock.advance(Duration::from_nanos(290 * 1_000_000_000 - 1));
-    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    assert!(is_stale(&c.look(ns("orders"), &r.headers)));
     // The fingerprint's 5 min are up: with the resolver answering it does
     // not serve stale.
     clock.advance(NS);
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
     // In an outage it does, until the grant's stale end: 10 s plus the cap.
     c.set_resolver_down(true);
     clock.advance(Duration::from_nanos(10 * 1_000_000_000 - 1));
-    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    assert!(is_stale(&c.look(ns("orders"), &r.headers)));
     clock.advance(NS);
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
@@ -149,16 +169,13 @@ fn ttls_are_capped() {
         a.fingerprint_ttl = Duration::from_hours(24);
     });
     clock.advance(Duration::from_nanos(300 * 1_000_000_000 - 1));
-    assert!(matches!(
-        c.lookup(ns("orders"), &r.headers),
-        Lookup::Fresh(_)
-    ));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Fresh(_)));
     clock.advance(NS);
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
     c.set_resolver_down(true);
-    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    assert!(is_stale(&c.look(ns("orders"), &r.headers)));
     clock.advance(Duration::from_mins(5));
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
@@ -167,14 +184,14 @@ fn a_fingerprint_past_its_ttl_serves_only_in_an_outage() {
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| a.fingerprint_ttl = Duration::from_secs(2));
     clock.advance(Duration::from_secs(2));
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
     c.set_resolver_down(true);
-    assert!(is_stale(&c.lookup(ns("orders"), &r.headers)));
+    assert!(is_stale(&c.look(ns("orders"), &r.headers)));
     c.set_resolver_down(false);
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
     c.set_resolver_down(true);
     clock.advance(Duration::from_mins(5));
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
@@ -183,10 +200,11 @@ fn zero_ttls_are_not_stored() {
     let r = req("acme", Some("orders"));
     put(&c, &r, |a| a.grant.ttl = Duration::ZERO);
     assert_eq!(c.grants_len(), 0);
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
+    // A grant is found only through its fingerprint (ADR 0033).
     put(&c, &r, |a| a.fingerprint_ttl = Duration::ZERO);
-    assert_eq!(c.grants_len(), 1);
-    assert!(matches!(c.lookup(ns("orders"), &r.headers), Lookup::Miss));
+    assert_eq!(c.grants_len(), 0);
+    assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
 }
 
 #[test]
@@ -197,16 +215,17 @@ fn a_new_key_header_set_is_tried_alongside_the_old_one() {
     let mut beta = answer(&req("beta", Some("orders")));
     beta.key_headers = tpx_core::KeyHeaders::new(["x-request-id"]).unwrap();
     c.insert(
+        Route::Query,
         &hdrs("ignored", "beta-key"),
         r.logical_namespace.clone(),
         beta,
     );
     assert_eq!(
-        tenant_of(&c.lookup(ns("orders"), &hdrs("acme", "x"))),
+        tenant_of(&c.look(ns("orders"), &hdrs("acme", "x"))),
         Some("acme")
     );
     assert_eq!(
-        tenant_of(&c.lookup(ns("orders"), &hdrs("nobody", "beta-key"))),
+        tenant_of(&c.look(ns("orders"), &hdrs("nobody", "beta-key"))),
         Some("beta")
     );
 }
@@ -222,7 +241,7 @@ fn past_the_set_bound_answers_are_returned_but_not_cached_under_the_set() {
     }
     let mut late = answer(&r);
     late.key_headers = tpx_core::KeyHeaders::new(["x-tenant"]).unwrap();
-    let g = c.insert(&r.headers, r.logical_namespace.clone(), late);
+    let g = c.insert(r.route, &r.headers, r.logical_namespace.clone(), late);
     assert_eq!(g.tenant().as_str(), "acme");
     // The ninth set was not remembered and no fingerprint was stored under
     // it: a request whose x-0..x-7 values match none of the stored ones
@@ -234,9 +253,9 @@ fn past_the_set_bound_answers_are_returned_but_not_cached_under_the_set() {
             value: SecretBytes::from(&b"v"[..]),
         });
     }
-    assert!(matches!(c.lookup(ns("orders"), &h), Lookup::Miss));
+    assert!(matches!(c.look(ns("orders"), &h), Lookup::Miss));
     assert!(matches!(
-        c.lookup(ns("orders"), &hdrs("acme", "r1")),
+        c.look(ns("orders"), &hdrs("acme", "r1")),
         Lookup::Fresh(_)
     ));
     assert_eq!(c.key_sets().sets().len(), crate::MAX_KEY_SETS);
@@ -254,7 +273,7 @@ fn p06_ac7_a_full_cache_evicts_and_stores_the_new_entry() {
         put(&c, &r, |_| {});
         clock.advance(Duration::from_millis(1));
         stored.push(name);
-        let newest = c.lookup(ns("orders"), &hdrs(stored.last().unwrap(), "r"));
+        let newest = c.look(ns("orders"), &hdrs(stored.last().unwrap(), "r"));
         assert!(
             matches!(newest, Lookup::Fresh(_)),
             "the new entry is stored"
@@ -264,7 +283,7 @@ fn p06_ac7_a_full_cache_evicts_and_stores_the_new_entry() {
     assert!(c.stats().evictions > 0);
     let misses = stored
         .iter()
-        .filter(|t| matches!(c.lookup(ns("orders"), &hdrs(t, "r")), Lookup::Miss))
+        .filter(|t| matches!(c.look(ns("orders"), &hdrs(t, "r")), Lookup::Miss))
         .count();
     assert!(misses > 0, "older entries were evicted");
 }

@@ -1,8 +1,10 @@
-//! The cache: fingerprint to tenant, and `(tenant, namespace)` to grant.
+//! The cache: a request's fingerprint to the grant the resolver gave it.
 //!
-//! A lookup digests the request once per known `key_headers` set, finds the
-//! grant key the fingerprint maps to, and returns the grant behind an `Arc`.
-//! Nothing on that path allocates or awaits.
+//! A lookup digests the request once per known `key_headers` set and
+//! returns the grant stored under that fingerprint, behind an `Arc`. Each
+//! fingerprint holds its own grant (ADR 0033): two callers of one tenant,
+//! or one caller's read and write, never share an answer. Nothing on that
+//! path allocates or awaits.
 
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,12 +12,14 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
 use tpx_core::{
-    Clock, Fingerprint, Header, LogicalNamespace, LogicalNamespaceRef, Refusal, Resolved,
+    Clock, Fingerprint, Header, LogicalNamespace, LogicalNamespaceRef, Refusal, Resolved, Route,
 };
 
-use crate::fingerprint::{HeaderSource, KeySets, Remembered, fingerprint};
+use crate::fingerprint::{
+    HeaderSource, KeySets, Remembered, RouteClass, fingerprint, refusal_fingerprint,
+};
 pub use crate::keys::CachedGrant;
-pub(crate) use crate::keys::{FpEntry, FpKey, GrantEntry, GrantKey};
+pub(crate) use crate::keys::{FpEntry, FpKey};
 use crate::refresh::Refresh;
 use crate::shard::{Prehashed, Sharded};
 use crate::stats::{CacheStats, Counters, bump};
@@ -27,8 +31,8 @@ pub const NEGATIVE_TTL: Duration = Duration::from_secs(5);
 /// Sizes and caps. The defaults suit one Envoy with many tenants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheConfig {
-    /// Entries per map (fingerprints, grants, refusals), split over 64
-    /// shards.
+    /// Entries per map (fingerprints with their grants, refusals), split
+    /// over 64 shards.
     pub capacity: usize,
     /// The most any TTL may be: a grant is fresh for `min(ttl, cap)` and a
     /// fingerprint for `min(fingerprint_ttl, cap)`; each is then stale for up
@@ -70,7 +74,6 @@ pub(crate) struct Inner {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) key_sets: RwLock<KeySets>,
     pub(crate) fingerprints: Sharded<FpKey, FpEntry>,
-    pub(crate) grants: Sharded<Arc<GrantKey>, GrantEntry>,
     pub(crate) negatives: Sharded<FpKey, Refusal>,
     pub(crate) counters: Counters,
     /// The last resolve or refresh could not reach the resolver.
@@ -86,7 +89,7 @@ impl std::fmt::Debug for Inner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Cache")
             .field("config", &self.config)
-            .field("grants", &self.grants.len())
+            .field("grants", &self.fingerprints.len())
             .finish_non_exhaustive()
     }
 }
@@ -107,7 +110,6 @@ impl Cache {
                 clock,
                 key_sets: RwLock::new(KeySets::default()),
                 fingerprints: Sharded::new(config.capacity),
-                grants: Sharded::new(config.capacity),
                 negatives: Sharded::new(config.capacity),
                 counters: Counters::default(),
                 resolver_down: AtomicBool::new(false),
@@ -136,13 +138,15 @@ impl Cache {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Look a request up. Allocates nothing and never waits on I/O.
+    /// Look a request for `route` up. Allocates nothing and never waits on
+    /// I/O.
     pub fn lookup<H: HeaderSource + ?Sized>(
         &self,
+        route: Route,
         namespace: Option<LogicalNamespaceRef<'_>>,
         headers: &H,
     ) -> Lookup {
-        let found = self.find(namespace, headers);
+        let found = self.find(route, namespace, headers);
         let c = &self.inner.counters;
         let counter = match &found {
             Lookup::Fresh(_) => &c.hits,
@@ -157,35 +161,31 @@ impl Cache {
     /// [`Cache::lookup`] without counting, for re-reads inside a resolve.
     pub(crate) fn find<H: HeaderSource + ?Sized>(
         &self,
+        route: Route,
         namespace: Option<LogicalNamespaceRef<'_>>,
         headers: &H,
     ) -> Lookup {
         let now = self.inner.clock.now();
+        let class = RouteClass::of(route);
         let sets = self.key_sets();
         for set in sets.sets() {
-            let fp = self.fp_key(fingerprint(namespace, set.names(), headers));
-            // Lock order is always fingerprint shard, then grant shard.
+            let fp = self.fp_key(fingerprint(class, namespace, set.names(), headers));
             let mut fps = self.inner.fingerprints.shard(fp.prehash());
             let Some(fslot) = fps.get(&fp, now) else {
                 continue;
             };
             let f = &mut fslot.value;
-            if !f.key.is_for(namespace) {
+            if !f.cached.is_for(namespace) {
                 continue;
             }
-            let mut grants = self.inner.grants.shard(f.key.hash);
-            let Some(gslot) = grants.get(&*f.key, now) else {
-                continue;
-            };
-            let g = &gslot.value;
             // A fingerprint stands for a client credential and is bounded by
             // its expiry, so past its TTL it is served only while the
             // resolver cannot answer (the spec says why).
             if now >= f.fresh_until && !self.inner.resolver_down.load(Ordering::Relaxed) {
                 continue;
             }
-            if now < f.fresh_until && now < g.fresh_until {
-                return Lookup::Fresh(Arc::clone(&g.cached));
+            if now < f.fresh_until && now < f.grant_fresh_until {
+                return Lookup::Fresh(Arc::clone(&f.cached));
             }
             let refresh = (!f.refreshing).then(|| {
                 f.refreshing = true;
@@ -196,14 +196,14 @@ impl Cache {
                 }
             });
             return Lookup::Stale {
-                grant: Arc::clone(&g.cached),
+                grant: Arc::clone(&f.cached),
                 refresh,
             };
         }
-        // Refusals are keyed by the union of every set (the spec says why);
-        // with no set known yet, none is cached.
+        // Refusals are keyed by the union of every set (the spec says why)
+        // and by the route; with no set known yet, none is cached.
         if !sets.union().is_empty() {
-            let fp = self.fp_key(fingerprint(namespace, sets.union(), headers));
+            let fp = self.fp_key(refusal_fingerprint(route, namespace, sets.union(), headers));
             if let Some(slot) = self.inner.negatives.shard(fp.prehash()).get(&fp, now) {
                 return Lookup::Refused(slot.value);
             }
@@ -216,11 +216,12 @@ impl Cache {
     #[allow(clippy::must_use_candidate)] // filling a cache is reason enough to call it
     pub fn insert(
         &self,
+        route: Route,
         headers: &[Header],
         namespace: Option<LogicalNamespace>,
         resolved: Resolved,
     ) -> Arc<CachedGrant> {
-        self.insert_since(self.epoch(), headers, namespace, resolved)
+        self.insert_since(self.epoch(), route, headers, namespace, resolved)
     }
 
     /// The invalidation epoch; a resolve captures it before asking.
@@ -236,10 +237,12 @@ impl Cache {
 
     /// [`Cache::insert`] for an answer asked for at `epoch`. If an
     /// invalidation ran since, the answer may predate it: it is returned
-    /// to its caller but not stored.
+    /// to its caller but not stored, and one that runs while it is being
+    /// stored takes it out again.
     pub(crate) fn insert_since(
         &self,
         epoch: u64,
+        route: Route,
         headers: &[Header],
         namespace: Option<LogicalNamespace>,
         resolved: Resolved,
@@ -248,32 +251,14 @@ impl Cache {
         let cap = self.inner.config.ttl_cap;
         let grant_ttl = resolved.grant.ttl.min(cap);
         let fp_ttl = resolved.fingerprint_ttl.min(cap);
-        let key = Arc::new(GrantKey::new(
-            &self.inner.hasher,
-            resolved.tenant.clone(),
-            namespace.clone(),
-        ));
         let cached = Arc::new(CachedGrant {
             tenant: resolved.tenant,
             logical_namespace: namespace,
             grant: resolved.grant,
         });
-        if grant_ttl.is_zero() || self.epoch() != epoch {
-            return cached;
-        }
-        let fresh_until = now.saturating_add(grant_ttl);
-        let entry = GrantEntry {
-            cached: Arc::clone(&cached),
-            fresh_until,
-        };
-        let evicted = self.inner.grants.shard(key.hash).insert(
-            Arc::clone(&key),
-            entry,
-            fresh_until.saturating_add(cap),
-            now,
-        );
-        if fp_ttl.is_zero() {
-            self.count_evictions(evicted);
+        // A grant is found only through its fingerprint, so with either TTL
+        // zero there is nothing to keep.
+        if grant_ttl.is_zero() || fp_ttl.is_zero() || self.epoch() != epoch {
             return cached;
         }
         let remembered = self
@@ -282,25 +267,42 @@ impl Cache {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .remember(&resolved.key_headers);
-        let mut evicted_fp = 0;
-        if remembered != Remembered::Full {
-            let ns = cached.logical_namespace().map(LogicalNamespace::borrowed);
-            let fp = self.fp_key(fingerprint(ns, resolved.key_headers.names(), headers));
-            let fresh_until = now.saturating_add(fp_ttl);
-            let entry = FpEntry {
-                key,
-                fresh_until,
-                refreshing: false,
-                generation: self.inner.generations.fetch_add(1, Ordering::Relaxed),
-            };
-            evicted_fp = self.inner.fingerprints.shard(fp.prehash()).insert(
-                fp,
-                entry,
-                fresh_until.saturating_add(cap),
-                now,
-            );
+        if remembered == Remembered::Full {
+            return cached;
         }
-        self.count_evictions(evicted + evicted_fp);
+        let ns = cached.logical_namespace().map(LogicalNamespace::borrowed);
+        let fp = self.fp_key(fingerprint(
+            RouteClass::of(route),
+            ns,
+            resolved.key_headers.names(),
+            headers,
+        ));
+        let fresh_until = now.saturating_add(fp_ttl);
+        let grant_fresh_until = now.saturating_add(grant_ttl);
+        let generation = self.inner.generations.fetch_add(1, Ordering::Relaxed);
+        let entry = FpEntry {
+            cached: Arc::clone(&cached),
+            fresh_until,
+            grant_fresh_until,
+            refreshing: false,
+            generation,
+        };
+        // Each is then stale for up to one more cap; past the first end of
+        // the two the entry is gone.
+        let dead_at = fresh_until.min(grant_fresh_until).saturating_add(cap);
+        let mut shard = self.inner.fingerprints.shard(fp.prehash());
+        let evicted = shard.insert(fp, entry, dead_at, now);
+        // An invalidation that bumped the epoch after the check above may
+        // have swept before this entry landed: take it out again.
+        if self.epoch() != epoch
+            && shard
+                .peek_mut(&fp)
+                .is_some_and(|s| s.value.generation == generation)
+        {
+            shard.remove(&fp);
+        }
+        drop(shard);
+        self.count_evictions(evicted);
         cached
     }
 
@@ -314,13 +316,17 @@ impl Cache {
         self.inner.counters.snapshot()
     }
 
-    /// Entries in the grant map, live or not yet swept.
+    /// Grants held (one per fingerprint), live or not yet swept.
     #[must_use]
     pub fn grants_len(&self) -> usize {
-        self.inner.grants.len()
+        self.inner.fingerprints.len()
     }
 }
 
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "caller_tests.rs"]
+mod caller_tests;

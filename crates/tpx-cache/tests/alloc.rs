@@ -40,9 +40,17 @@ fn p06_ac8_a_hit_allocates_nothing() {
     let mut answer = prefix_plan(&req).outcome.unwrap();
     // The grant goes stale at 60 s while the fingerprint stays good.
     answer.fingerprint_ttl = Duration::from_mins(5);
-    cache.insert(&req.headers, req.logical_namespace.clone(), answer);
+    cache.insert(
+        req.route,
+        &req.headers,
+        req.logical_namespace.clone(),
+        answer,
+    );
     let ns = Some(LogicalNamespaceRef::parse("orders").unwrap());
-    assert!(matches!(cache.lookup(ns, &headers), Lookup::Fresh(_)));
+    assert!(matches!(
+        cache.lookup(Route::Query, ns, &headers),
+        Lookup::Fresh(_)
+    ));
 
     // Positive control: the counter sees an allocation.
     let control = Region::new(GLOBAL);
@@ -50,14 +58,14 @@ fn p06_ac8_a_hit_allocates_nothing() {
     assert!(control.change().allocations >= 1);
 
     let fresh = quietest(|| {
-        let hit = cache.lookup(ns, headers.as_slice());
+        let hit = cache.lookup(Route::Query, ns, headers.as_slice());
         assert!(matches!(hit, Lookup::Fresh(_)));
     });
     assert_eq!(fresh, 0, "allocations in 1,000 fresh hits");
 
     clock.advance(Duration::from_mins(1));
     let stale = quietest(|| {
-        let hit = cache.lookup(ns, headers.as_slice());
+        let hit = cache.lookup(Route::Query, ns, headers.as_slice());
         assert!(matches!(hit, Lookup::Stale { .. }));
     });
     assert_eq!(stale, 0, "allocations in 1,000 stale hits");

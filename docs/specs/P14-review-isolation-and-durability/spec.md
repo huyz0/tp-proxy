@@ -67,3 +67,15 @@ existing ADRs.
 
 Each criterion is declared, in the bold form `cargo xtask trace` reads,
 in the commit that adds its test.
+
+- **P14-AC1** Given a resolver that gives two callers of one tenant
+  different grants for one namespace, when they alternate, then each
+  request goes upstream with its own caller's key and permissions.
+- **P14-AC2** Given a caller whose read was answered and cached, when it
+  sends a mutation, then the resolver is asked again and its refusal
+  stands; within one route class the cached answer still serves.
+- **P14-AC3** Given a refusal of one route, when the same caller sends
+  another route of that namespace, then it is not refused from the cache.
+- **P14-AC4** Given grants of several callers for one namespace, when it
+  is invalidated, then every one is dropped, and an answer asked for
+  before the invalidation is not stored.

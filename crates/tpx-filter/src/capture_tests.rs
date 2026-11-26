@@ -39,7 +39,9 @@ pub(super) fn write(tenant: &str, len: usize) -> FakeActions {
     )
 }
 
-/// Warm the cache for `tenant` with a query, which captures nothing.
+/// Warm the cache for `tenant` with a query, which captures nothing, and
+/// with the resolver's answer for its mutations, which a read's answer does
+/// not serve (ADR 0033), stored directly so that warming captures nothing.
 pub(super) async fn warm(rig: &Rig<FakeResolver>, tenant: &str) {
     let mut a = FakeActions::request(
         "POST",
@@ -48,6 +50,19 @@ pub(super) async fn warm(rig: &Rig<FakeResolver>, tenant: &str) {
     );
     send(rig, &mut a).await;
     assert!(a.capture.started.is_empty());
+    let req = tpx_core::ResolveRequest {
+        headers: vec![tpx_core::Header {
+            name: "x-tenant".into(),
+            value: tpx_core::SecretBytes::from(tenant.as_bytes()),
+        }],
+        logical_namespace: Some(tpx_core::LogicalNamespace::parse("orders").unwrap()),
+        route: tpx_core::Route::Write,
+        request_id: None,
+    };
+    let answer = tpx_testkit::resolver::prefix_plan(&req).outcome.unwrap();
+    rig.brain
+        .cache
+        .insert(req.route, &req.headers, req.logical_namespace, answer);
 }
 
 pub(super) fn captures(a: &FakeActions) -> Vec<CaptureMetric> {

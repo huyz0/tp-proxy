@@ -66,13 +66,10 @@ async fn p08_ac5_a_copy_source_maps_to_the_tenants_namespace_at_every_split() {
         assert_eq!(a.continued, 1, "cut {cut}");
         assert!(matches!(a.metrics.last(), Some(Metric::ResolverLatency(_))));
     }
-    // Cached now: the same source maps on the worker.
+    // Cached now: the same source maps on the worker. A source is
+    // resolved for the write's route class (ADR 0033), so a write warms it.
     let rig = rig();
-    send(
-        &rig,
-        &mut write("nokms-acme", "/v2/namespaces/orders/query"),
-    )
-    .await;
+    send(&rig, &mut write("nokms-acme", "/v2/namespaces/orders")).await;
     let (mut f, mut a) = routed(&rig, "nokms-acme", "/v2/namespaces/dst").await;
     assert_eq!(play(&rig, &mut f, &mut a, &[body]).await, 0);
     assert_eq!(String::from_utf8_lossy(&a.forwarded), want);

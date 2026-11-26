@@ -1,6 +1,6 @@
 //! Singleflight (ADR 0006): one resolve per key, however many misses wait.
 //!
-//! The key is the namespace plus the values of every name in every
+//! The key is the route class, the namespace plus the values of every name in every
 //! `key_headers` set seen so far (the union), since a miss does not yet know
 //! which set its answer will name. Before the first answer the union is empty
 //! and the key is the namespace alone, which is what collapses a cold storm.
@@ -23,7 +23,7 @@ use tpx_core::{
 };
 
 use crate::cache::{Cache, CachedGrant, Lookup};
-use crate::fingerprint::fingerprint;
+use crate::fingerprint::{RouteClass, fingerprint};
 use crate::stats::bump;
 
 /// What a finished flight tells its followers.
@@ -124,7 +124,10 @@ impl Cache {
             let (key, keyed) = {
                 let sets = self.key_sets();
                 let union = sets.union();
-                (fingerprint(ns, union, &req.headers), !union.is_empty())
+                (
+                    fingerprint(RouteClass::of(req.route), ns, union, &req.headers),
+                    !union.is_empty(),
+                )
             };
             match claim(&self.inner.flights, key) {
                 Claim::Leader(leader) => {
@@ -162,7 +165,7 @@ impl Cache {
             .logical_namespace
             .as_ref()
             .map(LogicalNamespace::borrowed);
-        match self.find(ns, &req.headers) {
+        match self.find(req.route, ns, &req.headers) {
             Lookup::Fresh(g) | Lookup::Stale { grant: g, .. } => Some(Ok(g)),
             Lookup::Refused(r) => Some(Err(ResolveError::Refused(r))),
             Lookup::Miss => None,
@@ -201,8 +204,13 @@ impl Cache {
         match outcome {
             Ok(resolved) => {
                 self.set_resolver_down(false);
-                let g =
-                    self.insert_since(epoch, &req.headers, req.logical_namespace.clone(), resolved);
+                let g = self.insert_since(
+                    epoch,
+                    req.route,
+                    &req.headers,
+                    req.logical_namespace.clone(),
+                    resolved,
+                );
                 (Ok(g), Flight::Done)
             }
             Err(e @ ResolveError::Unavailable(_)) => {
@@ -216,7 +224,7 @@ impl Cache {
             }
             Err(ResolveError::Refused(r)) => {
                 self.set_resolver_down(false);
-                self.refuse(ns, &req.headers, r);
+                self.refuse(req.route, ns, &req.headers, r);
                 (Err(ResolveError::Refused(r)), Flight::Done)
             }
             Err(e) => (Err(e), Flight::Done),

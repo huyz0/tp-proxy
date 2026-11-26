@@ -1,6 +1,6 @@
 # 0006. The cache uses singleflight, stale-while-revalidate, bounded TTLs, eviction and optional push invalidation
 
-Status: Accepted
+Status: Accepted; refusals per route and invalidation of every caller's grant are amended by [ADR 0033](0033-cached-grants-are-per-caller-and-route-class.md)
 Date: 2026-11-24
 Plan decision: D6 in [00-requirements.md](../plan/00-requirements.md)
 

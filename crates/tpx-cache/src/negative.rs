@@ -2,21 +2,22 @@
 
 use std::sync::atomic::Ordering;
 
-use tpx_core::{Header, LogicalNamespace, LogicalNamespaceRef, Refusal, TenantId};
+use tpx_core::{Header, LogicalNamespace, LogicalNamespaceRef, Refusal, Route, TenantId};
 
-use crate::cache::{Cache, GrantKey, NEGATIVE_TTL};
-use crate::fingerprint::{HeaderSource, fingerprint};
+use crate::cache::{Cache, NEGATIVE_TTL};
+use crate::fingerprint::{HeaderSource, refusal_fingerprint};
 use crate::shard::Prehashed;
 
 impl Cache {
-    /// Remember a refusal of `headers` for [`NEGATIVE_TTL`], under the union
-    /// key, if it is safe to: only when some set is known and the request
+    /// Remember a refusal of `headers` on `route` for [`NEGATIVE_TTL`], under
+    /// the union key and that route alone (ADR 0033), if it is safe to: only when some set is known and the request
     /// carries every name in the union. A request missing one of them may be
     /// using a scheme whose set the cache has not seen, and its refusal
     /// would then hold for every other client of that scheme (the spec
     /// says more).
     pub(crate) fn refuse(
         &self,
+        route: Route,
         namespace: Option<LogicalNamespaceRef<'_>>,
         headers: &[Header],
         refusal: Refusal,
@@ -32,7 +33,7 @@ impl Cache {
             if union.is_empty() || !union.iter().all(|n| present(n)) {
                 return;
             }
-            self.fp_key(fingerprint(namespace, union, headers))
+            self.fp_key(refusal_fingerprint(route, namespace, union, headers))
         };
         let now = self.inner.clock.now();
         let evicted = self.inner.negatives.shard(fp.prehash()).insert(
@@ -46,22 +47,20 @@ impl Cache {
 
     /// Drop cached grants for push invalidation (`WatchInvalidations`): one
     /// namespace's, or with `None` every grant the tenant holds, its `List`
-    /// grant included. Fingerprints pointing at a dropped grant then miss.
-    /// Returns how many grants were dropped.
+    /// grant included. Every caller's grant for it goes, so each misses and
+    /// asks again. Returns how many grants were dropped.
     #[must_use]
     pub fn invalidate(&self, tenant: &TenantId, namespace: Option<&LogicalNamespace>) -> usize {
         // First, so a resolve in flight cannot store an answer from before.
         self.inner.epoch.fetch_add(1, Ordering::SeqCst);
-        if let Some(ns) = namespace {
-            let key = GrantKey::new(&self.inner.hasher, tenant.clone(), Some(ns.clone()));
-            return usize::from(self.inner.grants.shard(key.hash).remove(&key).is_some());
-        }
         let mut dropped = 0;
-        self.inner.grants.each(|shard| {
-            shard.retain(|k, _| {
-                let keep = k.tenant != *tenant;
-                dropped += usize::from(!keep);
-                keep
+        self.inner.fingerprints.each(|shard| {
+            shard.retain(|_, e| {
+                let g = &e.cached;
+                let hit = g.tenant == *tenant
+                    && namespace.is_none_or(|ns| g.logical_namespace.as_ref() == Some(ns));
+                dropped += usize::from(hit);
+                !hit
             });
         });
         dropped
