@@ -132,6 +132,25 @@ pub enum Metric {
     BodyRefused(ErrorCode),
     /// A captured request's dealings with the bridge (ADR 0031).
     Capture(CaptureMetric),
+    /// How a resolve this request waited on ended (M13 of the review):
+    /// `ok`, or [`tpx_core::ResolveError::outcome`].
+    ResolverOutcome(&'static str),
+    /// A grant this proxy could not serve, by reason (M13): `no_credential`
+    /// (a `secret_ref` the config does not hold, or an empty key) or
+    /// `unroutable` (no physical namespace for the route).
+    GrantError(&'static str),
+}
+
+/// The [`Metric::ResolverOutcome`] label of a resolve's answer; a resolve
+/// whose sender went away without answering is `cancelled`.
+pub(crate) fn resolve_outcome<T, E>(
+    got: &Result<Result<T, tpx_core::ResolveError>, E>,
+) -> &'static str {
+    match got {
+        Ok(Ok(_)) => "ok",
+        Ok(Err(e)) => e.outcome(),
+        Err(_) => "cancelled",
+    }
 }
 
 /// What [`Metric::Capture`] counts.

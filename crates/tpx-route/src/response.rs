@@ -54,9 +54,14 @@ pub fn map_list_response(body: &[u8], prefix: &ListPrefix) -> Result<Vec<u8>, Ma
     serde_json::to_vec(&doc).map_err(|_| MapError::InvalidBody)
 }
 
-/// Keys whose string values name a namespace.
-fn names_a_namespace(key: &str) -> bool {
-    key == "id" || key == "namespace" || key.ends_with("_namespace")
+/// Keys whose string values name a namespace: `parent` only inside
+/// `branching`, where turbopuffer names the namespace this one was
+/// branched from (M9 of the review).
+fn names_a_namespace(key: &str, in_branching: bool) -> bool {
+    key == "id"
+        || key == "namespace"
+        || key.ends_with("_namespace")
+        || (in_branching && key == "parent")
 }
 
 struct Names<'a> {
@@ -76,25 +81,25 @@ impl Names<'_> {
     }
 
     /// Rewrite namespace-valued strings anywhere in `v`; true if any changed.
-    fn walk(&self, v: &mut Value) -> bool {
+    fn walk(&self, v: &mut Value, in_branching: bool) -> bool {
         let mut changed = false;
         match v {
             Value::Object(o) => {
                 for (k, child) in o.iter_mut() {
                     if let Value::String(s) = child
-                        && names_a_namespace(k)
+                        && names_a_namespace(k, in_branching)
                         && let Some(mapped) = self.map(s)
                     {
                         *s = mapped;
                         changed = true;
                     } else {
-                        changed |= self.walk(child);
+                        changed |= self.walk(child, k == "branching");
                     }
                 }
             }
             Value::Array(a) => {
                 for child in a {
-                    changed |= self.walk(child);
+                    changed |= self.walk(child, false);
                 }
             }
             _ => {}
@@ -131,7 +136,7 @@ pub fn map_metadata_response<'b>(
         logical: logical.as_str(),
         prefix: prefix.map(ListPrefix::as_str),
     };
-    if !names.walk(&mut doc) {
+    if !names.walk(&mut doc, false) {
         return Ok(Cow::Borrowed(body));
     }
     serde_json::to_vec(&doc)
@@ -242,6 +247,21 @@ mod tests {
         let v: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(v["branching"]["source_namespace"], "t_acme__base");
         assert_eq!(v["id"], "orders");
+    }
+
+    /// P18-AC1: a branched namespace's `branching.parent` is the client's
+    /// name for it; a `parent` anywhere else is not a namespace.
+    #[test]
+    fn p18_ac1_branching_parent_maps_back_to_logical() {
+        let body = json!({
+            "branching": {"parent": "t_acme__base"},
+            "parent": "t_acme__base",
+        })
+        .to_string();
+        let out = meta(body.as_bytes(), Some(&prefix())).unwrap();
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["branching"]["parent"], "base");
+        assert_eq!(v["parent"], "t_acme__base");
     }
 
     #[test]

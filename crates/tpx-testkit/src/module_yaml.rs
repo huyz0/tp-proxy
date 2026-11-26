@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 pub use crate::module_capture::{BRIDGE_CLUSTER, Capture};
 use crate::module_capture::{bridge_cluster, capturing_config, early_header_mutation};
 use crate::services::ENVOY_ADMIN_PORT;
+pub(crate) use crate::yaml_limits::{UPSTREAM_TIMEOUT_SECS, admin_on_localhost, idle_timeout};
 
 /// One region's turbopuffer cluster, `tpuf_<name>`, chosen when the grant's
 /// region is `name` (ADR 0017).
@@ -164,15 +165,16 @@ pub(crate) fn plain_listener(port: u16) -> String {
         typed_config:
           '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: plain
-          route_config:
+{idle}          route_config:
             virtual_hosts:
             - name: all
               domains: ['*']
               routes:
               - match: {{ prefix: / }}
-                route: {{ cluster: plain, timeout: 0s }}
+                route: {{ cluster: plain, timeout: {UPSTREAM_TIMEOUT_SECS}s }}
           http_filters:
 {router}",
+        idle = idle_timeout(),
         router = router(),
     )
 }
@@ -208,7 +210,7 @@ fn module_listener(
         typed_config:
           '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: {name}
-{log}          route_config:
+{idle}{log}          route_config:
             virtual_hosts:
             - name: tpuf
               domains: ['*']
@@ -225,6 +227,7 @@ fn module_listener(
                 '@type': type.googleapis.com/google.protobuf.StringValue
                 value: '{config}'
 {router}",
+        idle = idle_timeout(),
         log = if log { early_header_mutation() } else { "" },
         health = health_check(),
         router = router(),
@@ -250,7 +253,7 @@ pub(crate) fn region_routes(regions: &[RegionCluster<'_>]) -> Result<(String, St
         let _ = write!(
             routes,
             "              - match: {{ prefix: /, headers: [{{ name: x-tpx-cluster, string_match: {{ exact: {n} }} }}] }}
-                route: {{ cluster: tpuf_{n}, timeout: 0s }}
+                route: {{ cluster: tpuf_{n}, timeout: {UPSTREAM_TIMEOUT_SECS}s }}
 "
         );
         clusters.push_str(&cluster(
@@ -372,6 +375,7 @@ pub fn deploy_bootstrap() -> Result<String, String> {
         filter_config: DEPLOY_FILTER_CONFIG,
         capture: Some(DEPLOY_CAPTURE),
     })
+    .map(|y| admin_on_localhost(&y))
 }
 
 #[cfg(test)]

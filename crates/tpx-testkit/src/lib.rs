@@ -29,6 +29,7 @@ pub mod resolver;
 pub mod scan;
 pub mod services;
 mod wait;
+mod yaml_limits;
 
 pub use client::{Reply, Request, TpufClient, Transport};
 pub use containers::{Network, Running, create, network_name, start};

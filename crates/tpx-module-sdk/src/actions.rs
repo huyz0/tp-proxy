@@ -116,9 +116,13 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
     }
 
     fn send_local_reply(&mut self, reply: LocalReply) {
+        let mut headers = vec![("content-type", reply.content_type.as_bytes())];
+        if let Some(r) = reply.retry_after {
+            headers.push(("retry-after", r.as_bytes()));
+        }
         self.envoy.send_response(
             u32::from(reply.status),
-            vec![("content-type", reply.content_type.as_bytes())],
+            headers,
             Some(reply.body.as_bytes()),
             Some("tpx_local_reply"),
         );

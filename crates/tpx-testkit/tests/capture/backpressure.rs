@@ -49,6 +49,7 @@ async fn p13_ac3_a_stopped_bridge_refuses_writes_before_turbopuffer() {
     let waited = t.elapsed();
     assert_eq!(r.status, 503, "{:?}", r.body);
     assert_eq!(code(&r.body), "capture_unavailable");
+    assert_eq!(r.headers["retry-after"], "1");
     assert!(
         waited >= Duration::from_millis(4_500) && waited < Duration::from_secs(8),
         "waited {waited:?}"

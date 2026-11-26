@@ -39,6 +39,7 @@ pub fn deploy_one_region_bootstrap() -> Result<String, String> {
         filter_config: DEPLOY_FILTER_CONFIG,
         capture: None,
     })
+    .map(|y| crate::module_yaml::admin_on_localhost(&y))
 }
 
 #[cfg(test)]

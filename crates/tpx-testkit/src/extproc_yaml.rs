@@ -146,7 +146,7 @@ fn extproc_listener(l: &Listener<'_>, message_timeout_ms: u64) -> String {
         typed_config:
           '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: {name}
-{log}          route_config:
+{idle}{log}          route_config:
             virtual_hosts:
             - name: tpuf
               domains: ['*']
@@ -155,6 +155,7 @@ fn extproc_listener(l: &Listener<'_>, message_timeout_ms: u64) -> String {
                 direct_response: {{ status: 502, body: {{ inline_string: '{body}' }} }}
           http_filters:
 {health}{filters}{router}",
+        idle = crate::module_yaml::idle_timeout(),
         log = if capture {
             crate::module_capture::early_header_mutation()
         } else {
@@ -265,6 +266,7 @@ pub fn deploy_extproc_bootstrap() -> Result<String, String> {
         compare: None,
         capture: false,
     })
+    .map(|y| crate::module_yaml::admin_on_localhost(&y))
 }
 
 #[cfg(test)]

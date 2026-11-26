@@ -17,6 +17,10 @@ pub const REQUESTS: &str = "tpx_requests_total";
 pub const LOCAL_REPLIES: &str = "tpx_local_replies_total";
 /// Captured requests' dealings with the bridge, by event (ADR 0031).
 pub const CAPTURE: &str = "tpx_capture_total";
+/// Resolves waited on, by outcome: `ok` or the gRPC code (M13).
+pub const RESOLVER_OUTCOMES: &str = "tpx_resolver_outcomes_total";
+/// Grants the proxy could not serve, by reason (M13).
+pub const GRANT_ERRORS: &str = "tpx_grant_errors_total";
 /// Time a stream waited on a resolve, in microseconds.
 pub const RESOLVER_LATENCY: &str = "tpx_resolver_latency_us";
 /// The cache counters, as gauges set from `CacheStats` at most once a second.
@@ -36,6 +40,8 @@ pub(crate) struct Metrics {
     requests: EnvoyCounterVecId,
     local_replies: EnvoyCounterVecId,
     capture: EnvoyCounterVecId,
+    resolver_outcomes: EnvoyCounterVecId,
+    grant_errors: EnvoyCounterVecId,
     resolver_latency: EnvoyHistogramId,
     cache: [EnvoyGaugeId; 7],
     /// When the cache gauges were last set, in `Clock::now` nanoseconds.
@@ -52,6 +58,10 @@ impl Metrics {
             requests: c.define_counter_vec(REQUESTS, &["route", "outcome"]).ok()?,
             local_replies: c.define_counter_vec(LOCAL_REPLIES, &["code"]).ok()?,
             capture: c.define_counter_vec(CAPTURE, &["event"]).ok()?,
+            resolver_outcomes: c
+                .define_counter_vec(RESOLVER_OUTCOMES, &["outcome"])
+                .ok()?,
+            grant_errors: c.define_counter_vec(GRANT_ERRORS, &["reason"]).ok()?,
             resolver_latency: c.define_histogram(RESOLVER_LATENCY).ok()?,
             cache: gauges.try_into().ok()?,
             exported_at: AtomicU64::new(0),
@@ -83,6 +93,12 @@ impl Metrics {
             Metric::ResolverLatency(d) => {
                 let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
                 let _ = envoy.record_histogram_value(self.resolver_latency, us);
+            }
+            Metric::ResolverOutcome(o) => {
+                let _ = envoy.increment_counter_vec(self.resolver_outcomes, &[o], 1);
+            }
+            Metric::GrantError(r) => {
+                let _ = envoy.increment_counter_vec(self.grant_errors, &[r], 1);
             }
         }
     }

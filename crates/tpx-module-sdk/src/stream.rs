@@ -9,13 +9,15 @@
 //! `filter.cc`), so a stale handle is harmless. The filter passes only
 //! handles `start_http_stream` returned, and forgets each once it ends.
 //!
-//! The hazard that is not the handle's: Envoy runs a stream's reset
-//! callback inline, inside `reset_http_stream`, and inside
-//! `start_http_stream` when the stream fails as it starts
-//! (`AsyncStreamImpl::reset` calls `onReset` synchronously). The SDK then
-//! calls the filter again while the call that reset it still holds it.
-//! [`swallow_reset`] makes that inner call return before it touches the
-//! filter, and turns a start that failed inline into a refusal.
+//! The hazard that is not the handle's: Envoy runs a stream's callbacks
+//! inline. `reset_http_stream` runs its reset callback; a stream that ends
+//! as `start_http_stream` starts it runs its reset, or its headers, data
+//! and complete when the router answers locally (no healthy host, a
+//! circuit breaker: `AsyncStreamImpl::sendHeaders` runs the router
+//! synchronously, M17 of the review). The SDK then calls the filter again
+//! while the call that started or reset it still holds it.
+//! [`swallow_inline`] makes every such inner call return before it touches
+//! the filter, and turns a start that ended inline into a refusal.
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
@@ -38,10 +40,10 @@ fn set(i: Inline) {
     INLINE.with(|c| c.set(i));
 }
 
-/// Whether a stream reset callback is Envoy answering the module's own
-/// start or reset, inline: if so the filter must not see it. A start it
-/// answers has failed.
-pub(crate) fn swallow_reset() -> bool {
+/// Whether a stream callback (headers, data, trailers, complete, reset)
+/// is Envoy answering the module's own start or reset, inline: if so the
+/// filter must not see it. A start it answers has failed.
+pub(crate) fn swallow_inline() -> bool {
     INLINE.with(|c| match c.get() {
         Inline::Idle => false,
         Inline::Starting { .. } => {
@@ -92,15 +94,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_modules_own_calls_swallow_a_reset() {
-        assert!(!swallow_reset());
+    fn only_the_modules_own_calls_swallow_a_callback() {
+        assert!(!swallow_inline());
         assert_eq!(start(|| Some(3)), Some(3));
         // Envoy reset it inline as it started: a refusal.
-        assert_eq!(start(|| swallow_reset().then_some(4)), None);
+        assert_eq!(start(|| swallow_inline().then_some(4)), None);
         assert_eq!(start(|| None), None);
         set(Inline::Resetting);
-        assert!(swallow_reset());
+        assert!(swallow_inline());
         set(Inline::Idle);
-        assert!(!swallow_reset());
+        assert!(!swallow_inline());
+    }
+
+    /// P18-AC5: a stream the router answers locally as it starts runs its
+    /// headers and complete inline; every one is swallowed and the start
+    /// is a refusal, so the filter retries rather than waits.
+    #[test]
+    fn p18_ac5_a_stream_that_ends_inside_its_start_is_a_refusal() {
+        let mut seen = 0;
+        let got = start(|| {
+            // headers, data, complete: each swallowed.
+            for _ in 0..3 {
+                seen += usize::from(swallow_inline());
+            }
+            Some(5)
+        });
+        assert_eq!((got, seen), (None, 3));
+        assert!(!swallow_inline(), "idle again");
     }
 }

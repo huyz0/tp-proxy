@@ -136,6 +136,8 @@ pub struct Tuning {
     pub other_cpus: Option<String>,
     /// The mock answers every route without validating or storing.
     pub sink: bool,
+    /// Envoy writes the guide's access log (P18, M13).
+    pub access_log: bool,
 }
 
 impl Tuning {
@@ -145,6 +147,14 @@ impl Tuning {
     }
 
     fn envoy(&self, s: &mut tpx_testkit::Service) {
+        if self.access_log {
+            for (path, bytes) in &mut s.files {
+                if path == tpx_testkit::services::ENVOY_BOOTSTRAP_PATH {
+                    let y = String::from_utf8_lossy(bytes).into_owned();
+                    *bytes = tpx_testkit::envoy::with_access_log(&y).into_bytes();
+                }
+            }
+        }
         s.cmd.extend(self.envoy_args.iter().cloned());
         if let Some(w) = self.workers {
             let at = s.cmd.iter().position(|a| a == "--concurrency").unwrap();

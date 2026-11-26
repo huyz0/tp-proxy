@@ -53,4 +53,21 @@ report):
 
 ## Acceptance criteria
 
-Each task adds the criteria it meets.
+- **P18-AC1** Given metadata whose `branching.parent` names the tenant's
+  physical namespace, when it is mapped, then the client sees the
+  logical name; a `parent` outside `branching` is left alone.
+- **P18-AC2** Given the shipped configs, then every route has a finite
+  upstream timeout, every connection manager a stream idle timeout, and
+  the admin API listens on localhost only.
+- **P18-AC3** Given any local reply, then a 503 carries `Retry-After: 1`
+  and no other status does, on both backends.
+- **P18-AC4** Given the bridge's defaults, then a body turbopuffer accepts
+  (512 MB) is under `max_body_bytes`.
+- **P18-AC5** Given a capture stream that ends inside its start, then
+  every callback Envoy runs inline is swallowed and the start is a
+  refusal.
+- **P18-AC6** Given a resolve a request waited on, then its outcome is
+  counted by gRPC code; a grant without a usable credential is counted
+  by reason; and with the access log on, each request is one line naming
+  its tenant, namespace, region and status, the brain's reply told apart
+  by its details, and no credential.
