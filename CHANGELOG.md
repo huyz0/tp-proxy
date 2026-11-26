@@ -22,10 +22,20 @@ Envoy v1.37.0.
   recall.
 - The brain as an Envoy dynamic module (`libtpx_module.so`, x86_64 and
   aarch64) or as an ext_proc service (`tpx-extproc`).
-- Mutation capture to Kafka (`tpx-bridge`): mirrored mutations joined with
-  their outcome, a disk spool, claim checks for large bodies, gap metrics.
+- Mutation capture to Kafka (`tpx-bridge`): each captured write streams to
+  the bridge beside the request and its 2xx waits until the record is
+  spooled, so a slow bridge slows writes rather than losing captures; a disk
+  spool, claim checks for large bodies, zstd records, gap metrics. Both
+  backends capture.
 - Replay of captured mutations into another tenant (`tpx-replay`), resumable
-  from its consumer group, with a bounded stop on SIGTERM.
+  from its consumer group, with a bounded stop on SIGTERM; `tpx-apply`, a
+  library that applies records straight to turbopuffer.
+- Health checks: Envoy's `/healthz`, and `/live` and `/ready` on the bridge
+  and the ext_proc service.
+- Diagnostics: resolver outcomes by gRPC code, grant errors by reason, and
+  an optional JSON access log (off by default).
+- Every 503 carries `Retry-After: 1`; turbopuffer routes time out after
+  120 s (504); the shipped configs keep Envoy's admin API on localhost.
 - `tpx-mock-resolver`, the resolver the proxy's own tests use.
 - A user guide (`docs/guide/`) whose configurations are tested files under
   `deploy/`.
@@ -36,4 +46,6 @@ Envoy v1.37.0.
   saturation on a shared four-vCPU host (`docs/product/perf/`).
 - 1,000 concurrent requests for a new tenant: one resolver call.
 - A soak with a two-minute resolver outage: no errors for cached tenants,
-  503 for new tenants only during the outage.
+  503 for new tenants only during the outage (capture off, before P13).
+- Capture's cost on a write: about 1.4 ms p50, half of it the spool's fsync
+  (ADR 0031).

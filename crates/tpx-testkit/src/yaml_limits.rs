@@ -88,6 +88,23 @@ mod tests {
         }
     }
 
+    /// The operations guide shows the same access log, so what an operator
+    /// copies is what the e2e tier runs.
+    #[test]
+    fn the_guide_shows_the_access_log_the_tests_run() {
+        let guide = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/guide/operations.md"
+        ))
+        .unwrap();
+        let mut block = String::new();
+        for l in ACCESS_LOG.lines() {
+            block.push_str(l.strip_prefix("          ").unwrap_or(l));
+            block.push('\n');
+        }
+        assert!(guide.contains(&format!("```yaml\n{block}```")), "{block}");
+    }
+
     /// P18-AC2: every shipped config bounds turbopuffer's answer and a
     /// silent stream, and keeps its admin API on localhost.
     #[test]

@@ -39,7 +39,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P09](phases/P09-capture-bridge.md) | Capture bridge: mirror, outcome join, spool, Kafka | P08 | done |
 | [P10](phases/P10-replay.md) | Replayer | P09 | done |
 | [P11](phases/P11-extproc-backend.md) | ext_proc backend | P08 | done |
-| [P12](phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | done |
+| [P12](phases/P12-performance-and-hardening.md) | Performance, scale, fuzzing, security, docs, release | P10, P11 | done, except P12-AC6 (the `v0.1.0` tag) and a run of the real-turbopuffer smoke suite, both waiting on Huy |
 | [P13](phases/P13-capture-backpressure.md) | Capture backpressure: captured writes wait for the bridge | P12 | done |
 | [P14](phases/P14-review-isolation-and-durability.md) | Review fixes: isolation and durability | P13 | done |
 | [P15](phases/P15-apply.md) | Apply captured writes straight to turbopuffer | P10, P13 | done |

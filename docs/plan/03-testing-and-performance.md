@@ -68,7 +68,7 @@ ADR says otherwise.
 | Cache hit, end to end | added p99 over Envoy only | under 1 ms |
 | Cache miss | added p50 over Envoy only | resolver latency plus under 0.5 ms |
 | CMEK write, 1 MiB body | added p50 over the same write without CMEK | under 0.5 ms |
-| Capture on | write p50 with mirror and access log vs without | within 0.2 ms |
+| Capture on | write p50 with capture vs without | within 2 ms (was 0.2 ms for the mirror, before P13; `CAPTURE_ADDED_P50_US`, ADR 0031) |
 | Cold-start storm, 1,000 concurrent requests, one tenant | resolver calls | exactly 1 |
 | Concurrency sweep c = 1, 8, 32, 128 | tail amplification p99 / p50 | under 5 |
 

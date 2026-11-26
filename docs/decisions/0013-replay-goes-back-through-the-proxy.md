@@ -1,6 +1,6 @@
 # 0013. Replay sends records back through the proxy with the target's identity
 
-Status: Accepted
+Status: Accepted; amended by [0033](0033-apply-writes-records-straight-to-turbopuffer.md) in P15, which offers direct apply beside it as a library
 Date: 2026-11-24
 Plan decision: D13 in [00-requirements.md](../plan/00-requirements.md)
 

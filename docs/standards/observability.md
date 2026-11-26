@@ -17,11 +17,15 @@
 - Every metric declared is exported and has a test that reads it. A declared
   metric nobody exports is the documentation drift the plan warns about.
 - Cache: hits, stale hits, misses, singleflight joins, evictions, negative
-  hits. Resolver: latency, outcome by gRPC code. Capture: in Envoy, writes
+  hits. Resolver: latency, outcome by gRPC code (`tpx_resolver_outcomes_total`); grants the proxy cannot use, by reason (`tpx_grant_errors_total`). Capture: in Envoy, writes
   admitted, queued, refused (`capture_unavailable`) and lost
   (`capture_lost`); in the bridge, published, dropped, spooled bytes.
 
 ## Access log
 
-Envoy's access log carries `x-tpx-tenant`, `x-tpx-logical-ns` and
-`x-tpx-physical-ns`, set by the module, and never a secret.
+The shipped configs have none: a line per request is its own latency
+cost. The one the guide offers (`ACCESS_LOG` in `tpx-testkit`, held equal to
+the block in `docs/guide/operations.md` by a test, and run by the e2e tier on
+both backends) logs the brain's decision headers `x-tpx-tenant`,
+`x-tpx-logical-ns` and `x-tpx-cluster`, the status and Envoy's response code
+details. Never a header the client sent: those carry its credential.

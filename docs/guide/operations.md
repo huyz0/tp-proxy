@@ -10,12 +10,61 @@ ext_proc service serves the same names on `GET :9902/metrics`.
 | `tpx_requests_total{route,outcome}` | Requests by route and how the tenant was found (`hit`, `miss`, `stale`, ...) |
 | `tpx_local_replies_total{code}` | Requests the proxy answered itself, by reason (`tenant_refused`, `resolver_unavailable`, ...) |
 | `tpx_resolver_latency_us` | Time a request waited on the resolver |
+| `tpx_resolver_outcomes_total{outcome}` | Resolves a request waited on, by result: `ok`, a refusal or failure by its gRPC code name (`permission_denied`, `unavailable`, `deadline_exceeded`, ...), `not_connected`, `invalid_grant`, or `cancelled` |
+| `tpx_grant_errors_total{reason}` | Grants the proxy could not use: `unroutable` (the grant gives no physical namespace or list prefix for the request) or `no_credential` (a `secret_ref` with no `credential_files` entry, or an empty key) |
+| `tpx_capture_total{event}` | Captured writes: `queued` (waiting for the capture budget), `capture_unavailable` (refused before turbopuffer saw them) and `capture_lost` (applied, but the record may be missing) |
 | `tpx_cache_hits`, `_misses`, `_stale_hits`, `_negative_hits`, `_joins`, `_evictions`, `_refresh_errors` | The resolution cache |
 | `tpx_process_resident_bytes`, `tpx_process_peak_resident_bytes` | Memory (ext_proc service) |
 
-Alert on a rising `tpx_cache_stale_hits` (the resolver is down and you are
-running on stale grants), on `tpx_local_replies_total{code="resolver_unavailable"}`,
-and on the bridge's `tpx_bridge_gap_total` ([capture.md](capture.md)).
+Alert on:
+
+- a rising `tpx_cache_stale_hits`: the resolver is down and you are running
+  on stale grants, which run out within `2 × cache_ttl_cap_secs` (see below);
+- `tpx_local_replies_total{code="resolver_unavailable"}` and any
+  `tpx_resolver_outcomes_total` outcome other than `ok` and the refusals
+  your resolver gives on purpose;
+- any `tpx_grant_errors_total`: the resolver and the proxy's config
+  disagree about namespaces or keys;
+- `tpx_capture_total{event="capture_unavailable"}` (the bridge is down or
+  full, and writes are failing) and `{event="capture_lost"}` (captures
+  missing), with the bridge's `tpx_bridge_gap_total` and
+  `tpx_bridge_refused_total` ([capture.md](capture.md#health)).
+
+The Envoy admin API, which serves these and can also stop Envoy, listens on
+`127.0.0.1:9901` in the shipped configs. Scrape it from the same host or
+pod, or move it behind your own access control; never open it to clients.
+
+## Access log
+
+The shipped configs log nothing per request: formatting a line costs every
+request. To turn it on, add this under each `http_connection_manager`'s
+`typed_config` (beside `stream_idle_timeout`):
+
+```yaml
+access_log:
+- name: envoy.access_loggers.stdout
+  typed_config:
+    '@type': type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+    log_format:
+      json_format:
+        start: '%START_TIME%'
+        method: '%REQ(:METHOD)%'
+        region: '%REQ(X-TPX-CLUSTER)%'
+        tenant: '%REQ(X-TPX-TENANT)%'
+        namespace: '%REQ(X-TPX-LOGICAL-NS)%'
+        status: '%RESPONSE_CODE%'
+        details: '%RESPONSE_CODE_DETAILS%'
+        duration_ms: '%DURATION%'
+        upstream: '%UPSTREAM_CLUSTER%'
+```
+
+Each request is one JSON line. `tenant`, `namespace` and `region` are the
+brain's decision; `details` is `tpx_local_reply` when the proxy answered
+itself, `direct_response` when the grant named a region with no cluster,
+and Envoy's own reason otherwise. Add no `%REQ(...)%` of a header the
+client sends: `authorization` and your resolver's headers carry the
+client's credential. The e2e tier runs this exact block on both backends
+and checks no credential appears.
 
 ## Health checks
 
@@ -32,14 +81,20 @@ liveness and readiness probes at the sidecars' `/live` and `/ready`.
 
 | Failure | What clients see |
 |---|---|
-| Resolver down or slow | Known tenants keep working from stale grants; a tenant never seen before gets 503 until it is back |
+| Resolver down or slow | Known callers keep working from stale grants, for a while; a caller never seen before gets 503 until it is back. Each cached entry is served stale for up to `cache_ttl_cap_secs` past its TTL, so with the defaults and TTLs of at least five minutes every caller is refused about 5 to 10 minutes into an outage |
 | Resolver refuses | 403, cached for a few seconds |
-| Grant names a region with no cluster | 502 |
+| Grant names a region with no cluster | 502 `invalid_grant` from Envoy's catch-all route (`direct_response` in the access log) |
+| Grant the proxy cannot use (no namespace mapping, or a key it does not hold) | 502 `invalid_grant`, counted by `tpx_grant_errors_total{reason}` |
 | A forbidden route (delete, patch metadata, copy, recall) | 403 |
 | turbopuffer error | Passed through unchanged |
+| turbopuffer silent | Envoy's 504 after 120 s for the whole response; a stream that carries nothing either way for 60 s is reset |
 | Bridge down | Captured writes get 503 `capture_unavailable` after `admit_timeout_ms`, before turbopuffer sees them; other routes are unaffected |
 | Kafka down | Nothing while the bridge spools; once the spool is within a margin of `spool_max_bytes` (`max_pending_bytes` plus 1,280 records at the inline cap, at most a quarter of the spool), captured writes get 503 as above until Kafka drains it (`tpx_bridge_refused_total{reason="spool_full"}`, one per retry; `tpx_bridge_dropped_total{reason="spool_full"}` counts records lost when the spool filled anyway) |
 | ext_proc service down | 500 |
+| Envoy config update (a new listener or filter config) | Nothing directly, but the filter's cache, resolver connection and runtime belong to its config, so the new one starts cold: every caller's next request is a cache miss, and the resolver sees a burst of one resolve per active caller. Size the resolver for it, or roll config changes across nodes |
+
+Every 503 the proxy sends carries `Retry-After: 1`. The full list of what
+clients can get back is in [errors.md](errors.md).
 
 The soak in [docs/product/perf/soak.md](../product/perf/soak.md) runs a
 resolver outage in the middle of steady traffic: every known tenant was
@@ -62,6 +117,17 @@ measured by `cargo xtask e2e scale` and recorded in
 - Return long enough `ttl_seconds` and `fingerprint_ttl_seconds` that most
   requests hit the cache.
 
+## Sizing
+
+| Piece | What to size | How |
+|---|---|---|
+| Cache | `cache_capacity` (100,000) | One entry per caller fingerprint, its grant included, and one per recent refusal. Set it above the callers one node sees within `cache_ttl_cap_secs`; past it the least recently used are evicted and come back as misses |
+| Envoy, capture on | memory | `workers × (max_unacked_bytes + stream_window_bytes)`, 68 MiB a worker by default ([capture.md](capture.md)) |
+| Bridge | memory | About 15 MiB for each large write it claim-checks at once, at most `workers × 16` per Envoy it serves |
+| Bridge | `spool_max_bytes` (10 GiB) | Captured bytes per second times the Kafka outage you want to ride out. Past the margin below the limit, captured writes get 503 |
+| Bridge | disk throughput | Each captured write is fsynced with its batch before the client's 2xx; about half of capture's 1.4 ms p50 is that fsync, so give the spool a local SSD |
+| Resolver | requests per second | Misses only, plus one burst of a resolve per active caller on each Envoy config update |
+
 ## Upgrades
 
 - The module is built for one Envoy version (v1.37.0 for this release).
@@ -76,8 +142,13 @@ measured by `cargo xtask e2e scale` and recorded in
      backends.
 - The resolver proto is frozen at v1: an older resolver keeps working
   against a newer proxy.
-- Capture records carry `tpx-version`; a replayer refuses a version it does
-  not know rather than guessing.
+- Capture records carry `tpx-version`, and `tpx-replay` (like any
+  consumer that decodes with `tpx-core`) refuses a version it does not know
+  rather than guessing. So upgrade the
+  consumers (`tpx-replay`, anything built on `tpx-apply`) before the bridge,
+  and roll back in the other order: the bridge first, then the consumers.
+  A change to the record within v1 only adds headers, which older
+  consumers ignore; anything else is a new version.
 - Drain a proxy node the way you drain any Envoy (`/healthcheck/fail`, then
   stop). The cache is per node and refills from the resolver.
 
