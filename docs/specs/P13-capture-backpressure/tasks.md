@@ -14,3 +14,4 @@ One task, one commit, every commit green.
 | P13.8 | Measure AC1 (capacity tier, slow bridge) and AC8 (added latency), ADR 0031 amended with the numbers and the budget | done |
 | P13.9 | The bridge's access-log join and the mirror receiver removed, docs on the capture-stream path | done |
 | P13.10 | Review fixes: no body upstream after a stream lost on a source resolve, inline resets swallowed in the module, chunked writes charged a window, a dropped stream's join entry given up, a 64 KiB window floor, durability and budget docs | done |
+| P13.11 | Records carry no key name: the filter strips the member it inserted from the capture stream (ADR 0032) | done |

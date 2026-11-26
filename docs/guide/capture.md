@@ -1,8 +1,10 @@
 # Capturing mutations
 
 With capture on, every mutating request that turbopuffer accepted is
-published to Kafka, as it was forwarded upstream: physical namespace,
-injected encryption fields, no credential. Reads are never captured.
+published to Kafka, as it was forwarded upstream but without the
+injected encryption fields: physical namespace, no credential, no key
+name. Replay resolves the tenant again and the proxy injects its key then
+(ADR 0032). Reads are never captured.
 
 ## How it works
 
@@ -73,7 +75,8 @@ spool; a lost spool loses what it held, and the gap counter says how much.
 ## Records
 
 - Key: the physical namespace. Records for one namespace keep their order.
-- Value: the body as forwarded, or empty with a `claim-check` header.
+- Value: the body as forwarded, less the injected encryption member (ADR
+  0032), or empty with a `claim-check` header.
 - Headers: `tpx-version`, `request-id`, `tenant-id`, `logical-ns`,
   `physical-ns`, `region`, `route`, `status`, `captured-at` and more (see `docs/specs/P09-capture-bridge/contracts.md`).
 - Delivery is at least once. Consumers must deduplicate by `request-id`.

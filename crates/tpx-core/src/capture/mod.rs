@@ -128,7 +128,8 @@ pub struct RecordMeta {
 pub struct CaptureRecord {
     /// The headers and the key.
     pub meta: RecordMeta,
-    /// The body as forwarded upstream, or empty with a claim check.
+    /// The body as forwarded upstream, less the injected encryption member
+    /// (ADR 0032), or empty with a claim check.
     pub value: Vec<u8>,
 }
 

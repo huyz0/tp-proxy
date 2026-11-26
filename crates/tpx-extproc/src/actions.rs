@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use tokio::sync::Notify;
-use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume};
+use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume, Strip};
 use tpx_route::LocalReply;
 
 use crate::metrics::Metrics;
@@ -145,7 +145,7 @@ impl CaptureStream for ExtProcActions {
     fn capture_start(&mut self, _: &str, _: &[(&str, &[u8])]) -> Option<u64> {
         None
     }
-    fn capture_body(&mut self, _: u64, _: BodyPart) -> u64 {
+    fn capture_body(&mut self, _: u64, _: BodyPart, _: &mut Strip) -> u64 {
         0
     }
     fn capture_trailers(&mut self, _: u64, _: u16) {}

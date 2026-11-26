@@ -22,13 +22,14 @@ use stack::capture::{
     DLQ, Raw, SOURCE_KEY, TENANT, TOPIC, barrier, capturing, capturing_alone, ids, physical, scan,
     write,
 };
-use stack::writes::member;
+use stack::writes::{member, received};
 use stack::{CLIENT_TOKEN, UPSTREAM_KEY};
 use tpx_core::Route;
 use tpx_core::capture::{DeadLetterReason, header};
 
 /// P09-AC1: one record, keyed by the physical namespace, holding the body
-/// as forwarded (with the injected `encryption`) and every header.
+/// as forwarded and every header. P13-AC10: less the injected `encryption`,
+/// so the tenant's key name never reaches Kafka (ADR 0032).
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e capture"]
 async fn p09_ac1_a_successful_write_is_one_record_with_every_header() {
@@ -66,8 +67,10 @@ async fn p09_ac1_a_successful_write_is_one_record_with_every_header() {
     assert!(m.claim_check.is_none() && m.dead_letter.is_none());
     assert!(!m.request_id.is_empty());
     let sent: Value = serde_json::from_slice(&rec.value).unwrap();
-    assert_eq!(sent["upsert_rows"], body["upsert_rows"]);
-    assert_eq!(sent["encryption"], member(TENANT), "the body as forwarded");
+    assert_eq!(sent, body, "the client's body, without the key name");
+    assert!(!rec.value.windows(8).any(|w| w == b"key_name"), "{sent}");
+    let upstream = received(&s, &physical("orders")).await;
+    assert_eq!(upstream[0]["body"]["encryption"], member(TENANT), "control");
 }
 
 /// A client's `x-request-id` never becomes the record's: two writes sending
@@ -285,7 +288,10 @@ async fn p09_ac6_a_20_mib_write_is_claim_checked() {
     assert_eq!(Sha256::digest(&object).as_slice(), check.sha256.as_slice());
     assert!(object.len() > 20 << 20);
     let sent: Value = serde_json::from_slice(&object).unwrap();
-    assert_eq!(sent["encryption"], member(TENANT), "the body as forwarded");
+    assert!(
+        sent.get("encryption").is_none(),
+        "no key name in the object"
+    );
 }
 
 /// P09-AC7: the same small write through the capturing listener and the

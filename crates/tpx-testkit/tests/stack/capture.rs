@@ -251,10 +251,12 @@ impl Stack {
     }
 }
 
-/// Secrets the scan looks for: the upstream key, the client token, and the
-/// `source_api_key` the AC3 copy sends.
+/// Secrets the scan looks for: the upstream key, the client token, the
+/// `source_api_key` the AC3 copy sends, and every key name the mock
+/// resolver grants (P13-AC10).
 pub const SOURCE_KEY: &str = "stolen-source-key-5d1e";
-pub const SECRETS: [&str; 3] = [UPSTREAM_KEY, CLIENT_TOKEN, SOURCE_KEY];
+pub const KEY_NAMES: &str = "arn:aws:kms:local:";
+pub const SECRETS: [&str; 4] = [UPSTREAM_KEY, CLIENT_TOKEN, SOURCE_KEY, KEY_NAMES];
 
 /// Whether any record carries a secret in its key, a header name or value,
 /// or its value, or has an `authorization` header at all. Names the record,

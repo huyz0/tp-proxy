@@ -18,7 +18,7 @@ pub struct ToRecord {
     pub status: Option<u16>,
     /// Set for a dead letter.
     pub dead_letter: Option<DeadLetterReason>,
-    /// The body as forwarded.
+    /// The body as forwarded, less the injected encryption member.
     pub body: Payload,
 }
 

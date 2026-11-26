@@ -11,6 +11,7 @@
 | P13-AC7 | e2e capture `p13_ac7_mixed_sizes_and_deletes_keep_their_order`; P09-AC4 kept |
 | P13-AC8 | e2e capture P09-AC7, unchanged, against `CAPTURE_ADDED_P50_US` |
 | P13-AC9 | tier 1 `queries_open_no_capture_stream`; `cargo xtask bench` query instructions unchanged |
+| P13-AC10 | tier 1 `p13_ac10_the_bridge_gets_the_body_without_the_key_name` and the `Strip` property test; e2e capture P09-AC1 (write) and `every_captured_route_publishes_its_record` (async copy), each with the upstream as positive control; every record `scan` refuses a mock key name |
 
 ## Tier 1 (tpx-filter, sans-I/O)
 

@@ -49,7 +49,7 @@ credential ever captured.
 
 ## Acceptance criteria
 
-- **P09-AC1** Given a successful write, when captured, then exactly one record appears with key = physical namespace, the forwarded body including the injected `encryption`, and every header in the capture record table.
+- **P09-AC1** Given a successful write, when captured, then exactly one record appears with key = physical namespace, the forwarded body (without the injected `encryption`, ADR 0032 amends this), and every header in the capture record table.
 - **P09-AC2** Given a write that turbopuffer rejects (mock `fault-429-*`, or a failed `upsert_condition`), when captured, then no record is published and the drop is counted.
 - **P09-AC3** Given any captured record, when searched, then neither the upstream API key, the client token, nor `source_api_key` appears in headers or value.
 - **P09-AC4** Given 1,000 sequential writes to one namespace from one client, when consumed, then records are in the same order.

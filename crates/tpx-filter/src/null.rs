@@ -7,8 +7,8 @@
 
 use tpx_route::LocalReply;
 
-use crate::RequestHeaders;
 use crate::actions::{BodyPart, CaptureStream, EnvoyActions, Metric, Resume};
+use crate::{RequestHeaders, Strip};
 
 /// One request header, name and value.
 type Pair = (Box<[u8]>, Box<[u8]>);
@@ -62,7 +62,7 @@ impl CaptureStream for NullActions {
     fn capture_start(&mut self, _: &str, _: &[(&str, &[u8])]) -> Option<u64> {
         None
     }
-    fn capture_body(&mut self, _: u64, _: BodyPart) -> u64 {
+    fn capture_body(&mut self, _: u64, _: BodyPart, _: &mut Strip) -> u64 {
         0
     }
     fn capture_trailers(&mut self, _: u64, _: u16) {}
@@ -150,7 +150,7 @@ mod tests {
         a.continue_encoding();
         a.resumer().resume();
         assert_eq!(a.capture_start("b", &[]), None);
-        assert_eq!(a.capture_body(1, BodyPart::Received), 0);
+        assert_eq!(a.capture_body(1, BodyPart::Received, &mut Strip::new(0)), 0);
         a.capture_trailers(1, 200);
         a.capture_reset(1);
         assert_eq!((a.response_status(), a.response_header("x")), (None, None));
