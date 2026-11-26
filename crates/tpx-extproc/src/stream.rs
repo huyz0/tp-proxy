@@ -7,15 +7,23 @@
 //! (`Watermark`, while a copy source resolves) is answered, with every
 //! chunk held after it, when the brain continues. Envoy sends no body until
 //! the headers are answered, so a header miss holds nothing else.
+//!
+//! A captured request (ADR 0037) may be held longer than Envoy's message
+//! timeout: at its headers until the bridge takes it, at a body chunk
+//! while the bridge reads, at its response headers until the bridge
+//! acknowledges. Each hold tells Envoy, once, to wait up to the brain's own
+//! limit for it, which then answers or gives up first.
+
+use std::time::Duration;
 
 use std::collections::VecDeque;
 
 use tpx_core::Resolver;
-use tpx_filter::{BodyStatus, EnvoyActions as _, Filter, HeadersStatus};
+use tpx_filter::{BodyStatus, CaptureEvent, EnvoyActions as _, Filter, HeadersStatus};
 
 use crate::actions::{CREDENTIAL_HEADER, ExtProcActions, Op, Part};
 use crate::messages::{
-    immediate, local_reply, mode_for, mutation, request_headers, response_headers,
+    immediate, local_reply, mode_for, mutation, prefers_async, request_headers, response_headers,
 };
 use crate::pb::{
     BodyMutation, BodyResponse, CommonResponse, HeadersResponse, ProcessingRequest,
@@ -39,8 +47,20 @@ pub struct Stream<R> {
     decision_header: bool,
     /// Request messages not answered yet, oldest first.
     held: VecDeque<Held>,
+    /// The answer to the response headers, while the brain holds them.
+    held_response: Option<ProcessingResponse>,
+    /// Envoy was told to wait since the last message it sent.
+    extended: bool,
     finished: bool,
 }
+
+/// The longest Envoy is told to wait for one message; the generated
+/// configs set `max_message_timeout` to it.
+pub(crate) const MAX_HOLD: Duration = Duration::from_mins(1);
+
+/// How much longer than the brain's own limit Envoy waits, so the brain's
+/// answer or give-up always comes first.
+const HOLD_MARGIN: Duration = Duration::from_secs(1);
 
 fn respond(r: Response) -> ProcessingResponse {
     ProcessingResponse {
@@ -68,6 +88,8 @@ impl<R: Resolver + 'static> Stream<R> {
             a,
             decision_header,
             held: VecDeque::new(),
+            held_response: None,
+            extended: false,
             finished: false,
         }
     }
@@ -83,6 +105,8 @@ impl<R: Resolver + 'static> Stream<R> {
         if self.finished {
             return;
         }
+        // Envoy restarted its timer for this message: a new override.
+        self.extended = false;
         match msg.request {
             Some(Request::RequestHeaders(h)) => {
                 self.a.load_request(request_headers(h.headers.as_ref()));
@@ -105,9 +129,14 @@ impl<R: Resolver + 'static> Stream<R> {
                     header_mutation: self.response_mutation(),
                     ..CommonResponse::default()
                 };
-                out.push(respond(Response::ResponseHeaders(HeadersResponse {
+                let answer = respond(Response::ResponseHeaders(HeadersResponse {
                     response: Some(common),
-                })));
+                }));
+                if self.filter.holds_response() {
+                    self.held_response = Some(answer);
+                } else {
+                    out.push(answer);
+                }
             }
             Some(Request::ResponseBody(b)) => out.push(self.response_body(b.body)),
             Some(Request::ResponseTrailers(_)) => {
@@ -118,6 +147,67 @@ impl<R: Resolver + 'static> Stream<R> {
             }
             None => {}
         }
+        self.extend(out);
+    }
+
+    /// What the bridge said on capture stream `id`: let the brain go on,
+    /// and answer what it releases.
+    pub fn on_capture(&mut self, id: u64, event: CaptureEvent, out: &mut Vec<ProcessingResponse>) {
+        if matches!(event, CaptureEvent::Done { .. } | CaptureEvent::Reset)
+            && let Some(c) = self.a.captures.as_mut()
+        {
+            c.ended(id);
+        }
+        if self.finished {
+            return;
+        }
+        self.filter.on_capture(&mut self.a, id, event);
+        self.released(out);
+    }
+
+    /// The request is over: abandon its capture stream, if one is open.
+    pub fn complete(&mut self) {
+        self.filter.on_stream_complete(&mut self.a);
+    }
+
+    /// Tell Envoy to wait for a captured request's held messages as long
+    /// as the brain may hold them. Envoy restarts its timer for every
+    /// message it sends and takes one override per message, so each
+    /// message that arrives during a hold gets one. The brain's admit and
+    /// ack deadlines bound the hold itself.
+    fn extend(&mut self, out: &mut Vec<ProcessingResponse>) {
+        let holding = !self.held.is_empty() || self.held_response.is_some();
+        if !holding || self.extended || self.finished || !self.filter.capturing() {
+            return;
+        }
+        let Some(limit) = self.filter.capture_hold_limit() else {
+            return;
+        };
+        let wait = (limit + HOLD_MARGIN).min(MAX_HOLD);
+        self.extended = true;
+        out.push(ProcessingResponse {
+            override_message_timeout: Some(crate::pb::Duration {
+                seconds: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
+                nanos: i32::try_from(wait.subsec_nanos()).unwrap_or(0),
+            }),
+            ..ProcessingResponse::default()
+        });
+    }
+
+    /// After a wake or a capture event: answer what the brain let go.
+    fn released(&mut self, out: &mut Vec<ProcessingResponse>) {
+        if self.replied(out) {
+            return;
+        }
+        if std::mem::take(&mut self.a.continued) {
+            self.flush(out);
+        }
+        if std::mem::take(&mut self.a.encoding_continued)
+            && let Some(r) = self.held_response.take()
+        {
+            out.push(r);
+        }
+        self.extend(out);
     }
 
     fn request_body(
@@ -165,12 +255,7 @@ impl<R: Resolver + 'static> Stream<R> {
             return;
         }
         self.filter.on_scheduled(&mut self.a);
-        if self.replied(out) {
-            return;
-        }
-        if std::mem::take(&mut self.a.continued) {
-            self.flush(out);
-        }
+        self.released(out);
     }
 
     /// Answer a local reply as an immediate response, which ends the stream.
@@ -181,6 +266,7 @@ impl<R: Resolver + 'static> Stream<R> {
         out.push(respond(Response::ImmediateResponse(local_reply(&reply))));
         self.finished = true;
         self.held.clear();
+        self.held_response = None;
         true
     }
 
@@ -250,7 +336,11 @@ impl<R: Resolver + 'static> Stream<R> {
             response: Some(Response::RequestHeaders(HeadersResponse {
                 response: Some(common),
             })),
-            mode_override: mode_for(self.filter.routed_on(), self.decision_header),
+            mode_override: mode_for(
+                self.filter.routed_on(),
+                self.decision_header || prefers_async(self.a.original("prefer")),
+                self.filter.capturing(),
+            ),
             ..ProcessingResponse::default()
         }
     }

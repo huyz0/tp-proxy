@@ -43,8 +43,10 @@ for capture. A large write is charged one window, so a worker can have
 `max_unacked_bytes / stream_window_bytes` of them (16 by default) streaming
 at once, and the bridge holds about 15 MiB for each one it claim-checks:
 size its memory for `workers × 16 × 15 MiB` at peak. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
-the Envoy side, the bridge's cluster included. The ext_proc backend does
-not capture.
+the Envoy side, the bridge's cluster included. The ext_proc backend
+captures too, on its own connection to the bridge (`tpx-extproc --bridge
+HOST:PORT`, [deploy.md](deploy.md#the-ext_proc-backend)); there one budget
+of `max_unacked_bytes` covers the whole service.
 
 ## The bridge
 
@@ -100,7 +102,10 @@ them as `capture_lost`.
 
 ## Health
 
-`GET :9092/ready` and `GET :9092/metrics`. Watch
+`GET :9092/live` fails once a pipeline task has stopped, and the bridge
+then exits non-zero; `GET :9092/ready` also fails while the spool is full
+([operations.md](operations.md#health-checks)). `GET :9092/metrics` has
+the counters. Watch
 `tpx_bridge_gap_total` (successful mutations that never reached Kafka),
 `tpx_bridge_dead_letters_total`, `tpx_bridge_spooled_bytes` and
 `tpx_bridge_unacked`. On Envoy's side, `tpx_capture_total{event}` counts

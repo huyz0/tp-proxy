@@ -352,3 +352,6 @@ async fn the_decision_header_asks_for_response_headers_and_sets_it() {
         Some("route=query; cache=miss; region=b")
     );
 }
+
+#[path = "stream_capture_tests.rs"]
+mod capture;

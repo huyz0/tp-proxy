@@ -106,10 +106,26 @@ while you are down.
 
 `WatchInvalidations` is optional. If you implement it, stream an
 `Invalidation` whenever a tenant's grant changes (a key rotated, a
-permission revoked), with an empty namespace for the whole tenant. The proxy
-drops the cached entries at once instead of waiting for the TTL. If you do
-not, keep TTLs short enough that a revocation taking that long is
-acceptable.
+permission revoked), with an empty namespace for the whole tenant. Both
+backends open the stream at start and keep it open. On each message they
+drop every cached grant for it, for every caller, so the next request asks
+you again instead of waiting for the TTL.
+
+- Answer `UNIMPLEMENTED` if you do not offer it; the proxy then stops
+  asking, and grants expire by their TTL only.
+- A stream that fails or ends is asked for again, after a wait that
+  doubles from 100 ms to 10 s. An invalidation sent while no stream is
+  open is not seen, so keep TTLs short enough that a revocation missed
+  that way and lasting a TTL is acceptable.
+- A message with an invalid tenant or namespace is skipped.
+
+## The socket
+
+The proxy connects to your resolver's Unix socket as Envoy's user, uid 101
+in the stock image. Connecting needs write permission on the socket, so
+create it open to that user: mode 0666 in a directory shared only with
+Envoy, or 0660 with a group Envoy is in. A socket only root can write makes
+every request fail with `503 resolver_unavailable`.
 
 ## Budget
 

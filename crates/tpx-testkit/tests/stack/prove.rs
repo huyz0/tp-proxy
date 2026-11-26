@@ -15,5 +15,5 @@ pub async fn up_logging_headers(test: &str) -> Stack {
         ],
         ..Tuning::default()
     };
-    up_configured(Backend::Module, test, false, true, None, &tune).await
+    up_configured(Backend::from_env(), test, false, true, None, &tune).await
 }

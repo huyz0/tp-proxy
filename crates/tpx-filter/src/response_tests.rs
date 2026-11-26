@@ -199,3 +199,38 @@ async fn the_route_is_known_once_routed_and_never_after_a_reply() {
     let f = send(&rig, &mut query("refuse-x")).await;
     assert_eq!(f.routed_on(), None, "a local reply routes nothing");
 }
+
+/// P17-AC2: a 202's `Location` names the logical namespace, so the client
+/// can poll the operation through the proxy; another status's is left.
+#[tokio::test]
+async fn p17_ac2_an_async_location_names_the_logical_namespace() {
+    let rig = rig();
+    let mut a = FakeActions::request(
+        "POST",
+        "/v1/namespaces/orders/_debug/recall",
+        &[("x-tenant", "acme"), ("prefer", "respond-async")],
+    );
+    let mut f = send(&rig, &mut a).await;
+    a.respond(
+        202,
+        &[("location", "/v1/namespaces/t_acme__orders/operations/tok")],
+        &[],
+    );
+    assert_eq!(f.on_response_headers(&mut a, true), HeadersStatus::Continue);
+    assert_eq!(
+        a.response_header_str("location"),
+        Some("/v1/namespaces/orders/operations/tok")
+    );
+    let mut a = FakeActions::request(
+        "POST",
+        "/v1/namespaces/orders/_debug/recall",
+        &[("x-tenant", "acme")],
+    );
+    let mut f = send(&rig, &mut a).await;
+    a.respond(303, &[("location", "/v1/namespaces/t_acme__orders/x")], &[]);
+    f.on_response_headers(&mut a, true);
+    assert_eq!(
+        a.response_header_str("location"),
+        Some("/v1/namespaces/t_acme__orders/x")
+    );
+}

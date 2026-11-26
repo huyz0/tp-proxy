@@ -21,13 +21,13 @@ pub const DLQ: &str = "tpx.mutations.dlq";
 /// The port of the module listener that does not capture.
 pub const NOCAPTURE_PORT: u16 = 10002;
 
-/// Start the module stack with capture on: Redpanda, the bridge reading
-/// `bridge_config` (its `brokers` filled in), Envoy mirroring captured
-/// routes to it, and a second listener on [`NOCAPTURE_PORT`] without. The
-/// ext_proc backend does not capture (P09 is the module's).
+/// Start the stack with capture on, on the backend `TPX_BACKEND` names:
+/// Redpanda, the bridge reading `bridge_config` (its `brokers` filled in),
+/// the brain streaming captured requests to it, and a second listener on
+/// [`NOCAPTURE_PORT`] without.
 pub async fn up_capturing(test: &str, bridge_config: Value) -> Stack {
     up_configured(
-        Backend::Module,
+        Backend::from_env(),
         test,
         false,
         false,

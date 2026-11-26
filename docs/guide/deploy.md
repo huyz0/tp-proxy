@@ -49,6 +49,15 @@ docker run -p 10000:10000 -p 9901:9901 \
   tpx-module:0.1.0
 ```
 
+The stock Envoy image runs Envoy as uid 101 (`envoy`), not root, so it
+must be able to connect to the resolver's socket: connecting to a Unix
+socket needs write permission on it. Have the resolver create the socket
+open to uid 101 (mode 0666 in a directory only the two containers share,
+or 0660 with a group Envoy has, via `ENVOY_GID`), or run Envoy as the
+resolver's user with `-e ENVOY_UID=<uid>`. Envoy also reads the key files
+in `/etc/tpx/keys`, so make them readable by uid 101. If it cannot connect,
+every request gets `503 resolver_unavailable`.
+
 ## Several regions and capture
 
 [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) adds a second
@@ -75,16 +84,31 @@ sharing `/run/tpx`:
 
 ```bash
 tpx-extproc --config /etc/tpx/config.json --socket /run/tpx/extproc.sock \
-  --metrics-addr 0.0.0.0:9902
+  --socket-mode 0666 --metrics-addr 0.0.0.0:9902
 ```
 
 with [deploy/extproc/config.json](../../deploy/extproc/config.json) as its
 config. The service reads the key files itself, so mount `/etc/tpx/keys`
 into it rather than into Envoy. If the service is down, Envoy answers 500.
 
+`--socket-mode` (octal, default `0660`) sets the socket's permissions
+after it is bound. Envoy runs as uid 101 and needs write permission to
+connect: use `0666` when `/run/tpx` is shared only by Envoy, the service
+and the resolver, or keep `0660` and give Envoy the service's group.
+
+To capture, add the `capture` block to the service's config and pass
+`--bridge HOST:PORT`, the bridge's capture stream port (9090 by default):
+the service streams each captured write to the bridge on its own HTTP/2
+connection (ADR 0037), and Envoy needs no bridge cluster. The service then
+holds a captured request past Envoy's `message_timeout` by asking Envoy to
+wait, which `max_message_timeout: 60s` in the config allows. Its
+`max_unacked_bytes` bounds the whole service, not one Envoy worker.
+
 The ext_proc backend adds a gRPC round trip per request phase, so it costs
 more latency than the module; [docs/product/perf](../product/perf/README.md)
-has the measured difference. Choose it when you cannot run a custom Envoy
+has the measured difference. An async copy, or a request sent with
+`Prefer: respond-async`, adds one more, for the response headers whose
+`Location` the brain maps. Choose it when you cannot run a custom Envoy
 image, or want to restart the brain without restarting Envoy.
 
 ## Filter config reference
@@ -104,7 +128,7 @@ JSON. Every field has a default.
 | `decision_header` | false | Add `x-tpx-decision` (route, cache result, region) to responses, for debugging |
 | `runtime_threads` | 1 | Threads in the module's resolver runtime |
 | `pass_through` | `[]` | Requests outside the route table to forward with their path unchanged instead of answering 404; see below |
-| `capture` | absent | Capture mutations to the bridge; its fields are in [capture.md](capture.md). The ext_proc backend refuses it |
+| `capture` | absent | Capture mutations to the bridge; its fields are in [capture.md](capture.md). The ext_proc backend also needs `--bridge` |
 
 ### Pass-through paths
 

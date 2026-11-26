@@ -12,6 +12,7 @@ mod body;
 mod budget;
 mod capture;
 mod capture_headers;
+mod capture_host;
 mod capture_strip;
 mod classified;
 mod config;

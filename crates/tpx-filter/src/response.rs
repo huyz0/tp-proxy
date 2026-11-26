@@ -6,7 +6,9 @@
 use std::borrow::Cow;
 
 use tpx_core::{ErrorCode, Resolver, Route};
-use tpx_route::{CONTENT_TYPE, MapError, local_reply, map_list_response, map_metadata_response};
+use tpx_route::{
+    CONTENT_TYPE, MapError, local_reply, map_list_response, map_location, map_metadata_response,
+};
 
 use crate::actions::{BodyStatus, CaptureMetric, EnvoyActions, HeadersStatus, Metric};
 use crate::capture::Phase;
@@ -37,6 +39,25 @@ fn map<'b>(r: &Routed, body: &'b [u8]) -> Result<Cow<'b, [u8]>, MapError> {
     map_metadata_response(body, physical, logical, g.list_prefix().ok())
 }
 
+/// A 202's `Location` names the operation under the physical namespace:
+/// the client polls it through the proxy, so it must name the logical one
+/// (P17, H7 of the review). Read only on a 202.
+fn logical_location(r: &Routed, a: &mut impl EnvoyActions) {
+    let Some(loc) = a.response_header("location") else {
+        return;
+    };
+    let (Ok(loc), Ok(physical), Some(logical)) = (
+        std::str::from_utf8(&loc),
+        r.grant.grant().physical_for(r.route),
+        r.grant.logical_namespace(),
+    ) else {
+        return;
+    };
+    if let Some(mapped) = map_location(loc, physical, logical.borrowed()) {
+        a.set_response_header("location", mapped.as_bytes());
+    }
+}
+
 impl<R: Resolver + 'static> Filter<R> {
     /// The response header phase. Adds the decision header when configured,
     /// and stops only to buffer a 2xx list or metadata body for mapping.
@@ -51,6 +72,9 @@ impl<R: Resolver + 'static> Filter<R> {
         };
         if with_decision {
             a.set_response_header(DECISION_HEADER, decision(r).as_bytes());
+        }
+        if a.response_status() == Some(202) {
+            logical_location(r, a);
         }
         let maps = r.route.maps_response();
         if self.capture_response(a) {

@@ -17,6 +17,7 @@
 //! request with a mode override.
 
 mod actions;
+pub mod capture;
 pub mod config;
 mod messages;
 pub mod metrics;
@@ -24,7 +25,7 @@ mod service;
 mod stream;
 
 pub use actions::{CREDENTIAL_HEADER, ExtProcActions};
-pub use messages::{allowed_modes, mode_for};
+pub use messages::{allowed_modes, mode_for, prefers_async};
 pub use service::{MAX_MESSAGE, Service, TokioSpawner, bind_socket, serve};
 pub use stream::Stream;
 
@@ -45,6 +46,7 @@ pub mod pb {
         external_processor_server::{ExternalProcessor, ExternalProcessorServer},
         processing_request, processing_response,
     };
+    pub use envoy_types::pb::google::protobuf::Duration;
 }
 
 use std::sync::Arc;
@@ -83,7 +85,15 @@ pub fn start(
         },
         Arc::clone(&clock),
     );
-    let brain = Brain::new(
+    // Push invalidation (ADR 0006): drop a revoked grant at once, not at
+    // its TTL. A resolver that does not offer it ends the watch quietly.
+    let watched = cache.clone();
+    drop(resolver.watch_invalidations(move |tenant, ns| {
+        let _ = watched.invalidate(tenant, ns);
+    }));
+    // The runtime moves a stream between threads: one capture budget for
+    // the process (ADR 0037).
+    let brain = Brain::new_shared_budget(
         cache,
         Arc::new(resolver),
         Arc::new(TokioSpawner(tokio::runtime::Handle::current())),

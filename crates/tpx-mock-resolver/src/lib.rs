@@ -6,7 +6,9 @@
 //! singleflight and caching:
 //!
 //! - `GET /_mock/calls` answers `{"calls":N}`;
-//! - `DELETE /_mock/calls` sets it back to zero.
+//! - `DELETE /_mock/calls` sets it back to zero;
+//! - `POST /_mock/invalidate/{tenant}[/{namespace}]` pushes an
+//!   `Invalidation` to every open `WatchInvalidations` stream.
 
 use std::convert::Infallible;
 use std::io;
@@ -71,13 +73,34 @@ impl Config {
     }
 }
 
-/// The gRPC service. Clones share the counter.
-#[derive(Debug, Clone, Default)]
+/// The gRPC service. Clones share the counter and the watchers.
+#[derive(Debug, Clone)]
 pub struct MockResolver {
     calls: Arc<AtomicU64>,
+    pushes: tokio::sync::broadcast::Sender<proto::Invalidation>,
+}
+
+impl Default for MockResolver {
+    fn default() -> Self {
+        Self {
+            calls: Arc::default(),
+            pushes: tokio::sync::broadcast::channel(64).0,
+        }
+    }
 }
 
 impl MockResolver {
+    /// Push an invalidation to every open watch; returns how many got it.
+    #[must_use = "the count says whether anyone watches"]
+    pub fn invalidate(&self, tenant: &str, namespace: &str) -> usize {
+        self.pushes
+            .send(proto::Invalidation {
+                tenant_id: tenant.to_owned(),
+                logical_namespace: namespace.to_owned(),
+            })
+            .unwrap_or(0)
+    }
+
     /// `Resolve` calls answered since start or the last reset.
     #[must_use]
     pub fn calls(&self) -> u64 {
@@ -129,13 +152,18 @@ impl TenantResolver for MockResolver {
         }
     }
 
-    type WatchInvalidationsStream = tokio_stream::Empty<Result<proto::Invalidation, Status>>;
+    type WatchInvalidationsStream =
+        std::pin::Pin<Box<dyn Stream<Item = Result<proto::Invalidation, Status>> + Send + 'static>>;
 
     async fn watch_invalidations(
         &self,
         _: Request<proto::WatchRequest>,
     ) -> Result<Response<Self::WatchInvalidationsStream>, Status> {
-        Err(Status::unimplemented("the mock pushes no invalidations"))
+        // A watcher that falls behind skips what it missed.
+        let pushes = tokio_stream::wrappers::BroadcastStream::new(self.pushes.subscribe())
+            .filter_map(Result::ok)
+            .map(Ok);
+        Ok(Response::new(Box::pin(pushes)))
     }
 }
 
@@ -150,6 +178,12 @@ pub fn calls_reply(method: &Method, path: &str, mock: &MockResolver) -> (StatusC
             mock.calls.store(0, Ordering::Relaxed);
             (StatusCode::OK, "{\"calls\":0}".to_owned())
         }
+        (&Method::POST, p) if p.starts_with("/_mock/invalidate/") => {
+            let rest = &p["/_mock/invalidate/".len()..];
+            let (tenant, ns) = rest.split_once('/').unwrap_or((rest, ""));
+            let n = mock.invalidate(tenant, ns);
+            (StatusCode::OK, format!("{{\"watchers\":{n}}}"))
+        }
         _ => (
             StatusCode::NOT_FOUND,
             "{\"error\":\"not found\"}".to_owned(),
@@ -157,18 +191,23 @@ pub fn calls_reply(method: &Method, path: &str, mock: &MockResolver) -> (StatusC
     }
 }
 
-/// Bind the resolver's Unix socket, replacing a stale socket file.
+/// Bind the resolver's Unix socket, replacing a stale socket file, open to
+/// every user: Envoy connects as its own (uid 101 in the stock image).
 ///
 /// # Errors
 ///
-/// If the old file cannot be removed or the socket cannot be bound.
+/// If the old file cannot be removed, or the socket cannot be bound or
+/// chmod-ed.
 pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::PermissionsExt as _;
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    UnixListener::bind(path)
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
+    Ok(listener)
 }
 
 /// Serve the resolver on the `grpc` connections and the counter on the

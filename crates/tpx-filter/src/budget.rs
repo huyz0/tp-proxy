@@ -12,13 +12,20 @@
 //! stream ends, and the waiters that then fit are admitted in arrival
 //! order and woken.
 //!
-//! One budget per worker thread, with no lock or atomic, as the filter's
-//! pools are: a stream lives on one worker.
+//! In Envoy, one budget per worker thread, with no lock or atomic, as the
+//! filter's pools are: a stream lives on one worker. The ext_proc service
+//! moves a stream's task between threads, so its brain keeps one budget
+//! for the process behind a lock instead ([`Home::Shared`], P17).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::actions::Resume;
+use tpx_cache::Cache;
+use tpx_core::{Clock, Resolver};
+
+use crate::actions::{Resume, Spawn};
+use crate::{Brain, Settings};
 
 /// A request's place in the budget.
 pub(crate) type Place = u64;
@@ -116,14 +123,55 @@ thread_local! {
 }
 
 /// Run `f` on this worker's budget.
+#[cfg(test)]
 pub(crate) fn with<T>(f: impl FnOnce(&mut Budget) -> T) -> T {
-    BUDGET.with(|b| f(&mut b.borrow_mut()))
+    Home::Worker.with(f)
 }
 
-/// Release `place` on this worker and wake who it lets in.
-pub(crate) fn release(limit: u64, place: Place) {
-    for r in with(|b| b.release(limit, place)) {
-        r.resume();
+/// Where a brain's budget lives.
+#[derive(Clone, Default)]
+pub(crate) enum Home {
+    /// One per worker thread: Envoy runs a stream on one worker.
+    #[default]
+    Worker,
+    /// One for the process: the host moves a stream between threads.
+    Shared(Arc<Mutex<Budget>>),
+}
+
+impl Home {
+    /// Run `f` on the budget.
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Budget) -> T) -> T {
+        match self {
+            Self::Worker => BUDGET.with(|b| f(&mut b.borrow_mut())),
+            // The budget holds no invariant a panic midway could break
+            // that a later release would not repair.
+            Self::Shared(b) => f(&mut b.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    /// Release `place` and wake who it lets in, once the budget is no
+    /// longer borrowed.
+    pub(crate) fn release(&self, limit: u64, place: Place) {
+        for r in self.with(|b| b.release(limit, place)) {
+            r.resume();
+        }
+    }
+}
+
+impl<R: Resolver + 'static> Brain<R> {
+    /// As [`Brain::new`], for a host that moves a stream between threads
+    /// (the ext_proc service's runtime): the capture budget is one for the
+    /// process, behind a lock, so a stream releases what it was charged
+    /// wherever it ends (ADR 0037).
+    pub fn new_shared_budget(
+        cache: Cache,
+        resolver: Arc<R>,
+        spawner: Arc<dyn Spawn>,
+        clock: Arc<dyn Clock>,
+        settings: Settings,
+    ) -> Arc<Self> {
+        let home = Home::Shared(Arc::default());
+        Self::build(cache, resolver, spawner, clock, settings, home)
     }
 }
 

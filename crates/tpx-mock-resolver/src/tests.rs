@@ -95,7 +95,7 @@ async fn refusals_and_failures_carry_the_contract_codes() {
     let watch = m
         .watch_invalidations(Request::new(proto::WatchRequest {}))
         .await;
-    assert_eq!(watch.unwrap_err().code(), tonic::Code::Unimplemented);
+    assert!(watch.is_ok(), "the mock offers the watch since P17");
 }
 
 #[tokio::test(start_paused = true)]
@@ -208,6 +208,49 @@ async fn serves_grpc_and_the_side_port_on_any_stream() {
     assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
     assert!(reply.contains("application/json"), "{reply}");
     assert!(reply.ends_with("{\"calls\":1}"), "{reply}");
+}
+
+/// The side port pushes an invalidation to every open watch, and none
+/// when nobody watches.
+#[tokio::test]
+async fn an_invalidation_posted_to_the_side_port_reaches_the_watch() {
+    use tpx_resolver::proto::tenant_resolver_client::TenantResolverClient;
+
+    let m = MockResolver::default();
+    let (grpc, _calls) = serve_in_memory(&m);
+    let mut grpc = Some(grpc);
+    let channel = tonic::transport::Endpoint::from_static("http://mock")
+        .connect_with_connector(tower::service_fn(move |_| {
+            let io = grpc
+                .take()
+                .ok_or_else(|| io::Error::other("one connection"));
+            async move { io.map(TokioIo::new) }
+        }))
+        .await
+        .unwrap();
+    assert_eq!(m.invalidate("acme", ""), 0, "nobody watches yet");
+    let mut client = TenantResolverClient::new(channel);
+    let mut watch = client
+        .watch_invalidations(proto::WatchRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let pushed = |path| calls_reply(&Method::POST, path, &m);
+    assert_eq!(
+        pushed("/_mock/invalidate/acme/orders"),
+        (StatusCode::OK, "{\"watchers\":1}".to_owned())
+    );
+    assert_eq!(pushed("/_mock/invalidate/acme").0, StatusCode::OK);
+    let one = watch.message().await.unwrap().unwrap();
+    assert_eq!(
+        (one.tenant_id.as_str(), one.logical_namespace.as_str()),
+        ("acme", "orders")
+    );
+    let all = watch.message().await.unwrap().unwrap();
+    assert_eq!(
+        (all.tenant_id.as_str(), all.logical_namespace.as_str()),
+        ("acme", "")
+    );
 }
 
 #[tokio::test]

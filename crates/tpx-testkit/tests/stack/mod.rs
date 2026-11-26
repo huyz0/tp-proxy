@@ -68,6 +68,9 @@ pub struct Stack {
     pub envoy: Running,
     /// The ext_proc service, on that backend.
     pub extproc: Option<Running>,
+    /// With capture on ext_proc: the service the leg without capture
+    /// reaches.
+    pub extproc_nocapture: Option<Running>,
     /// With capture: the bridge and its broker.
     pub bridge: Option<Running>,
     pub redpanda: Option<Running>,
@@ -175,7 +178,7 @@ pub async fn up_configured(
         None => (None, None),
     };
     let mirror = bridge.as_ref().map(Running::internal_addr);
-    let (mut svc, extproc) = envoy_for(
+    let (mut svc, extproc, extproc_nocapture) = envoy_for(
         backend,
         &net,
         (&mock, &minifugu),
@@ -203,6 +206,7 @@ pub async fn up_configured(
         backend,
         envoy,
         extproc,
+        extproc_nocapture,
         bridge,
         redpanda,
         resolver,
@@ -309,6 +313,29 @@ impl Stack {
     /// The mock's recording, oldest first.
     pub async fn recorded(&self) -> Vec<Value> {
         self.direct_mock().await.mock_requests().await.unwrap()
+    }
+
+    /// Push an invalidation through the mock resolver, retrying until the
+    /// proxy's watch is open to receive it; `ns` empty is the whole tenant.
+    pub async fn invalidate(&self, tenant: &str, ns: &str) {
+        let base = self.resolver.url().await.unwrap();
+        let url = format!("{base}/_mock/invalidate/{tenant}/{ns}");
+        for _ in 0..100 {
+            let v: Value = self
+                .http
+                .post(&url)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if v["watchers"].as_u64() > Some(0) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("the proxy never opened its invalidation watch");
     }
 
     /// Resolves the mock resolver has answered.

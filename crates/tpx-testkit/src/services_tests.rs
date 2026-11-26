@@ -41,7 +41,10 @@ fn the_module_envoy_shares_the_resolver_volume_on_one_worker() {
     assert_eq!(r.ready_target(), (9901, "/_mock/calls"));
     let e = module_envoy("x", 10000, "tpx-module:dev").with_file("/k", b"v");
     assert_eq!(e.volumes, r.volumes);
-    assert!(e.env.contains(&("ENVOY_UID".to_owned(), "0".to_owned())));
+    assert!(
+        !e.env.iter().any(|(k, _)| k == "ENVOY_UID"),
+        "P17-AC4: Envoy runs as the image's uid 101, as the guide runs it"
+    );
     assert_eq!(e.cmd, ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]);
     assert_eq!(e.files.last().unwrap().0, "/k");
     assert!(RESOLVER_SOCKET.starts_with(RESOLVER_DIR));

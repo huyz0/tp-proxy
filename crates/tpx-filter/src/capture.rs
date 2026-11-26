@@ -25,7 +25,7 @@ use tpx_route::local_reply;
 
 use crate::actions::{BodyPart, CaptureEvent, CaptureMetric, EnvoyActions, Metric};
 use crate::body::Step;
-use crate::budget::{self, Admit, Place};
+use crate::budget::{Admit, Home, Place};
 use crate::capture_headers::{content_length, copied};
 use crate::filter::{Filter, State};
 use crate::{Ack, HeadersStatus, RequestHeaders, Strip};
@@ -53,6 +53,7 @@ pub(crate) enum Phase {
 /// One captured request's dealings with the bridge.
 pub(crate) struct Capture {
     pub(crate) phase: Phase,
+    home: Home,
     place: Place,
     limit: u64,
     headers: Vec<(&'static str, Vec<u8>)>,
@@ -81,7 +82,7 @@ pub(crate) struct Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        budget::release(self.limit, self.place);
+        self.home.release(self.limit, self.place);
     }
 }
 
@@ -107,7 +108,8 @@ impl<R: Resolver + 'static> Filter<R> {
         // At most a window: no more of the body is ever sent and unread.
         let window = settings.stream_window_bytes;
         let charged = length.map_or(window, |l| l.min(window));
-        let admit = budget::with(|b| b.admit(limit, charged, a.resumer()));
+        let home = self.brain.budget.clone();
+        let admit = home.with(|b| b.admit(limit, charged, a.resumer()));
         let (place, phase) = match admit {
             Admit::Now(p) => (p, Phase::Backoff),
             Admit::Queued(p) => {
@@ -117,6 +119,7 @@ impl<R: Resolver + 'static> Filter<R> {
         };
         self.capture = Some(Box::new(Capture {
             phase,
+            home,
             place,
             limit,
             headers: copied(a, &settings.cluster),
@@ -225,7 +228,7 @@ impl<R: Resolver + 'static> Filter<R> {
             return;
         }
         let due = match cap.phase {
-            Phase::Queued => budget::with(|b| b.is_admitted(cap.place)),
+            Phase::Queued => cap.home.with(|b| b.is_admitted(cap.place)),
             Phase::Backoff => now >= cap.retry_at,
             Phase::Admitting | Phase::Admitted => false,
         };
@@ -291,7 +294,7 @@ impl<R: Resolver + 'static> Filter<R> {
             Phase::Admitted => {}
         }
         // The charge goes now, not when the response does.
-        budget::release(cap.limit, cap.place);
+        cap.home.release(cap.limit, cap.place);
         if cap.response_held {
             cap.response_held = false;
             if ack != Some(Ack::Spooled) {

@@ -53,21 +53,34 @@ async fn run(args: &[String]) -> Result<(), String> {
         "tpx-bridge: capture streams on {}, admin on {}",
         config.mirror_listen, config.admin_listen
     );
-    tokio::spawn(serve_admin(admin, Arc::clone(&bridge.shared.metrics)));
+    tokio::spawn(serve_admin(admin, bridge.admin()));
     // On SIGTERM, refuse new streams and wait, up to `drain`, for the
     // admitted ones: each ends once its record is spooled. One still
     // uploading or waiting on turbopuffer past that is abandoned, and the
     // filter counts it `capture_lost`.
+    // A pipeline task that stops ends the bridge too (P17, H9): no ack
+    // would reach the streams it admits, so a restart serves them better.
     let drain = bridge.mirrors.ack_timeout + DRAIN_MARGIN;
+    let health = bridge.health.clone();
+    let stopping = async {
+        tokio::select! {
+            () = stop() => {}
+            () = health.stopped() => {}
+        }
+    };
     if let Drained::Abandoned(n) =
-        serve_mirrors(mirrors, bridge.mirrors.clone(), stop(), drain).await
+        serve_mirrors(mirrors, bridge.mirrors.clone(), stopping, drain).await
     {
         eprintln!("tpx-bridge: stopped with {n} capture connections still open after {drain:?}");
     }
     // What is spooled and not yet in Kafka is sent again after a restart;
     // this only saves the duplicates a clean stop would cause.
     producer.flush(FLUSH_ON_STOP);
-    Ok(())
+    if bridge.health.is_up() {
+        Ok(())
+    } else {
+        Err("a pipeline task stopped".into())
+    }
 }
 
 /// How much longer than a stream's ack timeout a stop waits for the

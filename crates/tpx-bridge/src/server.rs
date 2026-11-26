@@ -23,6 +23,7 @@ use tpx_core::capture::Producer;
 use crate::acks::Acks;
 use crate::claim::ClaimStore;
 use crate::config::Config;
+use crate::health::{Health, guarded};
 use crate::metrics::Metrics;
 use crate::mirror::Mirrors;
 use crate::pipeline::{Shared, run_builder, run_join, run_sender};
@@ -41,6 +42,8 @@ pub struct Bridge {
     pub shared: Shared,
     /// The join, builder and sender tasks.
     pub tasks: Vec<JoinHandle<()>>,
+    /// Down once any of them has stopped.
+    pub health: Health,
 }
 
 impl Bridge {
@@ -71,21 +74,31 @@ impl Bridge {
         };
         let (events, events_rx) = mpsc::channel(EVENTS);
         let (records, records_rx) = mpsc::channel(crate::pipeline::BATCH * 4);
+        let health = Health::default();
         let tasks = vec![
-            tokio::spawn(run_join(
-                events_rx,
-                config.limits(),
-                shared.clone(),
-                records,
-                claims.clone(),
+            tokio::spawn(guarded(
+                health.guard("join"),
+                run_join(
+                    events_rx,
+                    config.limits(),
+                    shared.clone(),
+                    records,
+                    claims.clone(),
+                ),
             )),
-            tokio::spawn(run_builder(
-                records_rx,
-                shared.clone(),
-                config.inline_cap_bytes,
-                claims.clone(),
+            tokio::spawn(guarded(
+                health.guard("builder"),
+                run_builder(
+                    records_rx,
+                    shared.clone(),
+                    config.inline_cap_bytes,
+                    claims.clone(),
+                ),
             )),
-            tokio::spawn(run_sender(producer, shared.clone())),
+            tokio::spawn(guarded(
+                health.guard("sender"),
+                run_sender(producer, shared.clone()),
+            )),
         ];
         Ok(Self {
             mirrors: Mirrors {
@@ -102,7 +115,18 @@ impl Bridge {
             },
             shared,
             tasks,
+            health,
         })
+    }
+
+    /// What the admin listener reports.
+    #[must_use]
+    pub fn admin(&self) -> Admin {
+        Admin {
+            metrics: Arc::clone(&self.shared.metrics),
+            health: self.health.clone(),
+            room: self.shared.room.clone(),
+        }
     }
 }
 
@@ -181,28 +205,48 @@ fn admitted_bytes(config: &Config) -> u64 {
     u64::try_from(config.max_pending_bytes.saturating_add(decided)).unwrap_or(u64::MAX)
 }
 
-/// The admin answer for `path`.
+/// What `/metrics`, `/live` and `/ready` read.
+#[derive(Debug, Clone)]
+pub struct Admin {
+    /// The counters and gauges.
+    pub metrics: Arc<Metrics>,
+    /// Whether every pipeline task runs.
+    pub health: Health,
+    /// Whether the spool takes new streams.
+    pub room: Room,
+}
+
+/// The admin answer for `path`. `/live` fails once a pipeline task has
+/// stopped; `/ready` also fails while the spool is full, when every new
+/// capture stream would be refused (P17, H9 of the review).
 #[must_use]
-pub fn admin_reply(path: &str, metrics: &Metrics) -> (StatusCode, String) {
+pub fn admin_reply(path: &str, admin: &Admin) -> (StatusCode, String) {
     match path {
-        "/metrics" => (StatusCode::OK, metrics.render()),
+        "/metrics" => (StatusCode::OK, admin.metrics.render()),
+        "/live" | "/ready" if !admin.health.is_up() => {
+            (StatusCode::SERVICE_UNAVAILABLE, "pipeline stopped\n".into())
+        }
+        "/live" => (StatusCode::OK, "live\n".into()),
+        "/ready" if !admin.room.has_room() => {
+            (StatusCode::SERVICE_UNAVAILABLE, "spool full\n".into())
+        }
         "/ready" => (StatusCode::OK, "ready\n".into()),
         _ => (StatusCode::NOT_FOUND, String::new()),
     }
 }
 
-/// Serve `/metrics` and `/ready`.
-pub async fn serve_admin<S, Io>(mut incoming: S, metrics: Arc<Metrics>)
+/// Serve `/metrics`, `/live` and `/ready`.
+pub async fn serve_admin<S, Io>(mut incoming: S, admin: Admin)
 where
     S: Stream<Item = io::Result<Io>> + Unpin,
     Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     while let Some(conn) = incoming.next().await {
         let Ok(io) = conn else { continue };
-        let metrics = Arc::clone(&metrics);
+        let admin = admin.clone();
         tokio::spawn(async move {
             let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
-                let (status, body) = admin_reply(req.uri().path(), &metrics);
+                let (status, body) = admin_reply(req.uri().path(), &admin);
                 let mut r = Response::new(Full::new(Bytes::from(body)));
                 *r.status_mut() = status;
                 async move { Ok::<_, Infallible>(r) }

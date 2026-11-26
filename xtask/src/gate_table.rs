@@ -270,6 +270,39 @@ pub const GATES: &[(&str, &[Check])] = &[
             },
         ],
     ),
+    // P17: review fixes, the remaining high findings. The changed crates
+    // hold their floors, every criterion is traced, and the tiers the
+    // fixes touch pass on both backends.
+    (
+        "P17",
+        &[
+            Check::Ci,
+            Check::Coverage(&[
+                "tpx-resolver",
+                "tpx-mock-resolver",
+                "tpx-route",
+                "tpx-filter",
+                "tpx-extproc",
+                "tpx-bridge",
+                "tpx-testkit",
+            ]),
+            Check::Traced,
+            Check::E2e(&[
+                "read",
+                "read --backend extproc",
+                "write",
+                "write --backend extproc",
+                "isolation",
+                "isolation --backend extproc",
+                "capture",
+                "capture --backend extproc",
+            ]),
+            // Judged on the last run's record: capture on ext_proc.
+            Check::CaptureWrite {
+                p50_us: CAPTURE_ADDED_P50_US,
+            },
+        ],
+    ),
 ];
 
 #[cfg(test)]

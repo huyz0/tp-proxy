@@ -28,3 +28,12 @@ See [soak.md](soak.md).
 1,000 concurrent requests for one new tenant, the resolver holding the
 resolve 500 ms: 1 resolver call, every request routed (404 from the mock,
 which holds no such namespace). Budget: exactly 1.
+
+## Capture on ext_proc
+
+P09-AC7 on the ext_proc backend (P17, ADR 0037), 1,000 paired small
+writes through the capturing listener and the one beside it without
+capture, on the 4-vCPU Docker host, 2026-11-26: p50 2.99 ms captured and
+1.66 ms not, 1.35 ms added, against the module's 1.4 to 1.5 ms (ADR
+0031) and the 2 ms budget. The bridge's own wait (two round trips and the
+spool's `fdatasync`) is most of it on both backends.

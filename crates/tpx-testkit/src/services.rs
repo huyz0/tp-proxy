@@ -228,13 +228,12 @@ pub fn envoy(bootstrap: &str, listen_port: u16, module_image: Option<&str>) -> S
 }
 
 /// The module image running `bootstrap` on one worker (P07-AC6 needs one),
-/// as root so it can reach the resolver socket in the shared volume, which
-/// the mock resolver creates as root.
+/// as the image's own user (uid 101), as the guide runs it: the resolver
+/// socket in the shared volume must be open to it (P17, H11).
 #[must_use]
 pub fn module_envoy(bootstrap: &str, listen_port: u16, image: &str) -> Service {
-    let mut s = envoy(bootstrap, listen_port, Some(image))
-        .with_volume(RESOLVER_VOLUME, RESOLVER_DIR)
-        .with_env("ENVOY_UID", "0");
+    let mut s =
+        envoy(bootstrap, listen_port, Some(image)).with_volume(RESOLVER_VOLUME, RESOLVER_DIR);
     s.cmd = ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]
         .map(String::from)
         .to_vec();
@@ -242,13 +241,11 @@ pub fn module_envoy(bootstrap: &str, listen_port: u16, image: &str) -> Service {
 }
 
 /// Stock Envoy running `bootstrap` on one worker in front of the ext_proc
-/// service, sharing the volume its socket is in, as root like
+/// service, sharing the volume its socket is in, as uid 101 like
 /// [`module_envoy`].
 #[must_use]
 pub fn extproc_envoy(bootstrap: &str, listen_port: u16) -> Service {
-    let mut s = envoy(bootstrap, listen_port, None)
-        .with_volume(RESOLVER_VOLUME, RESOLVER_DIR)
-        .with_env("ENVOY_UID", "0");
+    let mut s = envoy(bootstrap, listen_port, None).with_volume(RESOLVER_VOLUME, RESOLVER_DIR);
     s.cmd = ["-c", ENVOY_BOOTSTRAP_PATH, "--concurrency", "1"]
         .map(String::from)
         .to_vec();
@@ -282,6 +279,9 @@ pub fn extproc(config: &str) -> Service {
         EXTPROC_CONFIG.to_owned(),
         "--socket".to_owned(),
         EXTPROC_SOCKET.to_owned(),
+        // The volume is shared with Envoy alone; Envoy runs as uid 101.
+        "--socket-mode".to_owned(),
+        "0666".to_owned(),
         "--metrics-addr".to_owned(),
         format!("0.0.0.0:{EXTPROC_METRICS_PORT}"),
     ]

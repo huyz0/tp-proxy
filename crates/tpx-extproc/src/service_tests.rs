@@ -141,16 +141,21 @@ async fn the_binary_wiring_serves_without_a_resolver_and_reports_it_down() {
 }
 
 #[tokio::test]
-async fn binding_replaces_a_stale_socket_and_reports_real_failures() {
+async fn p17_ac4_binding_sets_the_mode_replaces_a_stale_socket_and_reports_failures() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("e.sock");
-    drop(bind_socket(&path).unwrap());
+    drop(bind_socket(&path, 0o660).unwrap());
     assert!(path.exists(), "left behind, as after a crash");
-    drop(bind_socket(&path).unwrap());
-    assert!(bind_socket(&dir.path().join("missing/e.sock")).is_err());
+    drop(bind_socket(&path, 0o666).unwrap());
+    // P17-AC4: the socket has the mode asked for, not the umask's.
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions())
+            & 0o777;
+    assert_eq!(mode, 0o666);
+    assert!(bind_socket(&dir.path().join("missing/e.sock"), 0o660).is_err());
     let not_a_socket = dir.path().join("dir");
     std::fs::create_dir(&not_a_socket).unwrap();
-    assert!(bind_socket(&not_a_socket).is_err());
+    assert!(bind_socket(&not_a_socket, 0o660).is_err());
 }
 
 #[test]

@@ -9,8 +9,8 @@
 mod stack;
 
 use serde_json::json;
-use stack::up;
 use stack::writes::{copy_isolated, encryption_refused, member, received};
+use stack::{up, up_for_latency};
 
 /// P08-AC5: a copy maps to the tenant's own namespace, never another's,
 /// and `source_api_key` never reaches upstream.
@@ -188,4 +188,49 @@ async fn prove_the_encryption_and_isolation_checks_fail_without_the_module() {
     )
     .await
     .unwrap();
+}
+/// P17-AC2: an async copy's `Location` names the logical namespace, and
+/// polling it through the proxy reaches the operation.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e isolation"]
+async fn p17_ac2_an_async_operation_is_polled_through_its_location() {
+    // The decision header off, as a deploy runs: on ext_proc the mapping
+    // must not depend on the response headers it asks for.
+    let s = up_for_latency("w-loc", false).await;
+    let tenant = "region-b-acme";
+    s.direct_mock()
+        .await
+        .write(
+            &format!("t_{tenant}__orders"),
+            &json!({"upsert_rows": [{"id": 1}]}),
+        )
+        .await
+        .unwrap()
+        .ok()
+        .unwrap();
+    let body = json!({"source_namespace": "orders"});
+    let r = s
+        .call("POST", "/v2/namespaces/ac/async", Some(tenant), Some(&body))
+        .await;
+    assert_eq!(r.status, 202, "{:?}", r.body);
+    let location = r.headers["location"].to_str().unwrap().to_owned();
+    let token = r.body["token"].as_str().unwrap();
+    assert_eq!(location, format!("/v1/namespaces/ac/operations/{token}"));
+    let polled = s.call("GET", &location, Some(tenant), None).await;
+    assert_eq!(polled.status, 200, "{:?}", polled.body);
+    assert_eq!(polled.body["status"], "finished");
+}
+
+/// P17-AC3: Envoy answers `/healthz` itself, before the brain: no resolve,
+/// nothing upstream, whatever the caller sends.
+#[tokio::test]
+#[ignore = "docker: cargo xtask e2e isolation"]
+async fn p17_ac3_envoy_answers_healthz_before_the_brain() {
+    let s = up("w-hz", false).await;
+    for tenant in [None, Some("region-b-acme")] {
+        let r = s.call("GET", "/healthz", tenant, None).await;
+        assert_eq!(r.status, 200, "{tenant:?}");
+    }
+    assert_eq!(s.resolver_calls().await, 0);
+    assert!(s.recorded().await.is_empty());
 }

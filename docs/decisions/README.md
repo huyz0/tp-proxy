@@ -42,3 +42,4 @@ checks numbering and sections. Write one with the `adr` skill.
 | [0034](0034-cached-grants-are-per-caller-and-route-class.md) | Cached grants are per caller and route class: each fingerprint holds its own grant, and a read's answer never serves a mutation |
 | [0035](0035-capture-records-leave-in-completion-order.md) | Capture records leave in completion order: a write never waits for another in its namespace; sequential writes stay ordered |
 | [0036](0036-capture-records-are-zstd-compressed.md) | Capture records are zstd-compressed (level 1) by default; the operator's `kafka` settings can choose another codec |
+| [0037](0037-extproc-captures-on-its-own-bridge-connection.md) | The ext_proc backend captures on its own HTTP/2 connection to the bridge, tells Envoy to wait for each hold, and keeps one budget for the process |

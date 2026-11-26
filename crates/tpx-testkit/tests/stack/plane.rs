@@ -1,6 +1,7 @@
 //! The Envoy service for a backend, in front of the stack's mock and
 //! minifugu, with the ext_proc service it needs.
 
+use serde_json::Value;
 use tpx_testkit::envoy::{
     Capture, ExtProcBootstrap, ModuleBootstrap, RegionCluster, extproc_bootstrap, module_bootstrap,
 };
@@ -19,7 +20,7 @@ pub async fn envoy_for(
     plain: bool,
     decision: bool,
     mirror: Option<&str>,
-) -> (tpx_testkit::Service, Option<Running>) {
+) -> Plane {
     let (mock_addr, mf_addr) = (mock.internal_addr(), minifugu.internal_addr());
     let regions = [
         RegionCluster {
@@ -40,9 +41,17 @@ pub async fn envoy_for(
     data_plane(backend, net, &regions, &config, plain_to, mirror).await
 }
 
-/// The Envoy service for `backend`, and the ext_proc service it needs,
+/// Envoy's service, not started; on ext_proc, its service, started, and
+/// with capture the second service the leg without capture reaches.
+pub type Plane = (tpx_testkit::Service, Option<Running>, Option<Running>);
+
+/// Where the ext_proc leg without capture listens, beside [`EXTPROC_SOCKET`].
+const NOCAPTURE_SOCKET: &str = "/run/tpx/nocapture.sock";
+
+/// The Envoy service for `backend`, and the ext_proc services it needs,
 /// already started. With `mirror` (the bridge's `host:9090`), the module
-/// captures on streams to it (ADR 0031).
+/// captures on streams to it (ADR 0031), and the ext_proc service on its
+/// own connection to it (ADR 0037); [`NOCAPTURE_PORT`] does not.
 async fn data_plane(
     backend: Backend,
     net: &Network,
@@ -50,7 +59,7 @@ async fn data_plane(
     config: &str,
     plain_to: Option<(u16, &str)>,
     mirror: Option<&str>,
-) -> (tpx_testkit::Service, Option<Running>) {
+) -> Plane {
     match backend {
         Backend::Module => {
             let bootstrap = module_bootstrap(&ModuleBootstrap {
@@ -67,13 +76,30 @@ async fn data_plane(
             .unwrap();
             let svc =
                 module_envoy(&bootstrap, 10000, IMAGE).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
-            (svc, None)
+            (svc, None, None)
         }
         Backend::ExtProc => {
-            assert!(mirror.is_none(), "the ext_proc backend does not capture");
             // The service reads the key file, and its socket must exist
             // before Envoy connects.
-            let x = extproc(config).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
+            let service =
+                |config: &str| extproc(config).with_file(KEY_FILE, UPSTREAM_KEY.as_bytes());
+            let (x, compare) = match mirror {
+                None => (service(config), None),
+                Some(m) => {
+                    let mut c: Value = serde_json::from_str(config).unwrap();
+                    c["capture"] = serde_json::json!({"cluster": "tpx_bridge"});
+                    let mut x = service(&c.to_string());
+                    x.cmd.extend(["--bridge".to_owned(), m.to_owned()]);
+                    let mut n = service(config);
+                    n.alias = "extproc-nocapture".into();
+                    for a in &mut n.cmd {
+                        if a == EXTPROC_SOCKET {
+                            NOCAPTURE_SOCKET.clone_into(a);
+                        }
+                    }
+                    (x, Some(start(n, net).await.unwrap()))
+                }
+            };
             let x = start(x, net).await.unwrap();
             let bootstrap = extproc_bootstrap(&ExtProcBootstrap {
                 listen_port: 10000,
@@ -81,9 +107,11 @@ async fn data_plane(
                 regions,
                 socket: EXTPROC_SOCKET,
                 message_timeout_ms: MESSAGE_TIMEOUT_MS,
+                compare: compare.as_ref().map(|_| (NOCAPTURE_PORT, NOCAPTURE_SOCKET)),
+                capture: compare.is_some(),
             })
             .unwrap();
-            (extproc_envoy(&bootstrap, 10000), Some(x))
+            (extproc_envoy(&bootstrap, 10000), Some(x), compare)
         }
     }
 }

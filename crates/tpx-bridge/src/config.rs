@@ -49,7 +49,7 @@ pub struct Config {
     /// bridge trusts what a capture stream says about its tenant, so only
     /// Envoy on the same host may reach it (P14, C3 of the review).
     pub mirror_listen: SocketAddr,
-    /// `/metrics` and `/ready`.
+    /// `/metrics`, `/live` and `/ready`.
     pub admin_listen: SocketAddr,
     /// The spool directory.
     pub spool_dir: PathBuf,

@@ -79,3 +79,22 @@ jobs:
         with:
           name: perf-records
           path: target/perf
+
+  # P17 (H10): the Docker tiers too slow for a pull request.
+  e2e:
+    name: xtask e2e ${{ matrix.tiers }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tiers:
+          - extproc docs
+          - replay
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo xtask e2e ${{ matrix.tiers }}

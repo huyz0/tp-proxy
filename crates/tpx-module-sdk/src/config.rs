@@ -109,6 +109,12 @@ fn build<EC: EnvoyHttpFilterConfig>(envoy: &mut EC, raw: &[u8]) -> Result<TpxCon
         },
         Arc::clone(&clock),
     );
+    // Push invalidation (ADR 0006): drop a revoked grant at once, not at
+    // its TTL. A resolver that does not offer it ends the watch quietly.
+    let watched = cache.clone();
+    drop(resolver.watch_invalidations(move |tenant, ns| {
+        let _ = watched.invalidate(tenant, ns);
+    }));
     let brain = Brain::new(
         cache,
         Arc::new(resolver),

@@ -88,10 +88,10 @@ fn the_worker_budget_wakes_on_release() {
     let Admit::Queued(q) = with(|b| b.admit(4, 4, r)) else {
         panic!()
     };
-    release(4, a);
+    Home::Worker.release(4, a);
     assert_eq!(woke.load(Ordering::SeqCst), 1);
     assert!(with(|b| b.is_admitted(q)));
-    release(4, q);
+    Home::Worker.release(4, q);
 }
 
 #[derive(Debug, Clone)]
@@ -151,4 +151,31 @@ proptest! {
         prop_assert_eq!(order, arrivals);
         prop_assert_eq!(b.used(), 0);
     }
+}
+
+/// P17-AC5: a shared budget is one for the process, so a stream charged
+/// on one thread and released on another frees its charge and wakes the
+/// waiter, as an ext_proc task that moved between threads must.
+#[test]
+fn p17_ac5_a_shared_budget_is_released_from_any_thread() {
+    let home = Home::Shared(Arc::default());
+    let Admit::Now(a) = home.with(|b| b.admit(4, 4, count().1)) else {
+        panic!("empty budget")
+    };
+    let (woke, r) = count();
+    let Admit::Queued(q) = home.with(|b| b.admit(4, 4, r)) else {
+        panic!("full budget")
+    };
+    let other = home.clone();
+    std::thread::spawn(move || other.release(4, a))
+        .join()
+        .unwrap();
+    assert_eq!(woke.load(Ordering::SeqCst), 1);
+    assert!(home.with(|b| b.is_admitted(q)));
+    assert_eq!(home.with(|b| b.used()), 4);
+    assert_eq!(
+        Home::Worker.with(|b| b.used()),
+        0,
+        "no worker budget touched"
+    );
 }

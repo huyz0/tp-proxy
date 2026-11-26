@@ -112,17 +112,43 @@ pub(crate) fn local_reply(reply: &LocalReply) -> ImmediateResponse {
 ///
 /// A scanned route streams its request body and sends trailers, which end
 /// the body. A mapped route (list, metadata) sends its response headers and
-/// its whole response body. With the decision header on, every routed
-/// request sends its response headers. Nothing else is asked for, so a
-/// query costs one round trip (two with the decision header).
+/// its whole response body. With `response_headers` (the decision header
+/// is on, or the request asks for an asynchronous answer whose `202`
+/// `Location` is mapped, H7), every routed request sends its response
+/// headers. A captured request (ADR 0037)
+/// streams its body, as a scanned one does, and sends its response
+/// headers, whose status the bridge is told. Nothing else is asked for, so
+/// a query costs one round trip (two with the decision header).
 #[must_use]
-pub fn mode_for(route: Option<Route>, decision_header: bool) -> Option<ProcessingMode> {
+pub fn mode_for(
+    route: Option<Route>,
+    response_headers: bool,
+    captured: bool,
+) -> Option<ProcessingMode> {
     let route = route?;
-    let (scan, map) = (route.scans_body(), route.maps_response());
-    if !scan && !map && !decision_header {
+    let (scan, map) = (route.scans_body() || captured, route.maps_response());
+    if !scan && !map && !response_headers {
         return None;
     }
-    Some(mode(scan, map, map || decision_header))
+    // An async copy always answers `202` with a `Location` to map.
+    let location = route == Route::AsyncCopy;
+    Some(mode(
+        scan,
+        map,
+        map || response_headers || captured || location,
+    ))
+}
+
+/// Whether a request's `prefer` header asks for an asynchronous answer:
+/// turbopuffer then answers `202` with a `Location` the brain maps (H7).
+/// Only such a request pays the response header round trip for it.
+#[must_use]
+pub fn prefers_async(prefer: Option<&[u8]>) -> bool {
+    const ASYNC: &[u8] = b"respond-async";
+    prefer.is_some_and(|v| {
+        v.windows(ASYNC.len())
+            .any(|w| w.eq_ignore_ascii_case(ASYNC))
+    })
 }
 
 fn mode(scan: bool, map: bool, response_headers: bool) -> ProcessingMode {
@@ -255,9 +281,9 @@ mod tests {
 
     #[test]
     fn a_query_needs_no_override_unless_the_decision_header_is_on() {
-        assert_eq!(mode_for(Some(Route::Query), false), None);
-        assert_eq!(mode_for(None, true), None);
-        let m = mode_for(Some(Route::Query), true).unwrap();
+        assert_eq!(mode_for(Some(Route::Query), false, false), None);
+        assert_eq!(mode_for(None, true, false), None);
+        let m = mode_for(Some(Route::Query), true, false).unwrap();
         assert_eq!(m.response_header_mode, i32::from(HeaderSendMode::Send));
         assert_eq!(m.request_body_mode, i32::from(BodySendMode::None));
         assert_eq!(m.response_body_mode, i32::from(BodySendMode::None));
@@ -265,11 +291,11 @@ mod tests {
 
     #[test]
     fn a_write_streams_its_body_and_a_list_buffers_its_response() {
-        let w = mode_for(Some(Route::Write), false).unwrap();
+        let w = mode_for(Some(Route::Write), false, false).unwrap();
         assert_eq!(w.request_body_mode, i32::from(BodySendMode::Streamed));
         assert_eq!(w.request_trailer_mode, i32::from(HeaderSendMode::Send));
         assert_eq!(w.response_header_mode, i32::from(HeaderSendMode::Skip));
-        let l = mode_for(Some(Route::List), false).unwrap();
+        let l = mode_for(Some(Route::List), false, false).unwrap();
         assert_eq!(l.response_body_mode, i32::from(BodySendMode::Buffered));
         assert_eq!(l.response_header_mode, i32::from(HeaderSendMode::Send));
         assert_eq!(l.request_body_mode, i32::from(BodySendMode::None));
@@ -281,13 +307,53 @@ mod tests {
         }
     }
 
+    /// P17-AC5: a captured request streams its body to the brain, which
+    /// sends it on to the bridge, and sends its response headers, whose
+    /// status ends the capture stream.
+    #[test]
+    fn p17_ac5_a_captured_request_streams_its_body_and_sends_its_response_headers() {
+        for route in [Route::Write, Route::UpdateSchema, Route::DeleteNamespace] {
+            let m = mode_for(Some(route), false, true).unwrap();
+            assert_eq!(m.request_body_mode, i32::from(BodySendMode::Streamed));
+            assert_eq!(m.request_trailer_mode, i32::from(HeaderSendMode::Send));
+            assert_eq!(m.response_header_mode, i32::from(HeaderSendMode::Send));
+            assert_eq!(m.response_body_mode, i32::from(BodySendMode::None));
+        }
+    }
+
+    /// P17-AC2: a request asking for an asynchronous answer sends its
+    /// response headers, so the `Location` of its `202` is mapped even with
+    /// the decision header off; an ordinary write does not pay for it.
+    #[test]
+    fn p17_ac2_an_async_request_sends_its_response_headers() {
+        assert!(prefers_async(Some(b"respond-async")));
+        assert!(prefers_async(Some(b"wait=5, Respond-Async")));
+        assert!(!prefers_async(Some(b"return=minimal")));
+        assert!(!prefers_async(None));
+        let send = |route, async_reply| {
+            mode_for(Some(route), async_reply, false)
+                .unwrap()
+                .response_header_mode
+                == i32::from(HeaderSendMode::Send)
+        };
+        assert!(send(Route::Write, true));
+        assert!(!send(Route::Write, false));
+        // An async copy always answers 202.
+        assert!(send(Route::AsyncCopy, false));
+    }
+
     #[test]
     fn every_mode_asked_for_is_allowed() {
         let allowed = allowed_modes();
         for route in Route::ALL {
-            for decision in [false, true] {
-                if let Some(m) = mode_for(Some(route), decision) {
-                    assert!(allowed.contains(&m), "{route:?} {decision}");
+            for (decision, captured) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                // Only a captured route is ever captured.
+                if captured && !route.is_captured() {
+                    continue;
+                }
+                if let Some(m) = mode_for(Some(route), decision, captured) {
+                    assert!(allowed.contains(&m), "{route:?} {decision} {captured}");
                 }
             }
         }

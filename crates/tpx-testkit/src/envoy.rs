@@ -8,7 +8,8 @@ use crate::services::ENVOY_ADMIN_PORT;
 pub use crate::deploy_yaml::{DEPLOY_ONE_REGION_HEADER, ONE_REGION, deploy_one_region_bootstrap};
 pub use crate::extproc_yaml::{
     ALLOWED_MODES, BASE_MODE, DEPLOY_EXTPROC_HEADER, DEPLOY_MESSAGE_TIMEOUT_MS,
-    EXTPROC_CREDENTIAL_HEADER, ExtProcBootstrap, deploy_extproc_bootstrap, extproc_bootstrap,
+    EXTPROC_CREDENTIAL_HEADER, ExtProcBootstrap, MAX_MESSAGE_TIMEOUT_SECS,
+    deploy_extproc_bootstrap, extproc_bootstrap,
 };
 pub use crate::module_yaml::{
     BRIDGE_CLUSTER, Capture, DEPLOY_CAPTURE, DEPLOY_FILTER_CONFIG, DEPLOY_HEADER, DEPLOY_REGIONS,

@@ -227,3 +227,35 @@ fn p12_ac4_prove_mode_runs_every_prove_test_and_fails_on_none_run() {
     let err = run(&["--prove", "mocks"], &env).unwrap_err();
     assert!(err.contains("nothing was proved"), "{err}");
 }
+
+/// P17-AC6: every pull request runs the tiers that hold tenant isolation,
+/// credential stripping and capture, on both backends, and their prove
+/// controls; each tier named is one `xtask e2e` knows.
+#[test]
+fn p17_ac6_pull_requests_run_the_isolation_credential_and_capture_tiers() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+    assert!(ci.contains("  pull_request:"));
+    let e2e = &ci[ci.find("\n  e2e:").unwrap()..];
+    let runs: Vec<&str> = e2e
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- ").filter(|t| !t.contains(':')))
+        .collect();
+    for want in [
+        "read write isolation",
+        "read write isolation --backend extproc",
+        "capture",
+        "capture --backend extproc",
+        "read write isolation capture --prove",
+    ] {
+        assert!(runs.contains(&want), "{want} missing from {runs:?}");
+    }
+    for tier in runs
+        .iter()
+        .flat_map(|r| r.split(' '))
+        .filter(|t| !t.starts_with("--") && *t != "extproc")
+    {
+        assert!(TIERS.iter().any(|t| t.name == tier), "{tier} is not a tier");
+    }
+    assert!(e2e.contains("run: cargo xtask e2e ${{ matrix.tiers }}"));
+}
