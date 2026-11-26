@@ -1,0 +1,7 @@
+# P17 tasks
+
+One task, one commit, every commit green.
+
+| ID | Task | Status |
+|---|---|---|
+| P17.1 | Spec, phase file, gate row | done |

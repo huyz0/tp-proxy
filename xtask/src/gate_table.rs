@@ -270,6 +270,18 @@ pub const GATES: &[(&str, &[Check])] = &[
             },
         ],
     ),
+    // P17: review fixes, the remaining high findings. The changed crates
+    // hold their floors, every criterion is traced, and the tiers the
+    // fixes touch pass on both backends.
+    (
+        "P17",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-resolver", "tpx-mock-resolver"]),
+            Check::Traced,
+            Check::E2e(&["read", "read --backend extproc"]),
+        ],
+    ),
 ];
 
 #[cfg(test)]

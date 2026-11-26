@@ -25,6 +25,7 @@ pull request.
 | [P14](../plan/phases/P14-review-isolation-and-durability.md) | Review fixes: isolation and durability | P13 | done |
 | [P15](../plan/phases/P15-apply.md) | Apply captured writes straight to turbopuffer | P10, P13 | done |
 | [P16](../plan/phases/P16-review-capture-under-load.md) | Review fixes: capture under load | P14 | done |
+| [P17](../plan/phases/P17-review-high-findings.md) | Review fixes: the remaining high findings | P16 | in progress |
 
 ## Adding a phase's gate
 
