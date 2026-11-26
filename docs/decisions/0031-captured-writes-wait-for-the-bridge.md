@@ -89,7 +89,8 @@ bridge, and the client's answer waits for it.
   with the window and 108 MiB without.
 - **The bridge is in the write path.** When it is down, captured writes
   fail with 503 after the admission timeout, and nothing uncaptured is
-  applied. A restart within the timeout only slows writes.
+  applied. A restart within the timeout only slows writes. (A stop drains
+  the streams already admitted before it exits, since P16.)
 - **One loss remains.** If the bridge fails after turbopuffer has applied
   the write, the client still gets turbopuffer's answer, because the write
   cannot be undone. The filter counts it as `capture_lost`.

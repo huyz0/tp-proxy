@@ -76,6 +76,15 @@ a stream cut off mid-body can leave one behind (ADR 0011).
 Give the spool a persistent volume. A bridge restart then resumes from the
 spool; a lost spool loses what it held, and the gap counter says how much.
 
+Stop the bridge with SIGTERM and give it time. It stops taking capture
+streams at once (captured writes retry and then get 503, before
+turbopuffer sees them), waits for the streams it already admitted to be
+spooled, for up to twice `join_timeout_ms` plus a second, then flushes
+Kafka for up to 5 s. With the defaults that is 16 s, so set a
+`terminationGracePeriodSeconds` of at least 20. A bridge killed sooner
+loses the captures of the writes it had admitted, and the filter counts
+them as `capture_lost`.
+
 ## Records
 
 - Key: the physical namespace. A client's writes that follow one another keep their order; concurrent writes to one namespace arrive in the order they completed, which is no promise about the order turbopuffer applied them ([ADR 0035](../decisions/0035-capture-records-leave-in-completion-order.md)).

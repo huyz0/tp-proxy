@@ -45,7 +45,8 @@ The review of 2026-11-26 found:
   is still the physical namespace. ADR 0035 records this.
 - **Drain.** On SIGTERM the bridge stops accepting, sends GOAWAY on
   open connections, waits until every admitted stream has its answer or
-  `drain_timeout` passes, then flushes Kafka.
+  the stream ack timeout plus a second passes, then flushes Kafka. No new
+  setting: a stream answers within its ack timeout anyway.
 - **Budget in flight.** A write is charged at most `stream_window_bytes`
   up front, and the rest chunk by chunk as it is sent. A waiter that fits
   in what is left is admitted even while a larger one waits.
@@ -70,3 +71,7 @@ in the commit that adds its test.
   body, or one that will never send an outcome, when another write to
   that namespace completes, then it is spooled and acked at once; writes
   that follow one another keep their order.
+- **P16-AC4** Given a capture stream admitted and still streaming, when
+  the bridge is told to stop, then it takes no new connection or stream,
+  the admitted stream still ends `spooled`, and only then does the bridge
+  stop; one that never finishes is given up after the drain timeout.

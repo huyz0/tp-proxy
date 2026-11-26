@@ -5,12 +5,14 @@
 use std::convert::Infallible;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _};
 use http_body_util::Full;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::graceful::GracefulShutdown;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
@@ -113,25 +115,59 @@ impl Bridge {
 /// 200), and a stream waiting for it could be overtaken by a later one.
 pub const MIRROR_STREAMS: u32 = 1024;
 
-/// Serve mirrors, HTTP/1.1 or HTTP/2, on every connection `incoming` yields.
-pub async fn serve_mirrors<S, Io>(mut incoming: S, mirrors: Mirrors)
+/// How a [`serve_mirrors`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drained {
+    /// Every admitted stream had its answer, ack included.
+    Complete,
+    /// The drain timeout passed with this many connections still open:
+    /// their streams' writes may be applied and their captures lost.
+    Abandoned(usize),
+}
+
+/// Serve capture streams, HTTP/1.1 or HTTP/2, on every connection
+/// `incoming` yields, until `stop` resolves. Then drain (P16, H3 of the
+/// review): stop accepting, send GOAWAY on every open connection so no new
+/// stream is admitted (the filter retries elsewhere or after the restart,
+/// before turbopuffer sees the write), and wait up to `drain` for the
+/// streams already admitted to finish, ack included.
+pub async fn serve_mirrors<S, Io>(
+    mut incoming: S,
+    mirrors: Mirrors,
+    stop: impl Future<Output = ()>,
+    drain: Duration,
+) -> Drained
 where
     S: Stream<Item = io::Result<Io>> + Unpin,
     Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    while let Some(conn) = incoming.next().await {
+    let graceful = GracefulShutdown::new();
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let conn = tokio::select! {
+            c = incoming.next() => c,
+            () = &mut stop => break,
+        };
+        let Some(conn) = conn else { break };
         let Ok(io) = conn else { continue };
         let mirrors = mirrors.clone();
-        tokio::spawn(async move {
-            // `handle` is called here, in arrival order; see its docs.
-            let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
-                let answer = mirrors.handle(req);
-                async move { Ok::<_, Infallible>(answer.await) }
-            });
-            let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
-            builder.http2().max_concurrent_streams(MIRROR_STREAMS);
-            let _ = builder.serve_connection(TokioIo::new(io), svc).await;
+        let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+            let answer = mirrors.handle(req);
+            async move { Ok::<_, Infallible>(answer.await) }
         });
+        let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+        builder.http2().max_concurrent_streams(MIRROR_STREAMS);
+        let conn = builder.serve_connection(TokioIo::new(io), svc).into_owned();
+        let conn = graceful.watch(conn);
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+    }
+    drop(incoming);
+    let open = graceful.count();
+    match tokio::time::timeout(drain, graceful.shutdown()).await {
+        Ok(()) => Drained::Complete,
+        Err(_) => Drained::Abandoned(open),
     }
 }
 
@@ -167,3 +203,7 @@ where
         });
     }
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;
