@@ -121,6 +121,7 @@ impl Join {
     pub fn mirror_started(&mut self, head: MirrorHead, now: Timestamp) -> Option<MirrorId> {
         if self.entries.len() >= self.limits.max_pending {
             self.out.push(Emit::Dropped {
+                id: None,
                 route: head.route,
                 reason: DropReason::Overflow,
             });
@@ -226,6 +227,7 @@ impl Join {
             }
             discard(&mut self.out, e.body.clone());
             Emit::Dropped {
+                id: Some(MirrorId(id)),
                 route: e.head.route,
                 reason,
             }
@@ -242,6 +244,7 @@ impl Join {
             } else {
                 discard(&mut self.out, e.body.clone());
                 Emit::Dropped {
+                    id: Some(MirrorId(id)),
                     route: e.head.route,
                     reason: DropReason::Status,
                 }

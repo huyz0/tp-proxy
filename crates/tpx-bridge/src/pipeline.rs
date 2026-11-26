@@ -145,6 +145,10 @@ pub async fn run_join(
         }
         for e in join.drain() {
             count_emit(&shared.metrics, &e, shared.gap_alert_threshold);
+            if let Emit::Dropped { id: Some(id), .. } = &e {
+                // A 2xx that will have no record: its client goes on now.
+                shared.acks.settle(*id, Ack::Failed);
+            }
             if let Emit::Discard { claim } = &e {
                 let (claims, claim) = (claims.clone(), claim.clone());
                 tokio::spawn(async move {

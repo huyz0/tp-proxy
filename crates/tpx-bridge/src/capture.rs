@@ -96,10 +96,9 @@ impl Mirrors {
             return;
         };
         let failed = read.body.is_err();
-        let status = status(read.trailers.as_ref());
-        self.deliver(&mut pending, read.body).await;
-        let Some(status) = status else {
+        let Some(status) = status(read.trailers.as_ref()) else {
             // No outcome: the join dead-letters it once its timeout passes.
+            self.deliver(&mut pending, read.body).await;
             return;
         };
         let succeeded = (200..300).contains(&status);
@@ -113,10 +112,15 @@ impl Mirrors {
             "tpx_bridge_outcomes_total",
             &[("route", at.route.as_str()), ("class", class)],
         );
+        // The outcome goes first, so a body the join then refuses (over
+        // `max_pending_bytes`) or that never came whole (over
+        // `max_body_bytes`, a failed claim check) finds a 2xx there and is
+        // counted as a gap.
         if self.events.send(Event::Outcome(outcome)).await.is_err() {
             self.acks.forget(id);
             return;
         }
+        self.deliver(&mut pending, read.body).await;
         let Some(wait) = wait else { return };
         let answer = if let Ok(Ok(a)) = tokio::time::timeout(self.ack_timeout, wait).await {
             a

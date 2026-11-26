@@ -137,6 +137,9 @@ pub enum Emit {
     },
     /// Nothing is published; counted.
     Dropped {
+        /// The stream, when it had a place in the table: a stream that
+        /// waits for its ack is answered `failed` at once.
+        id: Option<MirrorId>,
         /// The route, when known.
         route: Route,
         /// Why.

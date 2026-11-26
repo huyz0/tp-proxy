@@ -12,3 +12,4 @@ One task, one commit, every commit green.
 | P16.6 | Filter: charge a captured write at most a window (H5) | done |
 | P16.7 | Filter: bound the wait for the bridge after admission (M5) | done |
 | P16.8 | Record: a `record-id` per write, which consumers deduplicate by (review of P16) | done |
+| P16.9 | Bridge: an outcome before its body, so a 2xx with no record is a gap, failed at once (review of P16) | done |

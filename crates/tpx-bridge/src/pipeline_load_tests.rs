@@ -123,3 +123,42 @@ async fn p16_ac3_a_write_is_acked_while_an_earlier_one_still_streams() {
         .await;
     assert_eq!(r.ids(Topic::Mutations), ["quick", "s1", "s2", "s3", "slow"]);
 }
+
+/// A 2xx whose record can never be (its body over `max_body_bytes`, or
+/// over what the join may hold) is a gap, and its ack fails at once
+/// rather than at the ack timeout.
+#[tokio::test]
+async fn a_2xx_that_will_have_no_record_is_a_gap_and_fails_at_once() {
+    for (max_body_bytes, max_pending_bytes, reason) in
+        [(80, 1 << 20, "body_too_large"), (1 << 20, 8, "overflow")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Config {
+            max_body_bytes,
+            max_pending_bytes,
+            ..config(dir.path())
+        };
+        let r = rig_config(dir, InMemoryProducer::new(), &c);
+        let body: &'static [u8] = if reason == "overflow" {
+            b"{\"upsert_rows\":[]}"
+        } else {
+            &[b' '; 100]
+        };
+        let answer = r.open(stream("lost", "orders", body, Some(200))).await;
+        let collected = tokio::time::timeout(Duration::from_secs(2), answer.collect())
+            .await
+            .expect("answered before the ack timeout")
+            .unwrap();
+        assert_eq!(collected.trailers().unwrap()[ACK], "failed", "{reason}");
+        r.until("counted", |r| {
+            r.metric("tpx_bridge_dropped_total", &[("reason", reason)]) == 1
+        })
+        .await;
+        assert_eq!(
+            r.metric("tpx_bridge_gap_total", &[("route", "write")]),
+            1,
+            "{reason}"
+        );
+        assert!(r.ids(Topic::Mutations).is_empty());
+    }
+}

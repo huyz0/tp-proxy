@@ -201,6 +201,7 @@ mod tests {
         );
         assert_eq!(
             ToRecord::from_emit(Emit::Dropped {
+                id: None,
                 route: Route::Write,
                 reason: DropReason::Status
             }),
