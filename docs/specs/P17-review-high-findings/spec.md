@@ -31,9 +31,19 @@ The review of 2026-11-26 found:
   Both backends feed it to `Cache::invalidate`. Nothing on the request
   path changes: `invalidate` already bumps the epoch the hit path reads.
 
+- **Location.** On a 202, the filter maps a `Location` whose
+  `/namespaces/{name}` segment is the request's physical namespace to the
+  logical one, on a path or an absolute URL. Other statuses, and a
+  `Location` that names another namespace, pass as they are. One header
+  read, on a 202 only.
+
 ## Acceptance criteria
 
 - **P17-AC1** Given a resolver that pushes an invalidation for a tenant's
   namespace, when the next request for it arrives, then it misses the
   cache and is resolved again, on both backends; a resolver that answers
   `UNIMPLEMENTED` ends the watch, and one that is down does not.
+- **P17-AC2** Given a 202 whose `Location` names the operation under the
+  request's physical namespace, when the client receives it, then it
+  names the logical namespace, and polling it through the proxy reaches
+  the operation.
