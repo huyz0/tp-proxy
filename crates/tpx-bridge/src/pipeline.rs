@@ -3,9 +3,9 @@
 //! receivers -> [`Event`] -> join -> [`ToRecord`] -> builder (claim check,
 //! spool append and fsync) -> sender (Kafka, acks, watermark).
 //!
-//! One join task and one builder keep per-namespace order from the join to
-//! the spool; the spool is a single log, and the sender queues it to Kafka
-//! in that order.
+//! The join decides each stream as it completes (ADR 0035), and one
+//! builder spools in that order; the spool is a single log, and the sender
+//! queues it to Kafka in that order.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -20,6 +20,7 @@ use crate::claim::ClaimStore;
 use crate::join::{DropReason, Emit, Join, Limits, MirrorHead, MirrorId, Outcome, Payload};
 use crate::metrics::Metrics;
 use crate::record::{ToRecord, build};
+use crate::room::Room;
 use crate::spool::{Entry, Spool, SpoolError};
 
 /// What the receivers tell the join.
@@ -47,7 +48,7 @@ pub enum Event {
         /// Why.
         reason: DropReason,
     },
-    /// An access log outcome.
+    /// A stream's outcome, from its trailers.
     Outcome(Outcome),
 }
 
@@ -75,6 +76,8 @@ pub struct Shared {
     pub gap_alert_threshold: u64,
     /// Capture streams waiting for their record to be spooled.
     pub acks: Acks,
+    /// The spool's size, for admission.
+    pub room: Room,
 }
 
 impl std::fmt::Debug for Shared {
@@ -101,6 +104,14 @@ fn count_emit(m: &Metrics, e: &Emit, gap_alert_threshold: u64) {
     }
 }
 
+/// A random number, from the seed std draws for each hash map.
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
 /// The join task: runs until every event sender is gone.
 pub async fn run_join(
     mut events: mpsc::Receiver<Event>,
@@ -109,7 +120,7 @@ pub async fn run_join(
     records: mpsc::Sender<ToRecord>,
     claims: ClaimStore,
 ) {
-    let mut join = Join::new(limits);
+    let mut join = Join::numbered_from(limits, random_u64());
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -134,6 +145,10 @@ pub async fn run_join(
         }
         for e in join.drain() {
             count_emit(&shared.metrics, &e, shared.gap_alert_threshold);
+            if let Emit::Dropped { id: Some(id), .. } = &e {
+                // A 2xx that will have no record: its client goes on now.
+                shared.acks.settle(*id, Ack::Failed);
+            }
             if let Emit::Discard { claim } = &e {
                 let (claims, claim) = (claims.clone(), claim.clone());
                 tokio::spawn(async move {
@@ -183,6 +198,12 @@ pub async fn run_builder(
                 Err(_) => break,
             }
         }
+        // Each record's stream, and whether it is bound for the main
+        // topic: a stream waiting on a dead letter is answered `failed`.
+        let waiting: Vec<(MirrorId, bool)> = todo
+            .iter()
+            .map(|r| (r.id, r.dead_letter.is_none()))
+            .collect();
         let mut batch: Vec<Entry> = Vec::with_capacity(todo.len());
         for r in todo {
             loop {
@@ -196,15 +217,17 @@ pub async fn run_builder(
             }
         }
         let (n, main) = (batch.len(), main_routes(&batch));
-        let waiting = waiting_ids(&batch);
         let appended = with_spool(&shared.spool, move |s| s.append(&batch).map(|_| level(s))).await;
         let spooled = appended.is_ok();
         match appended {
             Ok(l) => {
-                record_level(&shared.metrics, l);
+                record_level(&shared, l);
                 shared.appended.notify_one();
             }
-            Err(SpoolError::Full) => lost_routes(&shared, "spool_full", n, &main),
+            Err(SpoolError::Full) => {
+                shared.room.full();
+                lost_routes(&shared, "spool_full", n, &main);
+            }
             Err(e) => {
                 tracing_like_error("spool append failed", &e);
                 lost_routes(&shared, "spool_error", n, &main);
@@ -216,7 +239,7 @@ pub async fn run_builder(
             } else {
                 Ack::Failed
             };
-            shared.acks.settle(&id, ack);
+            shared.acks.settle(id, ack);
         }
     }
 }
@@ -232,29 +255,16 @@ fn level(s: &Spool) -> (u64, u64) {
     (s.bytes(), s.unacked())
 }
 
-fn record_level(m: &Metrics, (bytes, unacked): (u64, u64)) {
-    m.set("tpx_bridge_spooled_bytes", bytes);
-    m.set("tpx_bridge_unacked", unacked);
+fn record_level(shared: &Shared, (bytes, unacked): (u64, u64)) {
+    shared.room.set(bytes);
+    shared.metrics.set("tpx_bridge_spooled_bytes", bytes);
+    shared.metrics.set("tpx_bridge_unacked", unacked);
 }
 
 /// Records that will never reach Kafka: dropped as `reason`, and each one
 /// bound for the main topic was a successful write, so it is a gap too.
 fn lost(shared: &Shared, reason: &'static str, entries: &[Entry]) {
     lost_routes(shared, reason, entries.len(), &main_routes(entries));
-}
-
-/// Each record's request id, and whether it is bound for the main topic:
-/// a capture stream waiting on a dead letter is answered `failed`.
-fn waiting_ids(entries: &[Entry]) -> Vec<(String, bool)> {
-    entries
-        .iter()
-        .map(|e| {
-            (
-                e.record.meta.request_id.clone(),
-                e.topic == Topic::Mutations,
-            )
-        })
-        .collect()
 }
 
 /// The routes of the records bound for the main topic.
@@ -350,7 +360,7 @@ pub async fn send_round<P: Producer + ?Sized>(producer: &P, shared: &Shared) -> 
     })
     .await;
     match done {
-        Ok(l) => record_level(&shared.metrics, l),
+        Ok(l) => record_level(shared, l),
         Err(e) => tracing_like_error("spool checkpoint failed", &e),
     }
     (n, failed || retry_from.is_some())

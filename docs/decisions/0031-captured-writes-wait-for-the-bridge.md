@@ -46,7 +46,10 @@ bridge, and the client's answer waits for it.
 - **Budget.** Each worker admits captured requests while the body bytes
   of those not yet acknowledged fit `max_unacked_bytes` (64 MiB by
   default): the `content-length`, or for a request without one, a window
-  up front and each byte sent past it.
+  up front and each byte sent past it. (Since P16 a request is charged its
+  `content-length` capped at `stream_window_bytes`, or a window without
+  one, and nothing more as it sends: no more of it is ever sent and
+  unread, and one large or slow write no longer takes the whole budget.)
   A request that does not fit waits at its headers, in arrival order. A
   request larger than the budget is admitted alone. The accounting is per
   worker, with no lock or atomic, as the filter's pools are.
@@ -89,13 +92,16 @@ bridge, and the client's answer waits for it.
   with the window and 108 MiB without.
 - **The bridge is in the write path.** When it is down, captured writes
   fail with 503 after the admission timeout, and nothing uncaptured is
-  applied. A restart within the timeout only slows writes.
+  applied. A restart within the timeout only slows writes. (A stop drains
+  the streams already admitted before it exits, since P16.)
 - **One loss remains.** If the bridge fails after turbopuffer has applied
   the write, the client still gets turbopuffer's answer, because the write
   cannot be undone. The filter counts it as `capture_lost`.
 - **Order is simpler.** A client's next write starts after the previous
   one's record is spooled, so sequential writes are ordered whatever
-  connection their streams use.
+  connection their streams use. (Since [ADR 0035](0035-capture-records-leave-in-completion-order.md)
+  that is the only order kept: concurrent writes leave as they complete,
+  so none waits for another.)
 
 ## Measured (P13.8)
 

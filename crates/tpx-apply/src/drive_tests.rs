@@ -110,6 +110,35 @@ async fn p15_ac6_driving_dedupes_keeps_order_and_checkpoints() {
     );
 }
 
+/// P16-AC2: two writes that share a request id are two records with two
+/// record ids, and both are applied; a repeat of one record id is not.
+#[tokio::test(start_paused = true)]
+async fn p16_ac2_writes_sharing_a_request_id_are_both_applied() {
+    let r = rig();
+    let with_id = |offset, record_id: &str| {
+        let mut e = entry(0, offset, "twin", "a", 1);
+        e.record.meta.record_id = Some(record_id.to_owned());
+        e
+    };
+    let entries = vec![with_id(0, "m1"), with_id(1, "m2"), with_id(2, "m1")];
+    let mut notes = Notes::default();
+    let s = drive(
+        &r.applier,
+        stream::iter(entries),
+        DriveOptions::default(),
+        &mut notes,
+    )
+    .await;
+    assert_eq!((s.applied, s.skipped), (2, 1));
+    let dup: Vec<_> = notes
+        .done
+        .iter()
+        .filter(|d| d.verdict == Verdict::Skipped(Skip::Duplicate))
+        .map(|d| d.offset)
+        .collect();
+    assert_eq!(dup, [2]);
+}
+
 #[tokio::test]
 async fn a_failure_under_stop_stays_open_and_skip_passes_it() {
     for (on_failure, want) in [

@@ -13,6 +13,7 @@ Topic `tpx.mutations` by default; dead letters go to `tpx.mutations.dlq`.
 | key | the physical namespace |
 | `tpx-version` | `1` |
 | `request-id` | Envoy's request id, shared by the mirror and the access log entry |
+| `record-id` | since P16: the bridge's id for the capture stream, unique per write; consumers deduplicate by it, or by `request-id` when it is absent |
 | `tenant-id` | from `x-tpx-tenant` |
 | `logical-ns` | from `x-tpx-logical-ns` |
 | `physical-ns` | from `x-tpx-physical-ns`, equal to the key |
@@ -24,7 +25,7 @@ Topic `tpx.mutations` by default; dead letters go to `tpx.mutations.dlq`.
 | `content-type` | the mirror's, when it had one |
 | `claim-check` | only when the body is over the inline cap: the object's URL (`file://`, `s3://`, `gs://`) |
 | `body-sha256` | with `claim-check`: lowercase hex SHA-256 of the body |
-| `dead-letter-reason` | dead-letter topic only: `no_outcome`, `duplicate_request_id` |
+| `dead-letter-reason` | dead-letter topic only: `no_outcome`; `duplicate_request_id` is no longer sent since P16, which matches outcomes by stream, but stays a valid value |
 | value | the request body as forwarded upstream, less the injected `encryption` or `dest_encryption` member (ADR 0032), or empty with `claim-check` |
 | never present | `authorization`, any configured credential header, `source_api_key`, the resolver's `key_headers` values, the tenant's KMS key name and context (ADR 0032) |
 
@@ -163,6 +164,7 @@ Admin port: `GET /metrics` (Prometheus text) and `GET /ready`.
 | `tpx_bridge_outcomes_total` | `route`, `class` (`2xx`, `other`) |
 | `tpx_bridge_published_total` | `route` |
 | `tpx_bridge_dropped_total` | `reason`: `status`, `mirror_incomplete`, `overflow`, `body_too_large`, `invalid_mirror`, `spool_full`, `spool_error`, `rejected` |
+| `tpx_bridge_refused_total` | `reason`: `spool_full` (since P16): a capture stream refused at its headers, before turbopuffer saw the write; the filter retries it, so one write can count several times |
 | `tpx_bridge_dead_letters_total` | `reason` |
 | `tpx_bridge_spooled_bytes` | (gauge) bytes in the spool not yet released |
 | `tpx_bridge_unacked` | (gauge) records in the spool Kafka has not acknowledged |

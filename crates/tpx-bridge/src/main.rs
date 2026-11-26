@@ -11,7 +11,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tpx_bridge::claim::ClaimStore;
 use tpx_bridge::config::Config;
 use tpx_bridge::kafka::KafkaProducer;
-use tpx_bridge::server::{Bridge, serve_admin, serve_mirrors};
+use tpx_bridge::server::{Bridge, Drained, serve_admin, serve_mirrors};
 use tpx_core::SystemClock;
 
 fn config_path(args: &[String]) -> Result<&str, String> {
@@ -54,15 +54,25 @@ async fn run(args: &[String]) -> Result<(), String> {
         config.mirror_listen, config.admin_listen
     );
     tokio::spawn(serve_admin(admin, Arc::clone(&bridge.shared.metrics)));
-    tokio::select! {
-        () = serve_mirrors(mirrors, bridge.mirrors.clone()) => {}
-        () = stop() => {}
+    // On SIGTERM, refuse new streams and wait, up to `drain`, for the
+    // admitted ones: each ends once its record is spooled. One still
+    // uploading or waiting on turbopuffer past that is abandoned, and the
+    // filter counts it `capture_lost`.
+    let drain = bridge.mirrors.ack_timeout + DRAIN_MARGIN;
+    if let Drained::Abandoned(n) =
+        serve_mirrors(mirrors, bridge.mirrors.clone(), stop(), drain).await
+    {
+        eprintln!("tpx-bridge: stopped with {n} capture connections still open after {drain:?}");
     }
-    // Whatever is still in flight stays in the spool and is sent again after
-    // a restart; this only saves the duplicates a clean stop would cause.
+    // What is spooled and not yet in Kafka is sent again after a restart;
+    // this only saves the duplicates a clean stop would cause.
     producer.flush(FLUSH_ON_STOP);
     Ok(())
 }
+
+/// How much longer than a stream's ack timeout a stop waits for the
+/// admitted streams: a stream answers by then, spooled or failed.
+const DRAIN_MARGIN: Duration = Duration::from_secs(1);
 
 /// How long a stop waits for Kafka to acknowledge what is in flight.
 const FLUSH_ON_STOP: Duration = Duration::from_secs(5);

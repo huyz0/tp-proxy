@@ -26,6 +26,7 @@ fn mirrors(max: usize, ack_timeout: Duration) -> (Mirrors, mpsc::Receiver<Event>
         metrics: Arc::new(Metrics::default()),
         acks: Acks::default(),
         ack_timeout,
+        room: crate::room::Room::unbounded(),
     };
     (m, rx)
 }
@@ -129,6 +130,13 @@ async fn a_capture_stream_is_answered_before_its_body_and_acked_after_the_spool(
     body_tx.send(trailers("200")).await.unwrap();
     drop(body_tx);
     assert!(matches!(next(&mut body).await, Next::Read(7)));
+    // The outcome first, so a body the join refuses finds its 2xx.
+    match rx.recv().await {
+        Some(Event::Outcome(o)) => {
+            assert_eq!((o.id, o.status), (MirrorId::for_test(4), 200));
+        }
+        other => panic!("{other:?}"),
+    }
     match rx.recv().await {
         Some(Event::Body { id, body }) => {
             assert_eq!(id, MirrorId::for_test(4));
@@ -136,16 +144,9 @@ async fn a_capture_stream_is_answered_before_its_body_and_acked_after_the_spool(
         }
         other => panic!("{other:?}"),
     }
-    match rx.recv().await {
-        Some(Event::Outcome(o)) => {
-            assert_eq!((o.request_id.as_str(), o.status), ("r1", 200));
-            assert_eq!(o.route, Some(tpx_core::Route::Write));
-        }
-        other => panic!("{other:?}"),
-    }
     // Waiting, registered before the outcome went out.
     assert_eq!(acks.waiting(), 1);
-    acks.settle("r1", Ack::Spooled);
+    acks.settle(MirrorId::for_test(4), Ack::Spooled);
     assert!(matches!(next(&mut body).await, Next::Ack(Some(a)) if a == "spooled"));
     assert!(matches!(next(&mut body).await, Next::End));
     assert_eq!(metrics.get("tpx_bridge_capture_streams_total", &[]), 1);
@@ -181,9 +182,9 @@ async fn reads_are_reported_at_least_every_64_kib_and_at_the_end() {
     feed.await.unwrap();
     let k = 40 << 10;
     assert_eq!(reads, vec![2 * k, 4 * k, 5 * k]);
-    assert!(matches!(rx.recv().await, Some(Event::Body { .. })));
     // The outcome still goes to the join, which publishes nothing for it.
     assert!(matches!(rx.recv().await, Some(Event::Outcome(o)) if o.status == 404));
+    assert!(matches!(rx.recv().await, Some(Event::Body { .. })));
     assert_eq!(
         metrics.get(
             "tpx_bridge_outcomes_total",
@@ -243,8 +244,8 @@ async fn an_ack_that_never_comes_is_failed_and_forgotten() {
     body_tx.send(trailers("201")).await.unwrap();
     drop(body_tx);
     assert!(matches!(next(&mut body).await, Next::Read(0)));
-    assert!(matches!(rx.recv().await, Some(Event::Body { .. })));
     assert!(matches!(rx.recv().await, Some(Event::Outcome(_))));
+    assert!(matches!(rx.recv().await, Some(Event::Body { .. })));
     assert!(matches!(next(&mut body).await, Next::Ack(Some(a)) if a == "failed"));
     assert_eq!(acks.waiting(), 0);
 }
@@ -263,6 +264,7 @@ async fn a_2xx_whose_body_was_refused_is_failed_at_once() {
         .unwrap();
     body_tx.send(trailers("200")).await.unwrap();
     drop(body_tx);
+    assert!(matches!(rx.recv().await, Some(Event::Outcome(o)) if o.status == 200));
     match rx.recv().await {
         Some(Event::Aborted { reason, .. }) => assert_eq!(reason, DropReason::BodyTooLarge),
         other => panic!("{other:?}"),

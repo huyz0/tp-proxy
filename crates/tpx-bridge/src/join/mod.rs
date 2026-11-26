@@ -1,27 +1,32 @@
-//! The join of mirrors and outcomes (ADR 0011), sans-I/O.
+//! The join of capture streams and their outcomes (ADR 0011, ADR 0031),
+//! sans-I/O.
 //!
-//! A mirror takes its place in its physical namespace's queue when its
-//! headers arrive, so records leave in the order the writes started. Its
-//! body and its outcome (from the access log) arrive in either order. A
-//! record leaves only from the head of its queue:
+//! A stream is entered when its headers arrive. Its body and its outcome
+//! (the stream's `x-tpx-status` trailer, sent with the stream's
+//! [`MirrorId`]) complete it, and it is decided then, on its own (P16, H4
+//! of the review): a write never waits for another, so one slow write
+//! cannot hold the responses of the others in its namespace. Writes that
+//! follow one another keep their order, since each is spooled before its
+//! client is answered; concurrent ones leave as they complete, which is
+//! all the order turbopuffer gives them too. A stream is decided as:
 //!
 //! - body complete and a 2xx outcome: [`Emit::Publish`];
 //! - body complete and any other outcome: [`Emit::Dropped`] (`status`);
 //! - body complete and no outcome within the timeout: [`Emit::DeadLetter`]
 //!   (`no_outcome`);
-//! - two pending mirrors with one request id: both dead-letter
-//!   (`duplicate_request_id`), since the outcome cannot be matched;
-//! - the mirror broke off, or the pending table was full: dropped.
+//! - the mirror broke off, or the pending table was full: dropped, and a
+//!   gap ([`Emit::Gap`]) if its write had already succeeded.
 //!
-//! An outcome with no mirror waits as an orphan for the timeout; if it was
-//! 2xx and no mirror came, the write succeeded uncaptured: [`Emit::Gap`].
+//! An outcome names its stream, so two streams with one request id (a
+//! retry, or a client reusing an id) are two records (P16, M4 of the
+//! review); the request id is only a record header for consumers.
 
 mod types;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
+use tpx_core::Timestamp;
 use tpx_core::capture::DeadLetterReason;
-use tpx_core::{PhysicalNamespace, Route, Timestamp};
 
 pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome, Payload};
 
@@ -30,6 +35,13 @@ pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome, Payload};
 pub struct MirrorId(u64);
 
 impl MirrorId {
+    /// The record's `record-id` header: unique per write, where a request
+    /// id may be shared, so it is what consumers deduplicate by.
+    #[must_use]
+    pub fn record_id(self) -> String {
+        format!("{:016x}", self.0)
+    }
+
     /// A handle for tests of the receivers, which never reach a real join.
     #[cfg(test)]
     pub(crate) const fn for_test(n: u64) -> Self {
@@ -48,20 +60,12 @@ struct Entry {
     started_at: Timestamp,
     /// When the body completed: the outcome timeout starts then.
     complete_at: Option<Timestamp>,
-    duplicate: bool,
-}
-
-#[derive(Debug)]
-struct Orphan {
-    status: u16,
-    route: Option<Route>,
-    since: Timestamp,
 }
 
 /// How many join timeouts a mirror's body may take to arrive before the
 /// mirror is dropped as incomplete. The receiver tells the join when a
 /// mirror breaks off; this bounds an entry whose handler vanished without
-/// saying so, which would otherwise hold its namespace's queue for good.
+/// saying so, which would otherwise be held for good.
 pub const STALL_FACTOR: u32 = 12;
 
 /// The pending table.
@@ -70,26 +74,26 @@ pub struct Join {
     limits: Limits,
     next: u64,
     entries: HashMap<u64, Entry>,
-    by_request: HashMap<String, Vec<u64>>,
-    queues: HashMap<PhysicalNamespace, VecDeque<u64>>,
-    orphans: HashMap<String, Orphan>,
-    orphan_order: VecDeque<String>,
     bytes: usize,
     out: Vec<Emit>,
 }
 
 impl Join {
-    /// An empty table.
+    /// An empty table, numbering its mirrors from 0.
     #[must_use]
     pub fn new(limits: Limits) -> Self {
+        Self::numbered_from(limits, 0)
+    }
+
+    /// An empty table, numbering its mirrors from `first`. The bridge
+    /// starts at a random number, so the record ids of two bridges, or of
+    /// one before and after a restart, do not meet.
+    #[must_use]
+    pub fn numbered_from(limits: Limits, first: u64) -> Self {
         Self {
             limits,
-            next: 0,
+            next: first,
             entries: HashMap::new(),
-            by_request: HashMap::new(),
-            queues: HashMap::new(),
-            orphans: HashMap::new(),
-            orphan_order: VecDeque::new(),
             bytes: 0,
             out: Vec::new(),
         }
@@ -117,38 +121,23 @@ impl Join {
     pub fn mirror_started(&mut self, head: MirrorHead, now: Timestamp) -> Option<MirrorId> {
         if self.entries.len() >= self.limits.max_pending {
             self.out.push(Emit::Dropped {
+                id: None,
                 route: head.route,
                 reason: DropReason::Overflow,
             });
             return None;
         }
         let id = self.next;
-        self.next += 1;
-        let status = self.orphans.remove(&head.request_id).map(|o| o.status);
-        let same = self.by_request.entry(head.request_id.clone()).or_default();
-        same.push(id);
-        let duplicate = same.len() > 1;
-        if duplicate {
-            for other in same.clone() {
-                if let Some(e) = self.entries.get_mut(&other) {
-                    e.duplicate = true;
-                }
-            }
-        }
-        self.queues
-            .entry(head.physical.clone())
-            .or_default()
-            .push_back(id);
+        self.next = self.next.wrapping_add(1);
         self.entries.insert(
             id,
             Entry {
                 head,
                 body: None,
                 aborted: None,
-                status,
+                status: None,
                 started_at: now,
                 complete_at: None,
-                duplicate,
             },
         );
         Some(MirrorId(id))
@@ -170,8 +159,7 @@ impl Join {
             e.body = Some(body);
             e.complete_at = Some(now);
         }
-        let ns = e.head.physical.clone();
-        self.settle(&ns, now);
+        self.settle(id.0, now);
     }
 
     /// A mirror's body broke off (`MirrorIncomplete`) or was refused
@@ -181,75 +169,32 @@ impl Join {
             return;
         };
         e.aborted = Some(reason);
-        let ns = e.head.physical.clone();
-        self.settle(&ns, now);
+        self.settle(id.0, now);
     }
 
-    /// An access log entry arrived.
+    /// A stream's outcome arrived. One for a stream already decided (it
+    /// broke off, or timed out waiting) changes nothing.
     pub fn outcome(&mut self, o: Outcome, now: Timestamp) {
-        let pending = self.by_request.get(&o.request_id).and_then(|ids| {
-            ids.iter()
-                .copied()
-                .find(|i| self.entries.get(i).is_some_and(|e| e.status.is_none()))
-        });
-        if let Some(id) = pending {
-            if let Some(e) = self.entries.get_mut(&id) {
-                e.status = Some(o.status);
-                let ns = e.head.physical.clone();
-                self.settle(&ns, now);
-            }
+        let Some(e) = self.entries.get_mut(&o.id.0) else {
             return;
+        };
+        if e.status.is_none() {
+            e.status = Some(o.status);
         }
-        if self.orphans.len() >= self.limits.max_pending {
-            self.evict_oldest_orphan();
-        }
-        self.orphan_order.push_back(o.request_id.clone());
-        self.orphans.insert(
-            o.request_id,
-            Orphan {
-                status: o.status,
-                route: o.route,
-                since: now,
-            },
-        );
+        self.settle(o.id.0, now);
     }
 
     /// Apply timeouts.
     pub fn tick(&mut self, now: Timestamp) {
-        let due: Vec<PhysicalNamespace> = self
-            .queues
+        let mut due: Vec<u64> = self
+            .entries
             .iter()
-            .filter(|(_, q)| {
-                q.front().is_some_and(|id| {
-                    self.entries
-                        .get(id)
-                        .is_some_and(|e| self.due(e, now) || self.stalled(e, now))
-                })
-            })
-            .map(|(ns, _)| ns.clone())
+            .filter(|(_, e)| self.due(e, now) || self.stalled(e, now))
+            .map(|(id, _)| *id)
             .collect();
-        for ns in due {
-            self.settle(&ns, now);
-        }
-        while let Some(rid) = self.orphan_order.front() {
-            match self.orphans.get(rid) {
-                Some(o) if now.saturating_since(o.since) < self.limits.timeout => break,
-                Some(_) => self.evict_oldest_orphan(),
-                None => {
-                    self.orphan_order.pop_front();
-                }
-            }
-        }
-    }
-
-    fn evict_oldest_orphan(&mut self) {
-        while let Some(rid) = self.orphan_order.pop_front() {
-            if let Some(o) = self.orphans.remove(&rid) {
-                if (200..300).contains(&o.status) {
-                    self.out.push(Emit::Gap { route: o.route });
-                }
-                return;
-            }
+        due.sort_unstable();
+        for id in due {
+            self.settle(id, now);
         }
     }
 
@@ -265,81 +210,58 @@ impl Join {
                 >= self.limits.timeout.saturating_mul(STALL_FACTOR)
     }
 
-    /// Emit from the head of `ns`'s queue while the head is decided.
-    fn settle(&mut self, ns: &PhysicalNamespace, now: Timestamp) {
-        loop {
-            let Some(&id) = self.queues.get(ns).and_then(VecDeque::front) else {
-                self.queues.remove(ns);
-                return;
-            };
-            let Some(e) = self.entries.get(&id) else {
-                self.pop(ns, id);
-                continue;
-            };
-            let aborted = e
-                .aborted
-                .or_else(|| self.stalled(e, now).then_some(DropReason::MirrorIncomplete));
-            let emit = if let Some(reason) = aborted {
-                // A write that succeeded and will have no record.
-                if e.status.is_some_and(|s| (200..300).contains(&s)) {
-                    self.out.push(Emit::Gap {
-                        route: Some(e.head.route),
-                    });
+    /// Emit stream `id`'s decision, if it is decided.
+    fn settle(&mut self, id: u64, now: Timestamp) {
+        let Some(e) = self.entries.get(&id) else {
+            return;
+        };
+        let aborted = e
+            .aborted
+            .or_else(|| self.stalled(e, now).then_some(DropReason::MirrorIncomplete));
+        let emit = if let Some(reason) = aborted {
+            // A write that succeeded and will have no record.
+            if e.status.is_some_and(|s| (200..300).contains(&s)) {
+                self.out.push(Emit::Gap {
+                    route: Some(e.head.route),
+                });
+            }
+            discard(&mut self.out, e.body.clone());
+            Emit::Dropped {
+                id: Some(MirrorId(id)),
+                route: e.head.route,
+                reason,
+            }
+        } else if e.body.is_none() {
+            return;
+        } else if let Some(status) = e.status {
+            if (200..300).contains(&status) {
+                Emit::Publish {
+                    id: MirrorId(id),
+                    head: e.head.clone(),
+                    status,
+                    body: e.body.clone().unwrap_or_default(),
                 }
-                discard(&mut self.out, e.body.clone());
-                Some(Emit::Dropped {
-                    route: e.head.route,
-                    reason,
-                })
-            } else if e.body.is_none() {
-                None
-            } else if e.duplicate {
-                Some(Emit::DeadLetter {
-                    head: e.head.clone(),
-                    reason: DeadLetterReason::DuplicateRequestId,
-                    body: e.body.clone().unwrap_or_default(),
-                })
-            } else if let Some(status) = e.status {
-                Some(if (200..300).contains(&status) {
-                    Emit::Publish {
-                        head: e.head.clone(),
-                        status,
-                        body: e.body.clone().unwrap_or_default(),
-                    }
-                } else {
-                    discard(&mut self.out, e.body.clone());
-                    Emit::Dropped {
-                        route: e.head.route,
-                        reason: DropReason::Status,
-                    }
-                })
-            } else if self.due(e, now) {
-                Some(Emit::DeadLetter {
-                    head: e.head.clone(),
-                    reason: DeadLetterReason::NoOutcome,
-                    body: e.body.clone().unwrap_or_default(),
-                })
             } else {
-                None
-            };
-            let Some(emit) = emit else { return };
-            self.out.push(emit);
-            self.pop(ns, id);
-        }
-    }
-
-    fn pop(&mut self, ns: &PhysicalNamespace, id: u64) {
-        if let Some(q) = self.queues.get_mut(ns) {
-            q.pop_front();
-        }
-        if let Some(e) = self.entries.remove(&id) {
-            self.bytes -= e.body.as_ref().map_or(0, Payload::held);
-            if let Some(ids) = self.by_request.get_mut(&e.head.request_id) {
-                ids.retain(|i| *i != id);
-                if ids.is_empty() {
-                    self.by_request.remove(&e.head.request_id);
+                discard(&mut self.out, e.body.clone());
+                Emit::Dropped {
+                    id: Some(MirrorId(id)),
+                    route: e.head.route,
+                    reason: DropReason::Status,
                 }
             }
+        } else if self.due(e, now) {
+            Emit::DeadLetter {
+                id: MirrorId(id),
+                head: e.head.clone(),
+                reason: DeadLetterReason::NoOutcome,
+                body: e.body.clone().unwrap_or_default(),
+            }
+        } else {
+            return;
+        };
+        self.out.push(emit);
+        if let Some(e) = self.entries.remove(&id) {
+            self.bytes -= e.body.as_ref().map_or(0, Payload::held);
         }
     }
 }

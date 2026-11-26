@@ -9,6 +9,7 @@ use super::*;
 pub(crate) fn meta(tenant: &str, logical: &str) -> RecordMeta {
     RecordMeta {
         request_id: "rid-1".into(),
+        record_id: None,
         tenant: TenantId::parse(tenant).unwrap(),
         logical: LogicalNamespace::parse(logical).unwrap(),
         physical: PhysicalNamespace::parse(&format!("t_{tenant}__{logical}")).unwrap(),

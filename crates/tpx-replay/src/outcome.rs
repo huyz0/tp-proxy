@@ -7,7 +7,7 @@ use tpx_core::Route;
 /// Why a record was skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skip {
-    /// Its request id was seen within the window.
+    /// Its record id was seen within the window.
     Duplicate,
     /// It copies or branches from another namespace, and the job did not
     /// opt in.

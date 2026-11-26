@@ -7,6 +7,7 @@ use super::*;
 fn meta() -> RecordMeta {
     RecordMeta {
         request_id: "4b7e0c1a-2f7d-4c55-9d63-0a1b2c3d4e5f".into(),
+        record_id: None,
         tenant: TenantId::parse("acme").unwrap(),
         logical: LogicalNamespace::parse("orders").unwrap(),
         physical: PhysicalNamespace::parse("t_acme__orders").unwrap(),
@@ -337,4 +338,19 @@ fn every_digest_byte_round_trips_through_its_hex() {
     });
     let back = decode(&c).unwrap();
     assert_eq!(back, c);
+}
+
+#[test]
+fn p16_ac2_a_record_id_names_one_write_and_is_what_consumers_dedupe_by() {
+    let mut r = record();
+    assert_eq!(r.meta.dedupe_key(), r.meta.request_id, "an old record");
+    r.meta.record_id = Some("9f00c1d2e3a4b5c6".into());
+    assert_eq!(r.meta.dedupe_key(), "9f00c1d2e3a4b5c6");
+    let names: Vec<&str> = r.headers().iter().map(|(k, _)| *k).collect();
+    assert_eq!(names[8..11], ["captured-at", "record-id", "status"]);
+    assert_eq!(decode(&r).unwrap(), r);
+    assert_eq!(
+        decode_with(|h| h.push((header::RECORD_ID, String::new()))),
+        Err(DecodeError::Invalid(header::RECORD_ID))
+    );
 }

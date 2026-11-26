@@ -1,12 +1,16 @@
 //! The per-worker budget of captured body bytes not yet acknowledged
 //! (ADR 0031).
 //!
-//! A captured request is charged its `content-length` when admitted, or,
-//! without one, each chunk as it is sent. It is admitted when nobody waits
-//! ahead of it and its charge fits, or when nothing else is in flight, so a
-//! request larger than the budget goes alone. Its charge is released when
-//! its capture stream ends, and the waiters that then fit are admitted in
-//! arrival order and woken.
+//! A captured request is charged, when admitted, what the bridge and the
+//! side stream may hold of it at once: its `content-length`, but never more
+//! than `stream_window_bytes`, since the filter holds the client's body
+//! while more than that is unread (P16, H5 of the review). A large or slow
+//! write therefore takes one window of the budget, not its whole length,
+//! and smaller writes on its worker still get in beside it. A request is
+//! admitted when nobody waits ahead of it and its charge fits, or when
+//! nothing else is in flight. Its charge is released when its capture
+//! stream ends, and the waiters that then fit are admitted in arrival
+//! order and woken.
 //!
 //! One budget per worker thread, with no lock or atomic, as the filter's
 //! pools are: a stream lives on one worker.
@@ -68,14 +72,6 @@ impl Budget {
     /// Whether `place` has been admitted.
     pub(crate) fn is_admitted(&self, place: Place) -> bool {
         self.admitted.contains_key(&place)
-    }
-
-    /// Charge an admitted request `n` more bytes.
-    pub(crate) fn charge(&mut self, place: Place, n: u64) {
-        if let Some(c) = self.admitted.get_mut(&place) {
-            *c += n;
-            self.used += n;
-        }
     }
 
     /// Release `place`, admitted or waiting, and return the resumes of the

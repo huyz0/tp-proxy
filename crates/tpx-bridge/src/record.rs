@@ -6,12 +6,14 @@ use std::time::SystemTime;
 use tpx_core::capture::{CaptureRecord, DeadLetterReason, RecordMeta, Topic};
 
 use crate::claim::{ClaimError, ClaimStore};
-use crate::join::{Emit, MirrorHead, Payload};
+use crate::join::{Emit, MirrorHead, MirrorId, Payload};
 use crate::spool::Entry;
 
 /// A join decision that becomes a record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToRecord {
+    /// The stream whose ack waits for this record.
+    pub id: MirrorId,
     /// The mirror's headers.
     pub head: MirrorHead,
     /// The outcome's status, if one arrived.
@@ -27,13 +29,25 @@ impl ToRecord {
     #[must_use]
     pub fn from_emit(e: Emit) -> Option<Self> {
         match e {
-            Emit::Publish { head, status, body } => Some(Self {
+            Emit::Publish {
+                id,
+                head,
+                status,
+                body,
+            } => Some(Self {
+                id,
                 head,
                 status: Some(status),
                 dead_letter: None,
                 body,
             }),
-            Emit::DeadLetter { head, reason, body } => Some(Self {
+            Emit::DeadLetter {
+                id,
+                head,
+                reason,
+                body,
+            } => Some(Self {
+                id,
                 head,
                 status: None,
                 dead_letter: Some(reason),
@@ -75,6 +89,7 @@ pub async fn build(
         record: CaptureRecord {
             meta: RecordMeta {
                 request_id: h.request_id,
+                record_id: Some(r.id.record_id()),
                 tenant: h.tenant,
                 logical: h.logical,
                 physical: h.physical,
@@ -128,6 +143,7 @@ mod tests {
     #[tokio::test]
     async fn a_small_body_is_inline_on_the_main_topic() {
         let e = Emit::Publish {
+            id: crate::join::MirrorId::for_test(1),
             head: head(),
             status: 200,
             body: Bytes::from_static(b"{}").into(),
@@ -152,6 +168,7 @@ mod tests {
         let body = Bytes::from(vec![b'7'; 20 << 20]);
         let s = store();
         let r = ToRecord::from_emit(Emit::Publish {
+            id: crate::join::MirrorId::for_test(1),
             head: head(),
             status: 200,
             body: body.clone().into(),
@@ -169,6 +186,7 @@ mod tests {
     #[tokio::test]
     async fn a_dead_letter_goes_to_its_topic_with_its_reason() {
         let r = ToRecord::from_emit(Emit::DeadLetter {
+            id: crate::join::MirrorId::for_test(1),
             head: head(),
             reason: DeadLetterReason::NoOutcome,
             body: Bytes::from_static(b"{}").into(),
@@ -183,6 +201,7 @@ mod tests {
         );
         assert_eq!(
             ToRecord::from_emit(Emit::Dropped {
+                id: None,
                 route: Route::Write,
                 reason: DropReason::Status
             }),

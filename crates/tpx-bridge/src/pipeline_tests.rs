@@ -1,8 +1,8 @@
 //! The whole pipeline in tier 1: `Bridge::start` with `InMemoryProducer`,
 //! an in-memory claim store, a temporary spool and `FakeClock`, fed capture
-//! streams through the real receiver. A test that needs an outcome apart
-//! from its stream (out of order, or with no stream) sends it to the join
-//! itself. Tokio's clock is paused, so the waits below are virtual.
+//! streams through the real receiver. A test that needs an outcome after
+//! its body sends the stream's trailers later. Tokio's clock is paused, so
+//! the waits below are virtual.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,16 +12,14 @@ use http_body_util::{BodyExt as _, StreamBody};
 use hyper::Request;
 use hyper::body::{Body, Frame};
 use object_store::memory::InMemory;
+use tpx_core::FakeClock;
 use tpx_core::capture::{CaptureRecord, DeadLetterReason, ProduceError, Topic};
-use tpx_core::{FakeClock, Route};
 use tpx_testkit::InMemoryProducer;
 
 use crate::capture::{ACK, CAPTURE, STATUS};
 use crate::claim::ClaimStore;
 use crate::config::Config;
-use crate::join::Outcome;
 use crate::mirror::{CLUSTER, LOGICAL, MirrorBody, PHYSICAL, REQUEST_ID, ROUTE, TENANT};
-use crate::pipeline::Event;
 use crate::server::Bridge;
 
 struct Rig {
@@ -42,10 +40,15 @@ fn config(dir: &std::path::Path) -> Config {
 }
 
 fn rig_with(dir: tempfile::TempDir, kafka: InMemoryProducer) -> Rig {
+    let c = config(dir.path());
+    rig_config(dir, kafka, &c)
+}
+
+fn rig_config(dir: tempfile::TempDir, kafka: InMemoryProducer, config: &Config) -> Rig {
     let clock = Arc::new(FakeClock::new());
     let claims = ClaimStore::with_store(Arc::new(InMemory::new()), "s3://caps/".into(), "");
     let bridge = Bridge::start(
-        &config(dir.path()),
+        config,
         Arc::new(kafka.clone()),
         claims.clone(),
         clock.clone(),
@@ -111,19 +114,18 @@ impl Rig {
         r.into_body()
     }
 
-    /// An outcome for `id` straight to the join, as a stream would send.
-    async fn outcome(&self, id: &str, status: u16) {
-        let o = Outcome {
-            request_id: id.into(),
-            status,
-            route: Some(Route::Write),
-        };
-        self.bridge
-            .mirrors
-            .events
-            .send(Event::Outcome(o))
+    /// A capture stream whose body is sent now and whose outcome is
+    /// sent later, with [`finish`]; its answer is read in the background.
+    async fn later(&self, id: &str, ns: &str, body: &'static [u8]) -> Later {
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tx.send(Ok(Frame::data(Bytes::from_static(body))))
             .await
             .unwrap();
+        let frames = StreamBody::new(tokio_stream::wrappers::ReceiverStream::new(rx));
+        let (parts, _) = stream(id, ns, b"", None).into_parts();
+        let r = self.open(Request::from_parts(parts, frames)).await;
+        tokio::spawn(r.collect());
+        tx
     }
 
     async fn until(&self, what: &str, f: impl Fn(&Self) -> bool) {
@@ -147,6 +149,29 @@ impl Rig {
     fn metric(&self, name: &str, labels: &[(&str, &str)]) -> u64 {
         self.bridge.shared.metrics.get(name, labels)
     }
+}
+
+/// The rest of a stream opened by [`Rig::later`].
+type Later = tokio::sync::mpsc::Sender<Result<Frame<Bytes>, std::io::Error>>;
+
+/// Send `status` as `stream`'s outcome and end it.
+async fn finish(stream: Later, status: u16) {
+    let t = [(
+        hyper::header::HeaderName::from_static(STATUS),
+        status.to_string().parse().unwrap(),
+    )];
+    stream
+        .send(Ok(Frame::trailers(t.into_iter().collect())))
+        .await
+        .unwrap();
+}
+
+/// Break `stream` off, as a reset does.
+async fn break_off(stream: Later) {
+    stream
+        .send(Err(std::io::Error::other("reset")))
+        .await
+        .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -205,7 +230,6 @@ async fn a_mirror_dropped_before_the_join_answers_does_not_block_its_namespace()
             .mirrors
             .handle(stream("gone", "orders", b"{}", None)),
     );
-    r.outcome("gone", 200).await;
     r.write("b", "orders", b"{}", 200).await;
     r.until("b", |r| r.ids(Topic::Mutations) == ["b"]).await;
     assert_eq!(
@@ -218,18 +242,19 @@ async fn a_mirror_dropped_before_the_join_answers_does_not_block_its_namespace()
 }
 
 #[tokio::test(start_paused = true)]
-async fn writes_to_one_namespace_publish_in_order() {
+async fn writes_to_one_namespace_publish_as_they_complete() {
     let r = rig();
-    // Streams first, outcomes in reverse: records still leave in stream order.
+    // Streams first, outcomes in reverse: each leaves when it completes.
+    let mut open = Vec::new();
     for id in ["a", "b", "c", "d"] {
-        tokio::spawn(r.open(stream(id, "orders", b"{}", None)).await.collect());
+        open.push(r.later(id, "orders", b"{}").await);
     }
-    for id in ["d", "c", "b", "a"] {
-        r.outcome(id, 200).await;
+    while let Some(s) = open.pop() {
+        finish(s, 200).await;
     }
     r.until("four", |r| r.ids(Topic::Mutations).len() == 4)
         .await;
-    assert_eq!(r.ids(Topic::Mutations), ["a", "b", "c", "d"]);
+    assert_eq!(r.ids(Topic::Mutations), ["d", "c", "b", "a"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -272,18 +297,13 @@ async fn a_large_body_of_a_failed_write_is_deleted_from_the_store() {
         "s3://caps/t_acme__orders/{}",
         crate::claim::hex(&sha2::Sha256::digest(body))
     );
-    tokio::spawn(r.open(stream("f", "orders", body, None)).await.collect());
-    // Streamed in before the outcome is known.
-    let mut stored = Err(());
-    for _ in 0..1_000 {
-        stored = r.claims.get(&url).await.map_err(drop);
-        if stored.is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(stored.unwrap(), body);
-    r.outcome("f", 500).await;
+    // Over the inline cap, the body streams to the store as it arrives,
+    // before the stream's outcome is known; a failed write's is deleted.
+    r.write("f", "orders", body, 500).await;
+    r.until("the drop", |r| {
+        r.metric("tpx_bridge_dropped_total", &[("reason", "status")]) == 1
+    })
+    .await;
     for _ in 0..1_000 {
         if r.claims.get(&url).await.is_err() {
             return;
@@ -291,20 +311,6 @@ async fn a_large_body_of_a_failed_write_is_deleted_from_the_store() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the failed write's body is still stored");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_success_without_mirror_is_a_gap() {
-    let r = rig();
-    r.outcome("lost", 200).await;
-    // Let the join take the outcome at the current time first.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    r.clock.advance(Duration::from_secs(2));
-    r.until("a gap", |r| {
-        r.metric("tpx_bridge_gap_total", &[("route", "write")]) == 1
-    })
-    .await;
-    assert_eq!(r.bridge.shared.metrics.gauge("tpx_bridge_gap_alert"), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -362,7 +368,8 @@ async fn failed_sends_are_retried_and_rejected_records_skipped() {
     assert_eq!(r.metric("tpx_bridge_gap_total", &[("route", "write")]), 1);
 }
 
-#[tokio::test(start_paused = true)]
+// In real time: see pipeline_load_tests.rs.
+#[tokio::test]
 async fn a_capture_stream_is_acked_once_its_record_is_spooled() {
     let r = rig();
     let answer = r.open(stream("c", "orders", b"{}", Some(200))).await;
@@ -372,3 +379,6 @@ async fn a_capture_stream_is_acked_once_its_record_is_spooled() {
     r.until("the record", |r| r.ids(Topic::Mutations) == ["c"])
         .await;
 }
+
+#[path = "pipeline_load_tests.rs"]
+mod load;

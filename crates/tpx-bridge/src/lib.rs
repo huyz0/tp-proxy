@@ -26,5 +26,6 @@ pub mod metrics;
 pub mod mirror;
 pub mod pipeline;
 pub mod record;
+pub mod room;
 pub mod server;
 pub mod spool;

@@ -45,7 +45,7 @@ summary and replayed by the next run.
 - Replayed writes are captured again. A following job whose source matches
   its own target loops; give them different tenants.
 - After a crash or a failure stop, delivery is at least once; the job's
-  request-id window drops recent duplicates.
+  record-id window drops recent duplicates.
 
 [docs/product/replay.md](../product/replay.md) has the full contract and a
 backfill recipe.

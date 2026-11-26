@@ -338,7 +338,7 @@ impl<R: Resolver + 'static> Filter<R> {
         end_of_stream: bool,
     ) -> BodyStatus {
         self.ended |= end_of_stream;
-        if self.is_resolving() || self.waits_on_source() || self.capture_holds_body() {
+        if self.is_resolving() || self.waits_on_source() || self.capture_holds_body(a) {
             return BodyStatus::Watermark;
         }
         match self.advance(a, BodyPart::Received) {

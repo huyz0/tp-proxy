@@ -4,13 +4,16 @@
 
 use std::convert::Infallible;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _};
 use http_body_util::Full;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::graceful::GracefulShutdown;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
@@ -23,6 +26,7 @@ use crate::config::Config;
 use crate::metrics::Metrics;
 use crate::mirror::Mirrors;
 use crate::pipeline::{Shared, run_builder, run_join, run_sender};
+use crate::room::Room;
 use crate::spool::Spool;
 
 /// Events in flight from the receivers to the join, at most.
@@ -54,7 +58,8 @@ impl Bridge {
         let spool = Spool::open(&config.spool_dir, config.spool())
             .map_err(|e| format!("spool {}: {e}", config.spool_dir.display()))?;
         let metrics = Arc::new(Metrics::default());
-        metrics.set("tpx_bridge_spooled_bytes", spool.bytes());
+        let spooled = spool.bytes();
+        metrics.set("tpx_bridge_spooled_bytes", spooled);
         let shared = Shared {
             clock,
             metrics: Arc::clone(&metrics),
@@ -62,6 +67,7 @@ impl Bridge {
             gap_alert_threshold: config.gap_alert_threshold,
             appended: Arc::new(Notify::new()),
             acks: Acks::default(),
+            room: Room::new(config.spool_max_bytes, admitted_bytes(config), spooled),
         };
         let (events, events_rx) = mpsc::channel(EVENTS);
         let (records, records_rx) = mpsc::channel(crate::pipeline::BATCH * 4);
@@ -92,6 +98,7 @@ impl Bridge {
                 // The join gives a record up after its timeout; a stream
                 // waits a little longer than that for the spool.
                 ack_timeout: config.limits().timeout * 2,
+                room: shared.room.clone(),
             },
             shared,
             tasks,
@@ -105,26 +112,73 @@ impl Bridge {
 /// 200), and a stream waiting for it could be overtaken by a later one.
 pub const MIRROR_STREAMS: u32 = 1024;
 
-/// Serve mirrors, HTTP/1.1 or HTTP/2, on every connection `incoming` yields.
-pub async fn serve_mirrors<S, Io>(mut incoming: S, mirrors: Mirrors)
+/// How a [`serve_mirrors`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drained {
+    /// Every admitted stream had its answer, ack included.
+    Complete,
+    /// The drain timeout passed with this many connections still open:
+    /// their streams' writes may be applied and their captures lost.
+    Abandoned(usize),
+}
+
+/// Serve capture streams, HTTP/1.1 or HTTP/2, on every connection
+/// `incoming` yields, until `stop` resolves. Then drain (P16, H3 of the
+/// review): stop accepting, send GOAWAY on every open connection so no new
+/// stream is admitted (the filter retries elsewhere or after the restart,
+/// before turbopuffer sees the write), and wait up to `drain` for the
+/// streams already admitted to finish, ack included.
+pub async fn serve_mirrors<S, Io>(
+    mut incoming: S,
+    mirrors: Mirrors,
+    stop: impl Future<Output = ()>,
+    drain: Duration,
+) -> Drained
 where
     S: Stream<Item = io::Result<Io>> + Unpin,
     Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    while let Some(conn) = incoming.next().await {
+    let graceful = GracefulShutdown::new();
+    let open = Arc::new(AtomicUsize::new(0));
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let conn = tokio::select! {
+            c = incoming.next() => c,
+            () = &mut stop => break,
+        };
+        let Some(conn) = conn else { break };
         let Ok(io) = conn else { continue };
         let mirrors = mirrors.clone();
+        let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+            let answer = mirrors.handle(req);
+            async move { Ok::<_, Infallible>(answer.await) }
+        });
+        let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
+        builder.http2().max_concurrent_streams(MIRROR_STREAMS);
+        let conn = builder.serve_connection(TokioIo::new(io), svc).into_owned();
+        let conn = graceful.watch(conn);
+        let open = Arc::clone(&open);
+        open.fetch_add(1, Ordering::Relaxed);
         tokio::spawn(async move {
-            // `handle` is called here, in arrival order; see its docs.
-            let svc = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
-                let answer = mirrors.handle(req);
-                async move { Ok::<_, Infallible>(answer.await) }
-            });
-            let mut builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
-            builder.http2().max_concurrent_streams(MIRROR_STREAMS);
-            let _ = builder.serve_connection(TokioIo::new(io), svc).await;
+            let _ = conn.await;
+            open.fetch_sub(1, Ordering::Relaxed);
         });
     }
+    drop(incoming);
+    match tokio::time::timeout(drain, graceful.shutdown()).await {
+        Ok(()) => Drained::Complete,
+        // Those still open when the drain gave up, not when it began.
+        Err(_) => Drained::Abandoned(open.load(Ordering::Relaxed)),
+    }
+}
+
+/// What the bridge may already hold for streams it admitted, and so the
+/// spool must keep room for: inline bodies in the join, and the records
+/// decided and not yet appended (the records channel and the builder's
+/// batch), each at most the inline cap.
+fn admitted_bytes(config: &Config) -> u64 {
+    let decided = (crate::pipeline::BATCH * 5).saturating_mul(config.inline_cap_bytes);
+    u64::try_from(config.max_pending_bytes.saturating_add(decided)).unwrap_or(u64::MAX)
 }
 
 /// The admin answer for `path`.
@@ -159,3 +213,7 @@ where
         });
     }
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

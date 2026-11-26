@@ -41,6 +41,10 @@ pub mod header {
     pub const METHOD: &str = "method";
     /// RFC 3339 UTC with milliseconds, from the bridge's clock.
     pub const CAPTURED_AT: &str = "captured-at";
+    /// The bridge's id for the capture stream: one per write, where a
+    /// request id may be shared by two (a client reusing one). Consumers
+    /// deduplicate by it ([`super::RecordMeta::dedupe_key`]).
+    pub const RECORD_ID: &str = "record-id";
     /// The response status Envoy logged.
     pub const STATUS: &str = "status";
     /// The forwarded request's content type, when it had one.
@@ -99,6 +103,9 @@ pub struct ClaimCheck {
 pub struct RecordMeta {
     /// Envoy's request id.
     pub request_id: String,
+    /// The capture stream's id, unique per write; `None` on a record from a
+    /// bridge older than P16.
+    pub record_id: Option<String>,
     /// The tenant.
     pub tenant: TenantId,
     /// The namespace the client named.
@@ -187,6 +194,17 @@ fn unhex(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+impl RecordMeta {
+    /// What a consumer deduplicates by: the record id, or the request id
+    /// on a record that has none. Two writes that share a request id are
+    /// two records with two record ids; a record delivered twice keeps its
+    /// one.
+    #[must_use]
+    pub fn dedupe_key(&self) -> &str {
+        self.record_id.as_deref().unwrap_or(&self.request_id)
+    }
+}
+
 impl CaptureRecord {
     /// The Kafka key: the physical namespace, so one namespace's records
     /// share a partition and keep their order.
@@ -210,6 +228,9 @@ impl CaptureRecord {
             (header::METHOD, m.method.clone()),
             (header::CAPTURED_AT, rfc3339_millis(m.captured_at)),
         ];
+        if let Some(id) = &m.record_id {
+            h.push((header::RECORD_ID, id.clone()));
+        }
         if let Some(s) = m.status {
             h.push((header::STATUS, s.to_string()));
         }
@@ -291,6 +312,9 @@ impl CaptureRecord {
         }
         let meta = RecordMeta {
             request_id: nonempty(parse(header::REQUEST_ID)?, header::REQUEST_ID)?,
+            record_id: get(header::RECORD_ID)
+                .map(|s| nonempty(s, header::RECORD_ID))
+                .transpose()?,
             tenant: TenantId::parse(parse(header::TENANT_ID)?)
                 .map_err(invalid(header::TENANT_ID))?,
             logical: LogicalNamespace::parse(parse(header::LOGICAL_NS)?)
@@ -331,7 +355,7 @@ fn nonempty(s: &str, name: &'static str) -> Result<String, DecodeError> {
 fn static_name(name: &str) -> Option<&'static str> {
     use header::{
         BODY_SHA256, CAPTURED_AT, CLAIM_CHECK, CONTENT_TYPE, DEAD_LETTER_REASON, LOGICAL_NS,
-        METHOD, PHYSICAL_NS, REGION, REQUEST_ID, ROUTE, STATUS, TENANT_ID, VERSION,
+        METHOD, PHYSICAL_NS, RECORD_ID, REGION, REQUEST_ID, ROUTE, STATUS, TENANT_ID, VERSION,
     };
     [
         VERSION,
@@ -343,6 +367,7 @@ fn static_name(name: &str) -> Option<&'static str> {
         ROUTE,
         METHOD,
         CAPTURED_AT,
+        RECORD_ID,
         STATUS,
         CONTENT_TYPE,
         CLAIM_CHECK,

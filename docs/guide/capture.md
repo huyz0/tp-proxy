@@ -34,11 +34,15 @@ The filter's `capture` block turns it on:
 |---|---|---|
 | `cluster` | `tpx_bridge` | The bridge's cluster, HTTP/2 |
 | `admit_timeout_ms` | 5000 | How long a write waits for the bridge before `503 capture_unavailable` |
-| `max_unacked_bytes` | 64 MiB | Body bytes each Envoy worker may have sent and not yet acknowledged; writes past it wait |
+| `ack_timeout_ms` | 15000 | Once admitted, how long a write waits on a silent bridge (no read report while its body is held, no acknowledgement while its 2xx is held). Past it, a held 2xx goes on counted `capture_lost`, and a body not yet all upstream is given up with 503. Keep it above twice the bridge's `join_timeout_ms` |
+| `max_unacked_bytes` | 64 MiB | Per Envoy worker, the captured writes admitted at once: each counts its `content-length`, at most `stream_window_bytes`, until its record is spooled; writes past it wait |
 | `stream_window_bytes` | 4 MiB | Bytes one stream may have sent and the bridge not yet read |
 
 Envoy holds at most `workers × (max_unacked_bytes + stream_window_bytes)`
-for capture. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
+for capture. A large write is charged one window, so a worker can have
+`max_unacked_bytes / stream_window_bytes` of them (16 by default) streaming
+at once, and the bridge holds about 15 MiB for each one it claim-checks:
+size its memory for `workers × 16 × 15 MiB` at peak. [deploy/envoy/module.yaml](../../deploy/envoy/module.yaml) is
 the Envoy side, the bridge's cluster included. The ext_proc backend does
 not capture.
 
@@ -56,8 +60,8 @@ claim-checked to S3. Every field has a default; the ones you will change:
 |---|---|---|
 | `brokers` | `localhost:9092` | Bootstrap servers |
 | `topic` | `tpx.mutations` | Accepted mutations |
-| `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (no outcome before `join_timeout_ms`, or a duplicate request id) |
-| `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable |
+| `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (a stream that ended with no outcome, after `join_timeout_ms`) |
+| `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable. Within a margin of the limit (`max_pending_bytes` plus about 1 GiB of records decided but not yet spooled, at most a quarter of it) new capture streams are refused, so captured writes get 503 before they are applied |
 | `inline_cap_bytes` | 768 KiB | Larger bodies go to `claim_check` and the record carries its URL and SHA-256 |
 | `max_body_bytes` | 256 MiB | A larger body is dropped (`body_too_large`), and the filter counts its write as `capture_lost`; one under it streams to `claim_check` as it arrives, holding about 15 MiB |
 | `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |
@@ -76,14 +80,23 @@ a stream cut off mid-body can leave one behind (ADR 0011).
 Give the spool a persistent volume. A bridge restart then resumes from the
 spool; a lost spool loses what it held, and the gap counter says how much.
 
+Stop the bridge with SIGTERM and give it time. It stops taking capture
+streams at once (captured writes retry and then get 503, before
+turbopuffer sees them), waits for the streams it already admitted to be
+spooled, for up to twice `join_timeout_ms` plus a second, then flushes
+Kafka for up to 5 s. With the defaults that is 16 s, so set a
+`terminationGracePeriodSeconds` of at least 20. A bridge killed sooner
+loses the captures of the writes it had admitted, and the filter counts
+them as `capture_lost`.
+
 ## Records
 
-- Key: the physical namespace. Records for one namespace keep their order.
+- Key: the physical namespace. A client's writes that follow one another keep their order, unless one was answered after its ack timed out (`capture_lost`); concurrent writes to one namespace arrive in the order they completed, which is no promise about the order turbopuffer applied them ([ADR 0035](../decisions/0035-capture-records-leave-in-completion-order.md)).
 - Value: the body as forwarded, less the injected encryption member (ADR
   0032), or empty with a `claim-check` header.
-- Headers: `tpx-version`, `request-id`, `tenant-id`, `logical-ns`,
+- Headers: `tpx-version`, `request-id`, `record-id`, `tenant-id`, `logical-ns`,
   `physical-ns`, `region`, `route`, `status`, `captured-at` and more (see `docs/specs/P09-capture-bridge/contracts.md`).
-- Delivery is at least once. Consumers must deduplicate by `request-id`.
+- Delivery is at least once. Consumers must deduplicate by `record-id`, one per write; two writes can share a `request-id`. A record from a bridge older than P16 has no `record-id`, so use its `request-id`.
 
 ## Health
 

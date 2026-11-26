@@ -1,5 +1,5 @@
 //! The driver: records from any stream, applied at least once. Repeats of
-//! a request id inside the window are skipped (capture is at least once,
+//! a record id inside the window are skipped (capture is at least once,
 //! P09); one write is in flight per target namespace, so a namespace's
 //! writes land in the order they were captured, and many namespaces run at
 //! once; per partition, the checkpoint is the first record not finished,
@@ -207,7 +207,7 @@ where
                 None => ended = true,
                 Some(e) => {
                     run.tracker.seen(e.partition, e.offset);
-                    if run.window.first(&e.record.meta.request_id) {
+                    if run.window.first(e.record.meta.dedupe_key()) {
                         let lane = e.target.as_str().to_owned();
                         lanes.push(&lane, e);
                     } else {

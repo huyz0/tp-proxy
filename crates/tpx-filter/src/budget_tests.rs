@@ -32,8 +32,7 @@ fn requests_that_fit_go_at_once_and_the_rest_wait_in_order() {
         panic!("jumped the queue")
     };
     let Admit::Now(pa) = a else { unreachable!() };
-    b.charge(pa, 1);
-    assert_eq!(b.used(), 7);
+    assert_eq!(b.used(), 6);
     let woken = b.release(10, pa);
     // Both now fit: 5 + 3.
     assert_eq!(woken.len(), 2);
@@ -56,8 +55,6 @@ fn a_request_over_the_budget_goes_alone() {
     };
     assert_eq!(b.release(10, big).len(), 1);
     assert!(b.is_admitted(small));
-    // A charge for a place no longer admitted is ignored.
-    b.charge(big, 9);
     assert_eq!(b.used(), 1);
 }
 

@@ -6,6 +6,8 @@ use bytes::Bytes;
 use tpx_core::capture::{ClaimCheck, DeadLetterReason};
 use tpx_core::{LogicalNamespace, PhysicalNamespace, Region, Route, TenantId};
 
+use super::MirrorId;
+
 /// What the mirror's headers say about the write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirrorHead {
@@ -27,15 +29,14 @@ pub struct MirrorHead {
     pub content_type: Option<String>,
 }
 
-/// One access log entry, reduced to what the join needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The upstream's answer to a write, from its capture stream's trailers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
-    /// The entry's request id.
-    pub request_id: String,
-    /// The response status; 0 when Envoy logged none (a reset).
+    /// The stream it belongs to (P16, M4 of the review: not matched by
+    /// request id, which two streams may share).
+    pub id: MirrorId,
+    /// The response status; 0 when there was none (a reset).
     pub status: u16,
-    /// `x-tpx-route`, when the entry carried one.
-    pub route: Option<Route>,
 }
 
 impl Outcome {
@@ -114,6 +115,8 @@ impl Default for Payload {
 pub enum Emit {
     /// A successful write: build its record for the main topic.
     Publish {
+        /// The stream, whose ack waits for this record.
+        id: MirrorId,
         /// The mirror's headers.
         head: MirrorHead,
         /// The 2xx status.
@@ -123,6 +126,8 @@ pub enum Emit {
     },
     /// A mirror that cannot be published: build a dead letter.
     DeadLetter {
+        /// The stream, whose ack waits for this record.
+        id: MirrorId,
         /// The mirror's headers.
         head: MirrorHead,
         /// Why.
@@ -132,6 +137,9 @@ pub enum Emit {
     },
     /// Nothing is published; counted.
     Dropped {
+        /// The stream, when it had a place in the table: a stream that
+        /// waits for its ack is answered `failed` at once.
+        id: Option<MirrorId>,
         /// The route, when known.
         route: Route,
         /// Why.

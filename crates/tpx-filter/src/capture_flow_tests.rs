@@ -122,8 +122,30 @@ async fn writes_over_the_budget_wait_at_their_headers_in_order() {
     assert!(third.capture.started.is_empty());
 }
 
+/// P16-AC5: a large write takes one window of its worker's budget, not
+/// its length, so while it is still sending, another tenant's write on the
+/// same worker is admitted at once instead of waiting and failing with 503.
 #[tokio::test]
-async fn a_request_without_a_length_is_charged_as_it_is_sent() {
+async fn p16_ac5_a_large_write_does_not_hold_back_another_tenants() {
+    let rig = capture_rig(2 * super::tests::WINDOW);
+    let (mut big, mut f) = admitting(&rig, 1 << 30).await;
+    f.on_capture(&mut big, 1, CaptureEvent::Headers(200));
+    big.body(&mut f, &[b"{\"upsert_rows\":["], false);
+    assert_eq!(crate::budget::with(|b| b.used()), super::tests::WINDOW);
+    warm(&rig, "nokms-globex").await;
+    let mut small = write("nokms-globex", 4);
+    let mut g = rig.brain.filter();
+    assert_eq!(g.on_request_headers(&mut small, false), HeadersStatus::Stop);
+    assert_eq!(captures(&small), [], "admitted beside the large write");
+    assert_eq!(small.capture.open, Some(1));
+    drop(g);
+    drop(f);
+}
+
+/// A request without a length is charged a window, as much as it may
+/// have sent and unread at once.
+#[tokio::test]
+async fn a_request_without_a_length_is_charged_a_window() {
     let rig = capture_rig(4);
     warm(&rig, "nokms-acme").await;
     let mut a = FakeActions::request(
@@ -135,7 +157,9 @@ async fn a_request_without_a_length_is_charged_as_it_is_sent() {
     f.on_request_headers(&mut a, false);
     f.on_capture(&mut a, 1, CaptureEvent::Headers(200));
     a.body(&mut f, &[b"{\"a\":1}"], true);
-    // 7 bytes charged: a request of 1 now waits.
+    // A window charged, over the budget of 4: it went alone, and a
+    // request of 1 now waits.
+    assert_eq!(crate::budget::with(|b| b.used()), super::tests::WINDOW);
     let mut b = write("nokms-acme", 1);
     let mut g = rig.brain.filter();
     g.on_request_headers(&mut b, false);
@@ -222,11 +246,11 @@ async fn chunked_writes_are_charged_a_window_before_they_send() {
         "two windows fill it"
     );
     assert_eq!(crate::budget::with(|b| b.used()), 16);
-    // Past its window, a body is charged by the byte.
+    // Past its window, a body is charged nothing more.
     let (acts, filter) = &mut reqs[0];
     filter.on_capture(acts, 1, CaptureEvent::Headers(200));
     acts.body(filter, &[b"{\"k\":\"0123\"}"], false);
-    assert_eq!(crate::budget::with(|b| b.used()), 16 + 4);
+    assert_eq!(crate::budget::with(|b| b.used()), 16);
 }
 
 /// Reviewed in P13: a stream that ends while the body waits on a source

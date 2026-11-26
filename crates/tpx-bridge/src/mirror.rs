@@ -25,8 +25,10 @@ use crate::claim::{ClaimStore, Upload};
 use crate::join::{DropReason, MirrorHead, MirrorId, Payload};
 use crate::metrics::Metrics;
 use crate::pipeline::Event;
+use crate::room::Room;
 
-/// Envoy's request id, which the bridge dedupes records by.
+/// Envoy's request id, a record header for consumers; records are told
+/// apart by their record id.
 pub const REQUEST_ID: &str = "x-request-id";
 /// `tpx_filter::TENANT_HEADER`.
 pub const TENANT: &str = "x-tpx-tenant";
@@ -90,6 +92,9 @@ pub struct Mirrors {
     /// How long a capture stream waits for that before it answers
     /// `failed`.
     pub ack_timeout: Duration,
+    /// Room left in the spool: a stream is refused while it is nearly
+    /// full.
+    pub room: Room,
 }
 
 /// Tells the join a mirror broke off if the handler is dropped before the
@@ -133,12 +138,10 @@ pub(crate) fn reply(status: StatusCode) -> Response<MirrorBody> {
 impl Mirrors {
     /// Handle one mirrored request.
     ///
-    /// The mirror joins the queue for its namespace when this is called,
-    /// not when the answer is polled: hyper calls a connection's service in
-    /// the order its requests arrived, so two mirrors on one connection keep
-    /// that order whatever order their tasks later run in (P09-AC4). A join
-    /// too far behind to take it at once refuses it (503, `overflow`)
-    /// rather than wait and lose the order.
+    /// The stream enters the join when this is called. A join too far
+    /// behind to take it at once refuses it (503, `overflow`) rather than
+    /// wait, and so does a spool that is nearly full (`spool_full`); the
+    /// filter retries a refusal until its admission timeout.
     ///
     /// Only a request carrying `x-tpx-capture: 1` is taken; any other is
     /// 400 and counted as `not_a_capture_stream`.
@@ -171,6 +174,13 @@ impl Mirrors {
                 .inc("tpx_bridge_dropped_total", &[("reason", "invalid_mirror")]);
             return Err(StatusCode::BAD_REQUEST);
         };
+        if !self.room.has_room() {
+            // Backpressure (ADR 0031): refused before turbopuffer sees the
+            // write, rather than applied and left uncaptured.
+            self.metrics
+                .inc("tpx_bridge_refused_total", &[("reason", "spool_full")]);
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
         let (tx, rx) = oneshot::channel();
         let at = StoreAt {
             physical: head.physical.clone(),

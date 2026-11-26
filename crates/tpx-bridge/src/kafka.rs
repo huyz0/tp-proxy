@@ -196,6 +196,7 @@ mod tests {
         CaptureRecord {
             meta: RecordMeta {
                 request_id: "r".into(),
+                record_id: None,
                 tenant: TenantId::parse("acme").unwrap(),
                 logical: LogicalNamespace::parse("orders").unwrap(),
                 physical: PhysicalNamespace::parse("t_acme__orders").unwrap(),
