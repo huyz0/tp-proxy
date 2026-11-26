@@ -1,13 +1,15 @@
 //! Who is waiting for a record to be spooled (ADR 0031).
 //!
 //! A capture stream answers its client only once the record it carries
-//! is in the spool. The stream registers its request id here before the
+//! is in the spool. The stream registers its [`MirrorId`] here before the
 //! outcome goes to the join; the builder settles it after the append.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::oneshot;
+
+use crate::join::MirrorId;
 
 /// The answer a capture stream ends with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,30 +31,29 @@ impl Ack {
     }
 }
 
-/// The waiting streams, by request id.
+/// The waiting streams, by stream.
 #[derive(Debug, Clone, Default)]
-pub struct Acks(Arc<Mutex<HashMap<String, oneshot::Sender<Ack>>>>);
+pub struct Acks(Arc<Mutex<HashMap<MirrorId, oneshot::Sender<Ack>>>>);
 
 impl Acks {
-    /// Wait for `request_id`'s record. A second wait for the same id
-    /// replaces the first, whose receiver then sees the sender gone.
+    /// Wait for stream `id`'s record.
     #[must_use]
-    pub fn wait(&self, request_id: &str) -> oneshot::Receiver<Ack> {
+    pub fn wait(&self, id: MirrorId) -> oneshot::Receiver<Ack> {
         let (tx, rx) = oneshot::channel();
-        self.lock().insert(request_id.to_owned(), tx);
+        self.lock().insert(id, tx);
         rx
     }
 
-    /// Answer whoever waits for `request_id`, if anyone does.
-    pub fn settle(&self, request_id: &str, ack: Ack) {
-        if let Some(tx) = self.lock().remove(request_id) {
+    /// Answer stream `id`, if it waits.
+    pub fn settle(&self, id: MirrorId, ack: Ack) {
+        if let Some(tx) = self.lock().remove(&id) {
             let _ = tx.send(ack);
         }
     }
 
-    /// Stop waiting for `request_id`.
-    pub fn forget(&self, request_id: &str) {
-        self.lock().remove(request_id);
+    /// Stop waiting for stream `id`.
+    pub fn forget(&self, id: MirrorId) {
+        self.lock().remove(&id);
     }
 
     /// Streams waiting now.
@@ -61,7 +62,7 @@ impl Acks {
         self.lock().len()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<Ack>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<MirrorId, oneshot::Sender<Ack>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -73,13 +74,14 @@ mod tests {
     #[tokio::test]
     async fn a_settled_wait_gets_its_answer_and_others_are_untouched() {
         let acks = Acks::default();
-        let a = acks.wait("a");
-        let b = acks.wait("b");
-        acks.settle("a", Ack::Spooled);
-        acks.settle("nobody", Ack::Failed);
+        let id = MirrorId::for_test;
+        let a = acks.wait(id(1));
+        let b = acks.wait(id(2));
+        acks.settle(id(1), Ack::Spooled);
+        acks.settle(id(3), Ack::Failed);
         assert_eq!(a.await.unwrap(), Ack::Spooled);
         assert_eq!(acks.waiting(), 1);
-        acks.forget("b");
+        acks.forget(id(2));
         assert!(b.await.is_err(), "forgotten");
         assert_eq!(acks.waiting(), 0);
         assert_eq!(

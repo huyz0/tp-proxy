@@ -1,27 +1,29 @@
-//! The join of mirrors and outcomes (ADR 0011), sans-I/O.
+//! The join of capture streams and their outcomes (ADR 0011, ADR 0031),
+//! sans-I/O.
 //!
-//! A mirror takes its place in its physical namespace's queue when its
+//! A stream takes its place in its physical namespace's queue when its
 //! headers arrive, so records leave in the order the writes started. Its
-//! body and its outcome (from the access log) arrive in either order. A
-//! record leaves only from the head of its queue:
+//! body and its outcome (the stream's `x-tpx-status` trailer, sent with
+//! the stream's [`MirrorId`]) complete it. A record leaves only from the
+//! head of its queue:
 //!
 //! - body complete and a 2xx outcome: [`Emit::Publish`];
 //! - body complete and any other outcome: [`Emit::Dropped`] (`status`);
 //! - body complete and no outcome within the timeout: [`Emit::DeadLetter`]
 //!   (`no_outcome`);
-//! - two pending mirrors with one request id: both dead-letter
-//!   (`duplicate_request_id`), since the outcome cannot be matched;
-//! - the mirror broke off, or the pending table was full: dropped.
+//! - the mirror broke off, or the pending table was full: dropped, and a
+//!   gap ([`Emit::Gap`]) if its write had already succeeded.
 //!
-//! An outcome with no mirror waits as an orphan for the timeout; if it was
-//! 2xx and no mirror came, the write succeeded uncaptured: [`Emit::Gap`].
+//! An outcome names its stream, so two streams with one request id (a
+//! retry, or a client reusing an id) are two records (P16, M4 of the
+//! review); the request id is only a record header for consumers.
 
 mod types;
 
 use std::collections::{HashMap, VecDeque};
 
 use tpx_core::capture::DeadLetterReason;
-use tpx_core::{PhysicalNamespace, Route, Timestamp};
+use tpx_core::{PhysicalNamespace, Timestamp};
 
 pub use types::{DropReason, Emit, Limits, MirrorHead, Outcome, Payload};
 
@@ -48,14 +50,6 @@ struct Entry {
     started_at: Timestamp,
     /// When the body completed: the outcome timeout starts then.
     complete_at: Option<Timestamp>,
-    duplicate: bool,
-}
-
-#[derive(Debug)]
-struct Orphan {
-    status: u16,
-    route: Option<Route>,
-    since: Timestamp,
 }
 
 /// How many join timeouts a mirror's body may take to arrive before the
@@ -70,10 +64,7 @@ pub struct Join {
     limits: Limits,
     next: u64,
     entries: HashMap<u64, Entry>,
-    by_request: HashMap<String, Vec<u64>>,
     queues: HashMap<PhysicalNamespace, VecDeque<u64>>,
-    orphans: HashMap<String, Orphan>,
-    orphan_order: VecDeque<String>,
     bytes: usize,
     out: Vec<Emit>,
 }
@@ -86,10 +77,7 @@ impl Join {
             limits,
             next: 0,
             entries: HashMap::new(),
-            by_request: HashMap::new(),
             queues: HashMap::new(),
-            orphans: HashMap::new(),
-            orphan_order: VecDeque::new(),
             bytes: 0,
             out: Vec::new(),
         }
@@ -124,17 +112,6 @@ impl Join {
         }
         let id = self.next;
         self.next += 1;
-        let status = self.orphans.remove(&head.request_id).map(|o| o.status);
-        let same = self.by_request.entry(head.request_id.clone()).or_default();
-        same.push(id);
-        let duplicate = same.len() > 1;
-        if duplicate {
-            for other in same.clone() {
-                if let Some(e) = self.entries.get_mut(&other) {
-                    e.duplicate = true;
-                }
-            }
-        }
         self.queues
             .entry(head.physical.clone())
             .or_default()
@@ -145,10 +122,9 @@ impl Join {
                 head,
                 body: None,
                 aborted: None,
-                status,
+                status: None,
                 started_at: now,
                 complete_at: None,
-                duplicate,
             },
         );
         Some(MirrorId(id))
@@ -185,33 +161,17 @@ impl Join {
         self.settle(&ns, now);
     }
 
-    /// An access log entry arrived.
+    /// A stream's outcome arrived. One for a stream already decided (it
+    /// broke off, or timed out waiting) changes nothing.
     pub fn outcome(&mut self, o: Outcome, now: Timestamp) {
-        let pending = self.by_request.get(&o.request_id).and_then(|ids| {
-            ids.iter()
-                .copied()
-                .find(|i| self.entries.get(i).is_some_and(|e| e.status.is_none()))
-        });
-        if let Some(id) = pending {
-            if let Some(e) = self.entries.get_mut(&id) {
-                e.status = Some(o.status);
-                let ns = e.head.physical.clone();
-                self.settle(&ns, now);
-            }
+        let Some(e) = self.entries.get_mut(&o.id.0) else {
             return;
+        };
+        if e.status.is_none() {
+            e.status = Some(o.status);
         }
-        if self.orphans.len() >= self.limits.max_pending {
-            self.evict_oldest_orphan();
-        }
-        self.orphan_order.push_back(o.request_id.clone());
-        self.orphans.insert(
-            o.request_id,
-            Orphan {
-                status: o.status,
-                route: o.route,
-                since: now,
-            },
-        );
+        let ns = e.head.physical.clone();
+        self.settle(&ns, now);
     }
 
     /// Apply timeouts.
@@ -230,26 +190,6 @@ impl Join {
             .collect();
         for ns in due {
             self.settle(&ns, now);
-        }
-        while let Some(rid) = self.orphan_order.front() {
-            match self.orphans.get(rid) {
-                Some(o) if now.saturating_since(o.since) < self.limits.timeout => break,
-                Some(_) => self.evict_oldest_orphan(),
-                None => {
-                    self.orphan_order.pop_front();
-                }
-            }
-        }
-    }
-
-    fn evict_oldest_orphan(&mut self) {
-        while let Some(rid) = self.orphan_order.pop_front() {
-            if let Some(o) = self.orphans.remove(&rid) {
-                if (200..300).contains(&o.status) {
-                    self.out.push(Emit::Gap { route: o.route });
-                }
-                return;
-            }
         }
     }
 
@@ -293,15 +233,10 @@ impl Join {
                 })
             } else if e.body.is_none() {
                 None
-            } else if e.duplicate {
-                Some(Emit::DeadLetter {
-                    head: e.head.clone(),
-                    reason: DeadLetterReason::DuplicateRequestId,
-                    body: e.body.clone().unwrap_or_default(),
-                })
             } else if let Some(status) = e.status {
                 Some(if (200..300).contains(&status) {
                     Emit::Publish {
+                        id: MirrorId(id),
                         head: e.head.clone(),
                         status,
                         body: e.body.clone().unwrap_or_default(),
@@ -315,6 +250,7 @@ impl Join {
                 })
             } else if self.due(e, now) {
                 Some(Emit::DeadLetter {
+                    id: MirrorId(id),
                     head: e.head.clone(),
                     reason: DeadLetterReason::NoOutcome,
                     body: e.body.clone().unwrap_or_default(),
@@ -334,12 +270,6 @@ impl Join {
         }
         if let Some(e) = self.entries.remove(&id) {
             self.bytes -= e.body.as_ref().map_or(0, Payload::held);
-            if let Some(ids) = self.by_request.get_mut(&e.head.request_id) {
-                ids.retain(|i| *i != id);
-                if ids.is_empty() {
-                    self.by_request.remove(&e.head.request_id);
-                }
-            }
         }
     }
 }

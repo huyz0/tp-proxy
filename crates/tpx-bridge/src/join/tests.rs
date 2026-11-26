@@ -3,7 +3,7 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use proptest::prelude::*;
-use tpx_core::{LogicalNamespace, Region, TenantId};
+use tpx_core::{LogicalNamespace, Region, Route, TenantId};
 
 use super::*;
 
@@ -34,12 +34,8 @@ fn head(id: &str, ns: &str) -> MirrorHead {
     }
 }
 
-fn outcome(id: &str, status: u16) -> Outcome {
-    Outcome {
-        request_id: id.into(),
-        status,
-        route: Some(Route::Write),
-    }
+fn outcome(id: MirrorId, status: u16) -> Outcome {
+    Outcome { id, status }
 }
 
 fn body(id: &str) -> Bytes {
@@ -72,13 +68,14 @@ fn labels(j: &mut Join) -> Vec<String> {
 #[test]
 fn a_2xx_publishes_the_body_whichever_arrives_first() {
     let mut j = Join::new(limits());
-    mirror(&mut j, "a", "t_x", 0);
+    let a = mirror(&mut j, "a", "t_x", 0);
     assert!(labels(&mut j).is_empty());
-    j.outcome(outcome("a", 200), at(1));
+    j.outcome(outcome(a, 200), at(1));
     let e = j.drain();
     assert_eq!(
         e,
         [Emit::Publish {
+            id: a,
             head: head("a", "t_x"),
             status: 200,
             body: body("a").into()
@@ -87,27 +84,25 @@ fn a_2xx_publishes_the_body_whichever_arrives_first() {
 
     // Outcome before the body.
     let m = j.mirror_started(head("b", "t_x"), at(0)).unwrap();
-    j.outcome(outcome("b", 201), at(2));
+    j.outcome(outcome(m, 201), at(2));
     assert!(labels(&mut j).is_empty());
     j.mirror_body(m, body("b"), at(3));
     assert_eq!(labels(&mut j), ["publish b 201"]);
-
-    // Outcome before the mirror itself: it waits as an orphan.
-    j.outcome(outcome("c", 200), at(4));
-    mirror(&mut j, "c", "t_x", 5);
-    assert_eq!(labels(&mut j), ["publish c 200"]);
     assert_eq!((j.pending(), j.pending_bytes()), (0, 0));
+    // An outcome for a stream already decided changes nothing.
+    j.outcome(outcome(m, 500), at(4));
+    assert!(labels(&mut j).is_empty());
 }
 
 #[test]
 fn a_rejected_write_is_dropped_and_counted() {
     let mut j = Join::new(limits());
-    mirror(&mut j, "a", "t_x", 0);
-    j.outcome(outcome("a", 429), at(1));
-    mirror(&mut j, "b", "t_x", 1);
-    j.outcome(outcome("b", 0), at(2));
-    mirror(&mut j, "c", "t_x", 2);
-    j.outcome(outcome("c", 400), at(3));
+    let a = mirror(&mut j, "a", "t_x", 0);
+    j.outcome(outcome(a, 429), at(1));
+    let b = mirror(&mut j, "b", "t_x", 1);
+    j.outcome(outcome(b, 0), at(2));
+    let c = mirror(&mut j, "c", "t_x", 2);
+    j.outcome(outcome(c, 400), at(3));
     assert_eq!(
         labels(&mut j),
         ["drop status", "drop status", "drop status"]
@@ -120,7 +115,7 @@ fn a_rejected_write_is_dropped_and_counted() {
 #[test]
 fn p09_ac8_a_mirror_without_outcome_dead_letters_at_the_timeout() {
     let mut j = Join::new(limits());
-    mirror(&mut j, "a", "t_x", 1_000);
+    let a = mirror(&mut j, "a", "t_x", 1_000);
     j.tick(at(5_999));
     assert!(labels(&mut j).is_empty());
     j.tick(at(6_000));
@@ -128,15 +123,16 @@ fn p09_ac8_a_mirror_without_outcome_dead_letters_at_the_timeout() {
     assert_eq!(
         e,
         [Emit::DeadLetter {
+            id: a,
             head: head("a", "t_x"),
             reason: DeadLetterReason::NoOutcome,
             body: body("a").into()
         }]
     );
-    // A late outcome for it is an orphan: 2xx and no mirror is a gap.
-    j.outcome(outcome("a", 200), at(6_001));
+    // A late outcome for it changes nothing: its record is a dead letter.
+    j.outcome(outcome(a, 200), at(6_001));
     j.tick(at(11_001));
-    assert_eq!(labels(&mut j), ["gap"]);
+    assert!(labels(&mut j).is_empty());
 }
 
 #[test]
@@ -156,10 +152,10 @@ fn a_body_still_streaming_is_not_timed_out() {
 #[test]
 fn a_mirror_whose_body_never_comes_is_given_up() {
     let mut j = Join::new(limits());
-    j.mirror_started(head("a", "t_x"), at(0)).unwrap();
-    mirror(&mut j, "b", "t_x", 1);
-    j.outcome(outcome("a", 200), at(2));
-    j.outcome(outcome("b", 200), at(2));
+    let a = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
+    let b = mirror(&mut j, "b", "t_x", 1);
+    j.outcome(outcome(a, 200), at(2));
+    j.outcome(outcome(b, 200), at(2));
     j.tick(at(59_999));
     assert!(labels(&mut j).is_empty(), "b waits behind a");
     j.tick(at(60_000));
@@ -173,7 +169,7 @@ fn a_mirror_whose_body_never_comes_is_given_up() {
 fn a_drop_after_its_success_arrived_is_a_gap() {
     let mut j = Join::new(limits());
     let m = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
-    j.outcome(outcome("a", 201), at(1));
+    j.outcome(outcome(m, 201), at(1));
     j.mirror_aborted(m, DropReason::BodyTooLarge, at(2));
     assert_eq!(labels(&mut j), ["gap", "drop body_too_large"]);
 }
@@ -181,14 +177,14 @@ fn a_drop_after_its_success_arrived_is_a_gap() {
 #[test]
 fn records_leave_in_mirror_order_per_namespace() {
     let mut j = Join::new(limits());
-    mirror(&mut j, "a", "t_x", 0);
-    mirror(&mut j, "b", "t_x", 0);
-    mirror(&mut j, "z", "t_y", 0);
-    j.outcome(outcome("b", 200), at(1));
-    j.outcome(outcome("z", 200), at(1));
+    let a = mirror(&mut j, "a", "t_x", 0);
+    let b = mirror(&mut j, "b", "t_x", 0);
+    let z = mirror(&mut j, "z", "t_y", 0);
+    j.outcome(outcome(b, 200), at(1));
+    j.outcome(outcome(z, 200), at(1));
     // b waits behind a; t_y is not held up by t_x.
     assert_eq!(labels(&mut j), ["publish z 200"]);
-    j.outcome(outcome("a", 200), at(2));
+    j.outcome(outcome(a, 200), at(2));
     assert_eq!(labels(&mut j), ["publish a 200", "publish b 200"]);
 }
 
@@ -196,57 +192,43 @@ fn records_leave_in_mirror_order_per_namespace() {
 fn a_timed_out_head_releases_the_writes_behind_it() {
     let mut j = Join::new(limits());
     mirror(&mut j, "a", "t_x", 0);
-    mirror(&mut j, "b", "t_x", 10);
-    j.outcome(outcome("b", 200), at(11));
+    let b = mirror(&mut j, "b", "t_x", 10);
+    j.outcome(outcome(b, 200), at(11));
     j.tick(at(5_000));
     assert_eq!(labels(&mut j), ["dead a no_outcome", "publish b 200"]);
 }
 
+/// P16-AC2: an outcome belongs to the stream that carried it, so two
+/// streams with one request id (a retry after an aborted first attempt,
+/// or a client reusing an id) are each decided on their own.
 #[test]
-fn duplicate_request_ids_dead_letter_both() {
+fn p16_ac2_streams_sharing_a_request_id_are_each_decided() {
     let mut j = Join::new(limits());
-    mirror(&mut j, "a", "t_x", 0);
-    mirror(&mut j, "a", "t_x", 1);
-    j.outcome(outcome("a", 200), at(2));
-    assert_eq!(
-        labels(&mut j),
-        ["dead a duplicate_request_id", "dead a duplicate_request_id"]
-    );
+    let first = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
+    let retry = mirror(&mut j, "a", "t_y", 1);
+    j.mirror_aborted(first, DropReason::MirrorIncomplete, at(2));
+    j.outcome(outcome(retry, 200), at(3));
+    assert_eq!(labels(&mut j), ["drop mirror_incomplete", "publish a 200"]);
+    let x = mirror(&mut j, "b", "t_x", 4);
+    let y = mirror(&mut j, "b", "t_z", 4);
+    j.outcome(outcome(y, 500), at(5));
+    j.outcome(outcome(x, 200), at(5));
+    assert_eq!(labels(&mut j), ["drop status", "publish b 200"]);
     assert_eq!(j.pending(), 0);
-    // Once neither is pending, the id is free again.
-    mirror(&mut j, "a", "t_x", 3);
-    j.outcome(outcome("a", 200), at(4));
-    assert_eq!(labels(&mut j), ["publish a 200"]);
 }
 
 #[test]
 fn a_broken_mirror_is_dropped_and_its_success_is_a_gap() {
     let mut j = Join::new(limits());
     let m = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
+    j.outcome(outcome(m, 200), at(1));
     j.mirror_aborted(m, DropReason::MirrorIncomplete, at(1));
-    assert_eq!(labels(&mut j), ["drop mirror_incomplete"]);
-    j.outcome(outcome("a", 200), at(2));
-    j.tick(at(5_001));
-    assert!(labels(&mut j).is_empty());
-    j.tick(at(5_002));
-    assert_eq!(labels(&mut j), ["gap"]);
+    assert_eq!(labels(&mut j), ["gap", "drop mirror_incomplete"]);
     // Events for a mirror already gone do nothing.
     j.mirror_aborted(m, DropReason::BodyTooLarge, at(3));
     j.mirror_body(m, body("a"), at(3));
+    j.outcome(outcome(m, 200), at(3));
     assert!(labels(&mut j).is_empty());
-}
-
-#[test]
-fn a_failed_orphan_expires_quietly() {
-    let mut j = Join::new(limits());
-    j.outcome(outcome("a", 503), at(0));
-    j.tick(at(5_000));
-    assert!(labels(&mut j).is_empty());
-    // Its stale order entry is skipped once the orphan has joined a mirror.
-    j.outcome(outcome("b", 200), at(5_000));
-    mirror(&mut j, "b", "t_x", 5_001);
-    j.tick(at(20_000));
-    assert_eq!(labels(&mut j), ["publish b 200"]);
 }
 
 #[test]
@@ -263,14 +245,6 @@ fn the_table_is_bounded_by_count_and_bytes() {
     j.mirror_body(b, Bytes::from(vec![b'x'; 11]), at(0));
     assert_eq!(labels(&mut j), ["drop overflow"]);
     assert_eq!(j.pending_bytes(), body("a").len());
-
-    // Orphans: the oldest goes first, as a gap when it was a success.
-    j.outcome(outcome("o1", 200), at(0));
-    j.outcome(outcome("o2", 500), at(0));
-    j.outcome(outcome("o3", 500), at(0));
-    assert_eq!(labels(&mut j), ["gap"]);
-    j.outcome(outcome("o4", 500), at(0));
-    assert!(labels(&mut j).is_empty());
 }
 
 #[test]
@@ -282,7 +256,8 @@ fn drop_reasons_have_labels() {
     ];
     let l: Vec<_> = all.iter().map(|r| r.as_str()).collect();
     assert_eq!(l, ["status", "mirror_incomplete", "overflow"]);
-    assert!(outcome("a", 204).succeeded() && !outcome("a", 300).succeeded());
+    let id = MirrorId::for_test(0);
+    assert!(outcome(id, 204).succeeded() && !outcome(id, 300).succeeded());
 }
 
 #[derive(Debug, Clone)]
@@ -330,9 +305,9 @@ proptest! {
                     has_body[i] = true;
                     if let Some(m) = ids[i] { j.mirror_body(m, body(&name(i)), at(now)); }
                 }
-                Ev::Outcome(i) if !told[i] => {
+                Ev::Outcome(i) if started[i] && !told[i] => {
                     told[i] = true;
-                    j.outcome(outcome(&name(i), status_of[i]), at(now));
+                    if let Some(m) = ids[i] { j.outcome(outcome(m, status_of[i]), at(now)); }
                 }
                 Ev::Tick(dt) => { now += dt; j.tick(at(now)); }
                 _ => {}

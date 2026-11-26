@@ -48,7 +48,7 @@ pub enum Event {
         /// Why.
         reason: DropReason,
     },
-    /// An access log outcome.
+    /// A stream's outcome, from its trailers.
     Outcome(Outcome),
 }
 
@@ -186,6 +186,12 @@ pub async fn run_builder(
                 Err(_) => break,
             }
         }
+        // Each record's stream, and whether it is bound for the main
+        // topic: a stream waiting on a dead letter is answered `failed`.
+        let waiting: Vec<(MirrorId, bool)> = todo
+            .iter()
+            .map(|r| (r.id, r.dead_letter.is_none()))
+            .collect();
         let mut batch: Vec<Entry> = Vec::with_capacity(todo.len());
         for r in todo {
             loop {
@@ -199,7 +205,6 @@ pub async fn run_builder(
             }
         }
         let (n, main) = (batch.len(), main_routes(&batch));
-        let waiting = waiting_ids(&batch);
         let appended = with_spool(&shared.spool, move |s| s.append(&batch).map(|_| level(s))).await;
         let spooled = appended.is_ok();
         match appended {
@@ -222,7 +227,7 @@ pub async fn run_builder(
             } else {
                 Ack::Failed
             };
-            shared.acks.settle(&id, ack);
+            shared.acks.settle(id, ack);
         }
     }
 }
@@ -248,20 +253,6 @@ fn record_level(shared: &Shared, (bytes, unacked): (u64, u64)) {
 /// bound for the main topic was a successful write, so it is a gap too.
 fn lost(shared: &Shared, reason: &'static str, entries: &[Entry]) {
     lost_routes(shared, reason, entries.len(), &main_routes(entries));
-}
-
-/// Each record's request id, and whether it is bound for the main topic:
-/// a capture stream waiting on a dead letter is answered `failed`.
-fn waiting_ids(entries: &[Entry]) -> Vec<(String, bool)> {
-    entries
-        .iter()
-        .map(|e| {
-            (
-                e.record.meta.request_id.clone(),
-                e.topic == Topic::Mutations,
-            )
-        })
-        .collect()
 }
 
 /// The routes of the records bound for the main topic.

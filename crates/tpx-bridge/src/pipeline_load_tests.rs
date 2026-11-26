@@ -1,12 +1,16 @@
 //! The pipeline under load (P16): backpressure from the spool, and
 //! records decided on their own.
+//!
+//! These run in real time: they wait for acks, and with Tokio's clock
+//! paused an idle runtime jumps to the ack timeout while a spool fsync is
+//! still running on a blocking thread, which fails the ack.
 
 use super::*;
 
 /// P16-AC1: a spool that is nearly full refuses new capture streams at
 /// their headers, before the filter forwards the write; once Kafka
 /// drains it, streams are taken again.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn p16_ac1_a_nearly_full_spool_refuses_streams_until_kafka_drains_it() {
     let dir = tempfile::tempdir().unwrap();
     let kafka = InMemoryProducer::new();
@@ -62,4 +66,30 @@ async fn p16_ac1_a_nearly_full_spool_refuses_streams_until_kafka_drains_it() {
     let again = r.open(stream("after", "orders", b"{}", Some(200))).await;
     let acked = again.collect().await.unwrap().trailers().cloned();
     assert_eq!(acked.unwrap()[ACK], "spooled");
+}
+
+/// P16-AC2: a retry whose first attempt broke off, and two concurrent
+/// streams that share a request id, are each published and acked: the
+/// outcome and the ack go to the stream that carried them.
+#[tokio::test]
+async fn p16_ac2_streams_sharing_a_request_id_are_each_published() {
+    let r = rig();
+    let first = r.later("dup", "orders", b"{\"try\":1}").await;
+    break_off(first).await;
+    let retry = r
+        .open(stream("dup", "orders", b"{\"try\":2}", Some(200)))
+        .await;
+    let acked = retry.collect().await.unwrap().trailers().cloned();
+    assert_eq!(acked.unwrap()[ACK], "spooled");
+    let a = r.later("twin", "other", b"{}").await;
+    let b = r.later("twin", "other", b"{}").await;
+    finish(b, 200).await;
+    finish(a, 201).await;
+    r.until("three records", |r| r.ids(Topic::Mutations).len() == 3)
+        .await;
+    assert_eq!(r.ids(Topic::Mutations), ["dup", "twin", "twin"]);
+    assert!(
+        r.ids(Topic::DeadLetter).is_empty(),
+        "no duplicate dead letter"
+    );
 }

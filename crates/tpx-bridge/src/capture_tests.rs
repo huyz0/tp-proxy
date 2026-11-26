@@ -139,14 +139,13 @@ async fn a_capture_stream_is_answered_before_its_body_and_acked_after_the_spool(
     }
     match rx.recv().await {
         Some(Event::Outcome(o)) => {
-            assert_eq!((o.request_id.as_str(), o.status), ("r1", 200));
-            assert_eq!(o.route, Some(tpx_core::Route::Write));
+            assert_eq!((o.id, o.status), (MirrorId::for_test(4), 200));
         }
         other => panic!("{other:?}"),
     }
     // Waiting, registered before the outcome went out.
     assert_eq!(acks.waiting(), 1);
-    acks.settle("r1", Ack::Spooled);
+    acks.settle(MirrorId::for_test(4), Ack::Spooled);
     assert!(matches!(next(&mut body).await, Next::Ack(Some(a)) if a == "spooled"));
     assert!(matches!(next(&mut body).await, Next::End));
     assert_eq!(metrics.get("tpx_bridge_capture_streams_total", &[]), 1);

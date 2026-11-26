@@ -106,26 +106,22 @@ impl Mirrors {
         if succeeded && failed {
             self.send_ack(&tx, Ack::Failed).await;
         }
-        let wait = (succeeded && !failed).then(|| self.acks.wait(&at.tag));
-        let outcome = Outcome {
-            request_id: at.tag.clone(),
-            status,
-            route: Some(at.route),
-        };
+        let wait = (succeeded && !failed).then(|| self.acks.wait(id));
+        let outcome = Outcome { id, status };
         let class = if succeeded { "2xx" } else { "other" };
         self.metrics.inc(
             "tpx_bridge_outcomes_total",
             &[("route", at.route.as_str()), ("class", class)],
         );
         if self.events.send(Event::Outcome(outcome)).await.is_err() {
-            self.acks.forget(&at.tag);
+            self.acks.forget(id);
             return;
         }
         let Some(wait) = wait else { return };
         let answer = if let Ok(Ok(a)) = tokio::time::timeout(self.ack_timeout, wait).await {
             a
         } else {
-            self.acks.forget(&at.tag);
+            self.acks.forget(id);
             Ack::Failed
         };
         self.send_ack(&tx, answer).await;

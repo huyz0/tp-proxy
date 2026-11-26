@@ -1,6 +1,6 @@
 # 0011. Capture uses Envoy request mirroring and the access log, joined in a bridge
 
-Status: Accepted; its mirror half superseded by [0031](0031-captured-writes-wait-for-the-bridge.md) in P13
+Status: Accepted; its mirror half superseded by [0031](0031-captured-writes-wait-for-the-bridge.md) in P13; outcomes are matched by stream, not request id, since P16
 Date: 2026-11-24
 Plan decision: D11 in [00-requirements.md](../plan/00-requirements.md)
 

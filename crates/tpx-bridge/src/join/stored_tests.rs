@@ -15,7 +15,7 @@ fn a_stored_body_holds_no_bytes_and_publishes_its_claim() {
     let m = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
     j.mirror_body(m, stored("a"), at(0));
     assert_eq!(j.pending_bytes(), 0);
-    j.outcome(outcome("a", 200), at(1));
+    j.outcome(outcome(m, 200), at(1));
     match j.drain().as_slice() {
         [Emit::Publish { body, .. }] => assert_eq!(*body, stored("a")),
         other => panic!("{other:?}"),
@@ -33,7 +33,7 @@ fn a_stored_body_that_gets_no_record_is_discarded() {
     // A failed write.
     let a = j.mirror_started(head("a", "t_x"), at(0)).unwrap();
     j.mirror_body(a, stored("a"), at(0));
-    j.outcome(outcome("a", 500), at(1));
+    j.outcome(outcome(a, 500), at(1));
     assert_eq!(labels(&mut j), ["discard mem://c/a", "drop status"]);
     // A write whose body came after its mirror was aborted.
     let b = j.mirror_started(head("b", "t_y"), at(0)).unwrap();

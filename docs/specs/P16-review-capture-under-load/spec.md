@@ -62,3 +62,7 @@ in the commit that adds its test.
   when a capture stream arrives, then it is refused with 503 at its
   headers, every stream admitted before is still spooled, and streams
   are taken again once Kafka drains the spool.
+- **P16-AC2** Given two capture streams that share an `x-request-id` (a
+  retry whose first attempt broke off, or two concurrent writes), when
+  each completes, then each is decided by its own outcome and acked on its
+  own stream, and neither is dead-lettered for the shared id.
