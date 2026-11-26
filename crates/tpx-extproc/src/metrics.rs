@@ -27,6 +27,10 @@ pub const LOCAL_REPLIES: &str = "tpx_local_replies_total";
 pub const CAPTURE: &str = "tpx_capture_total";
 /// Time a stream waited on a resolve, in microseconds.
 pub const RESOLVER_LATENCY: &str = "tpx_resolver_latency_us";
+/// Resolves waited on, by outcome: `ok` or the gRPC code (M13).
+pub const RESOLVER_OUTCOMES: &str = "tpx_resolver_outcomes_total";
+/// Grants the proxy could not serve, by reason (M13).
+pub const GRANT_ERRORS: &str = "tpx_grant_errors_total";
 /// The process's resident set now, in bytes.
 pub const RESIDENT: &str = "tpx_process_resident_bytes";
 /// The process's peak resident set, in bytes (P11-AC4 reads it).
@@ -50,6 +54,8 @@ pub struct Metrics {
     requests: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
     local_replies: Mutex<BTreeMap<&'static str, u64>>,
     captures: Mutex<BTreeMap<&'static str, u64>>,
+    resolver_outcomes: Mutex<BTreeMap<&'static str, u64>>,
+    grant_errors: Mutex<BTreeMap<&'static str, u64>>,
     /// One per bucket bound, then the overflow.
     latency: [AtomicU64; BUCKETS_US.len() + 1],
     latency_sum_us: AtomicU64,
@@ -74,6 +80,8 @@ impl Metrics {
             }
             Metric::BodyRefused(code) => bump(&self.local_replies, code.as_str()),
             Metric::Capture(c) => bump(&self.captures, c.as_str()),
+            Metric::ResolverOutcome(o) => bump(&self.resolver_outcomes, o),
+            Metric::GrantError(r) => bump(&self.grant_errors, r),
             Metric::ResolverLatency(d) => {
                 let us = u64::try_from(d.as_micros()).unwrap_or(u64::MAX);
                 let i = BUCKETS_US
@@ -113,14 +121,15 @@ impl Metrics {
         {
             let _ = writeln!(out, "{LOCAL_REPLIES}{{code=\"{code}\"}} {n}");
         }
-        let _ = writeln!(out, "# TYPE {CAPTURE} counter");
-        for (event, n) in self
-            .captures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-        {
-            let _ = writeln!(out, "{CAPTURE}{{event=\"{event}\"}} {n}");
+        for (name, label, map) in [
+            (CAPTURE, "event", &self.captures),
+            (RESOLVER_OUTCOMES, "outcome", &self.resolver_outcomes),
+            (GRANT_ERRORS, "reason", &self.grant_errors),
+        ] {
+            let _ = writeln!(out, "# TYPE {name} counter");
+            for (v, n) in map.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+                let _ = writeln!(out, "{name}{{{label}=\"{v}\"}} {n}");
+            }
         }
         let _ = writeln!(out, "# TYPE {RESOLVER_LATENCY} histogram");
         let mut total = 0;
@@ -249,6 +258,8 @@ mod tests {
         m.record(Metric::ResolverLatency(Duration::from_micros(300)));
         m.record(Metric::ResolverLatency(Duration::from_secs(5)));
         m.record(Metric::Capture(tpx_filter::CaptureMetric::Lost));
+        m.record(Metric::ResolverOutcome("deadline_exceeded"));
+        m.record(Metric::GrantError("no_credential"));
         let text = m.render(&CacheStats {
             hits: 7,
             ..CacheStats::default()
@@ -274,6 +285,8 @@ mod tests {
         assert!(text.contains("tpx_resolver_latency_us_count 2"));
         assert!(text.contains("tpx_resolver_latency_us_sum 5000300"));
         assert!(text.contains("tpx_cache_hits 7"));
+        assert!(text.contains("tpx_resolver_outcomes_total{outcome=\"deadline_exceeded\"} 1"));
+        assert!(text.contains("tpx_grant_errors_total{reason=\"no_credential\"} 1"));
     }
 
     #[test]

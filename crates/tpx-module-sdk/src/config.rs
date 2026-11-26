@@ -282,6 +282,9 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
         headers: &[(EnvoyBuffer, EnvoyBuffer)],
         _end_stream: bool,
     ) {
+        if crate::stream::swallow_inline() {
+            return;
+        }
         let status = find(headers, ":status")
             .and_then(|v| std::str::from_utf8(v).ok()?.parse().ok())
             .unwrap_or(0);
@@ -297,6 +300,9 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
         data: &[EnvoyBuffer],
         _end_stream: bool,
     ) {
+        if crate::stream::swallow_inline() {
+            return;
+        }
         let mut last = None;
         for d in data {
             last = self.reads.feed(d.as_slice()).or(last);
@@ -312,10 +318,16 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
         _stream: u64,
         trailers: &[(EnvoyBuffer, EnvoyBuffer)],
     ) {
+        if crate::stream::swallow_inline() {
+            return;
+        }
         self.ack = find(trailers, "x-tpx-ack").and_then(Ack::parse);
     }
 
     fn on_http_stream_complete(&mut self, envoy: &mut EHF, stream: u64) {
+        if crate::stream::swallow_inline() {
+            return;
+        }
         let ack = self.ack.take();
         self.capture(envoy, stream, CaptureEvent::Done { ack });
     }
@@ -328,7 +340,7 @@ impl<EHF: EnvoyHttpFilter> HttpFilter<EHF> for TpxFilter {
     ) {
         // Inline, inside the module's own start or reset: the outer call
         // still holds this filter (see `stream`).
-        if crate::stream::swallow_reset() {
+        if crate::stream::swallow_inline() {
             return;
         }
         self.ack = None;

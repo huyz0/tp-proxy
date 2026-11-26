@@ -65,7 +65,7 @@ claim-checked to S3. Every field has a default; the ones you will change:
 | `dead_letter_topic` | `tpx.mutations.dlq` | Records the bridge could not place (a stream that ended with no outcome, after `join_timeout_ms`) |
 | `spool_dir`, `spool_max_bytes` | `/var/lib/tpx-bridge/spool`, 10 GiB | Disk buffer while Kafka is unreachable. Within a margin of the limit (`max_pending_bytes` plus about 1 GiB of records decided but not yet spooled, at most a quarter of it) new capture streams are refused, so captured writes get 503 before they are applied |
 | `inline_cap_bytes` | 768 KiB | Larger bodies go to `claim_check` and the record carries its URL and SHA-256 |
-| `max_body_bytes` | 256 MiB | A larger body is dropped (`body_too_large`), and the filter counts its write as `capture_lost`; one under it streams to `claim_check` as it arrives, holding about 15 MiB |
+| `max_body_bytes` | 512 MiB | turbopuffer's own write limit. A larger body is dropped (`body_too_large`), and the filter counts its write as `capture_lost`; one under it streams to `claim_check` as it arrives, holding about 15 MiB |
 | `claim_check` | local directory | `{"kind":"s3"\|"gcs","bucket":...,"prefix":...}` or `{"kind":"local","dir":...}` |
 | `gap_alert_threshold` | 0 | Raise `tpx_bridge_gap_alert` once more than this many mutations were lost |
 | `kafka` | `{}` | Extra librdkafka settings. Records are zstd-compressed at level 1 unless this sets `compression.type` (or `compression.codec`), for example to `lz4` or `none` (ADR 0036). The level stays 1 for another codec unless `compression.level` is set too. Consumers need zstd support (Kafka 2.1 or later) |

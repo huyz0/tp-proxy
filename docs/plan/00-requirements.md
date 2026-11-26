@@ -43,7 +43,7 @@ phase can tell whether it still holds.
 | D8 | **BYOK is injection only.** The proxy injects `encryption: {mode, key_name, <context field>}` from the grant, refuses a client-supplied `encryption`, and sets nothing when the grant has no key. The context field name is config. No KMS calls and no crypto in the module. | R5; turbopuffer does the KMS work; the context is coming in its API. |
 | D9 | Copy, branch and async copy sources are mapped through the **same tenant's grant**; a source outside the tenant is refused; `source_api_key` is always stripped. | They are the only cross-namespace fields. |
 | D10 | Write bodies are **streamed** through an incremental top-level JSON scanner; nothing buffers a whole write. Queries are headers-only. Responses pass through except list and metadata, which map names back. | 512 MB writes, R2. |
-| D11 | **Capture** uses Envoy request mirroring on mutating routes to a **bridge** sidecar, plus Envoy's gRPC access log to the same bridge. The bridge publishes a write only after its outcome is 2xx. Kafka key is the physical namespace. | Zero added write latency; failed writes never replayed. envoy-osproxy ADR-005 plus the outcome join it lacks. |
+| D11 | **Capture** (superseded in P13 by [ADR 0031](../decisions/0031-captured-writes-wait-for-the-bridge.md): each captured write streams to the bridge and waits for its record, about 1.4 ms) uses Envoy request mirroring on mutating routes to a **bridge** sidecar, plus Envoy's gRPC access log to the same bridge. The bridge publishes a write only after its outcome is 2xx. Kafka key is the physical namespace. | Zero added write latency; failed writes never replayed. envoy-osproxy ADR-005 plus the outcome join it lacks. |
 | D12 | The upstream credential **never reaches the mirror leg or Kafka**. | Mirroring copies headers. |
 | D13 | **Replay** sends records back through the proxy with the target's identity. | The replayer then holds no turbopuffer keys and no tenant logic, and each target gets its own namespace mapping and CMEK key. |
 | D14 | Test against minifugu and our own mock built from the OpenAPI spec; real turbopuffer only later against the BYOC deployment. | R7. |
@@ -52,6 +52,6 @@ phase can tell whether it still holds.
 ## Out of scope for v1
 
 - Splitting writes that mix tenants (D7).
-- Envelope encryption inside the proxy (dropped with D8). Encrypting Kafka records with tenant keys is a bridge-side option in P09, off by default.
+- Envelope encryption inside the proxy (dropped with D8). Encrypting Kafka records with tenant keys was planned as a bridge-side option in P09, off by default; it waits, per [ADR 0028](../decisions/0028-durability-level-2-and-record-encryption-wait.md), and is not built.
 - A shared namespace with a tenant attribute; it rules out per-tenant keys.
 - FIPS builds of the module. The module links no crypto; Envoy's own FIPS build covers TLS.

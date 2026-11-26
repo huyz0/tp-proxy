@@ -8,6 +8,13 @@ use tpx_mock_tpuf::{Config, Mock, server};
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // P18, L13 of the review: it used to start serving on `--help`.
+    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
+        println!(
+            "usage: tpx-mock-tpuf\n\nThe mock turbopuffer. It takes no arguments; set MOCK_LISTEN (default\n0.0.0.0:8080), MOCK_LATENCY_MS and MOCK_CONTEXT_FIELD."
+        );
+        return ExitCode::SUCCESS;
+    }
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

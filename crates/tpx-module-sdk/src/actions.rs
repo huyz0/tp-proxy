@@ -40,6 +40,47 @@ fn concat(
     }
 }
 
+/// The most of [`SCRATCH`]'s buffer a worker keeps between callbacks.
+const SCRATCH_KEEP_BYTES: usize = 1 << 20;
+
+thread_local! {
+    /// The captured chunks of the current callback, and each one's length.
+    static SCRATCH: std::cell::RefCell<(Vec<u8>, Vec<usize>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// Send each chunk of `bytes` (split at `lens`) less what `strip` drops,
+/// and return how many bytes were sent. A chunk `strip` cut held the
+/// inserted member, which names the tenant's key: it alone is zeroed, as
+/// the filter zeroes its own buffers.
+fn send_kept(
+    bytes: &mut [u8],
+    lens: &[usize],
+    strip: &mut Strip,
+    mut send: impl FnMut(&[u8]),
+) -> u64 {
+    let (mut at, mut sent) = (0, 0u64);
+    for &len in lens {
+        let Some(chunk) = bytes.get_mut(at..at + len) else {
+            break;
+        };
+        at += len;
+        let mut kept = 0;
+        for piece in strip.keep(chunk) {
+            if !piece.is_empty() {
+                send(piece);
+                kept += piece.len();
+            }
+        }
+        sent += kept as u64;
+        if kept < len {
+            chunk.fill(0);
+            std::hint::black_box(&chunk);
+        }
+    }
+    sent
+}
+
 /// How long a capture stream may live. The bridge ends it once the record
 /// is spooled or given up; this only bounds a bridge that never answers.
 const CAPTURE_STREAM_TIMEOUT_MS: u64 = 3_600_000;
@@ -61,27 +102,40 @@ impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
     }
 
     fn capture_body(&mut self, stream: u64, part: BodyPart, strip: &mut Strip) -> u64 {
-        let buffers = match part {
-            BodyPart::Received => self.envoy.get_received_request_body(),
-            BodyPart::Buffered => self.envoy.get_buffered_request_body(),
-        }
-        .unwrap_or_default();
-        let chunks: Vec<Vec<u8>> = buffers.iter().map(|b| b.as_slice().to_vec()).collect();
-        drop(buffers);
-        let mut sent = 0;
-        for mut c in chunks {
-            for piece in strip.keep(&c) {
-                if !piece.is_empty() {
-                    crate::stream::data(self.envoy, stream, piece);
-                    sent += piece.len() as u64;
-                }
+        // The chunks are copied out because sending needs the handle the
+        // borrowed buffers hold, into one buffer per worker that is reused
+        // (L1 of the review: no allocation, no zeroing of every chunk).
+        SCRATCH.with(|cell| {
+            // Never re-entered today; if it ever is, a fresh buffer rather
+            // than a panic inside Envoy.
+            let mut fresh = (Vec::new(), Vec::new());
+            let mut held = cell.try_borrow_mut();
+            let (bytes, lens) = match held.as_deref_mut() {
+                Ok(s) => s,
+                Err(_) => &mut fresh,
+            };
+            bytes.clear();
+            lens.clear();
+            let buffers = match part {
+                BodyPart::Received => self.envoy.get_received_request_body(),
+                BodyPart::Buffered => self.envoy.get_buffered_request_body(),
             }
-            // The copy may hold the tenant's key name: zero it before it
-            // is freed, as the filter does its own buffers.
-            c.fill(0);
-            std::hint::black_box(&c);
-        }
-        sent
+            .unwrap_or_default();
+            for b in &buffers {
+                bytes.extend_from_slice(b.as_slice());
+                lens.push(b.as_slice().len());
+            }
+            drop(buffers);
+            let sent = send_kept(bytes, lens, strip, |piece| {
+                crate::stream::data(self.envoy, stream, piece);
+            });
+            // One large callback must not pin its size on the worker.
+            if bytes.capacity() > SCRATCH_KEEP_BYTES {
+                bytes.clear();
+                bytes.shrink_to(SCRATCH_KEEP_BYTES);
+            }
+            sent
+        })
     }
 
     fn capture_trailers(&mut self, stream: u64, status: u16) {
@@ -116,9 +170,13 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
     }
 
     fn send_local_reply(&mut self, reply: LocalReply) {
+        let mut headers = vec![("content-type", reply.content_type.as_bytes())];
+        if let Some(r) = reply.retry_after {
+            headers.push(("retry-after", r.as_bytes()));
+        }
         self.envoy.send_response(
             u32::from(reply.status),
-            vec![("content-type", reply.content_type.as_bytes())],
+            headers,
             Some(reply.body.as_bytes()),
             Some("tpx_local_reply"),
         );
@@ -216,5 +274,32 @@ impl<EHF: EnvoyHttpFilter> EnvoyActions for Actions<'_, EHF> {
                 self.envoy.append_buffered_request_body(body);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P18-AC9: every chunk is sent less the stripped member, and only the
+    /// chunk that held it is zeroed.
+    #[test]
+    fn p18_ac9_only_the_chunk_holding_the_member_is_zeroed() {
+        let member = br#""encryption":{"k":1},"#;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"{");
+        bytes.extend_from_slice(member);
+        bytes.extend_from_slice(br#""upsert_rows":[]}"#);
+        let lens = [1 + member.len(), bytes.len() - 1 - member.len()];
+        let mut strip = Strip::new(member.len());
+        let mut out = Vec::new();
+        let sent = send_kept(&mut bytes, &lens, &mut strip, |p| out.extend_from_slice(p));
+        assert_eq!(out, br#"{"upsert_rows":[]}"#);
+        assert_eq!(sent, out.len() as u64);
+        assert!(
+            bytes[..lens[0]].iter().all(|&b| b == 0),
+            "the member's chunk"
+        );
+        assert_eq!(&bytes[lens[0]..], br#""upsert_rows":[]}"#, "left as it was");
     }
 }

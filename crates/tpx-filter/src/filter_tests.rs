@@ -112,6 +112,7 @@ async fn a_miss_pauses_resolves_off_the_worker_then_rewrites_and_continues() {
         a.metrics,
         [
             Metric::ResolverLatency(Duration::from_millis(7)),
+            Metric::ResolverOutcome("ok"),
             Metric::Request {
                 route: Some(Route::Query),
                 outcome: Outcome::Routed(CacheResult::Miss)

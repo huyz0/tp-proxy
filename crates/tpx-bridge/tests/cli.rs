@@ -32,3 +32,18 @@ fn a_missing_or_bad_config_file_is_named() {
     assert_eq!(code, Some(2));
     assert!(err.contains("positive"), "{err}");
 }
+
+/// P18-AC8: `--help` prints the usage and exits 0, before reading any
+/// config or binding anything.
+#[test]
+fn p18_ac8_help_prints_usage_and_exits_0() {
+    for flag in ["--help", "-h"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tpx-bridge"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{flag}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains("usage: tpx-bridge"), "{stdout}");
+    }
+}

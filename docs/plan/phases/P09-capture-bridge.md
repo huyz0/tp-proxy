@@ -6,6 +6,13 @@ credential ever captured.
 
 **Depends on.** P08 (and ADRs 0018 and 0019 from P01). **Unblocks.** P10.
 
+> **Since P13** captured writes stream to the bridge and wait for their
+> record ([ADR 0031](../../decisions/0031-captured-writes-wait-for-the-bridge.md));
+> the mirror, the access log join and the 0.2 ms budget below describe P09
+> as built, not the code today, whose budget is 2 ms. The optional record
+> encryption was not built and waits
+> ([ADR 0028](../../decisions/0028-durability-level-2-and-record-encryption-wait.md)).
+
 ## Scope
 
 - Envoy config: `request_mirror_policies` to the `tpx-bridge` cluster on mutating

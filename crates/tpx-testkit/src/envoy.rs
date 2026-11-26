@@ -15,6 +15,9 @@ pub use crate::module_yaml::{
     BRIDGE_CLUSTER, Capture, DEPLOY_CAPTURE, DEPLOY_FILTER_CONFIG, DEPLOY_HEADER, DEPLOY_REGIONS,
     ModuleBootstrap, NO_REGION_BODY, RegionCluster, deploy_bootstrap, module_bootstrap,
 };
+pub use crate::yaml_limits::{
+    ACCESS_LOG, ACCESS_LOG_STRIP, STREAM_IDLE_TIMEOUT_SECS, UPSTREAM_TIMEOUT_SECS, with_access_log,
+};
 
 /// A stock Envoy listening on `listen_port` that forwards every request to
 /// `upstream` (`host:port` on the Docker network) over HTTP/1.1, with the

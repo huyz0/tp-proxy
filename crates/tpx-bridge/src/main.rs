@@ -107,6 +107,12 @@ async fn stop() {
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "usage: tpx-bridge --config <file>\n\nThe capture bridge: spools each captured write, publishes it to Kafka,\nand acknowledges it to the filter. docs/guide/capture.md has the config."
+        );
+        return ExitCode::SUCCESS;
+    }
     match run(&args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

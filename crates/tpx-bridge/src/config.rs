@@ -61,7 +61,10 @@ pub struct Config {
     pub dead_letter_topic: String,
     /// Bodies over this go to the claim-check store.
     pub inline_cap_bytes: usize,
-    /// A mirror body over this is dropped (`body_too_large`).
+    /// A capture body over this is dropped (`body_too_large`). The
+    /// default is turbopuffer's own write limit, 512 MB (M11 of the
+    /// review), so a write turbopuffer applies is never too large to
+    /// capture; the claim check streams it.
     pub max_body_bytes: usize,
     /// How long a mirror waits for its outcome, and an outcome for its
     /// mirror.
@@ -92,7 +95,7 @@ impl Default for Config {
             topic: "tpx.mutations".into(),
             dead_letter_topic: "tpx.mutations.dlq".into(),
             inline_cap_bytes: 768 << 10,
-            max_body_bytes: 256 << 20,
+            max_body_bytes: 512 << 20,
             join_timeout_ms: 5_000,
             max_pending: 10_000,
             max_pending_bytes: 1 << 30,
@@ -176,6 +179,13 @@ impl Config {
 mod tests {
     use super::*;
 
+    /// P18-AC4: every write turbopuffer accepts (512 MB) fits under the
+    /// bridge's default body limit, so none is applied uncaptured.
+    #[test]
+    fn p18_ac4_the_default_body_limit_is_turbopuffers() {
+        assert_eq!(Config::default().max_body_bytes, 512 << 20);
+    }
+
     #[test]
     fn an_empty_file_is_the_defaults() {
         let c = Config::parse("{}").unwrap();
@@ -183,6 +193,7 @@ mod tests {
         assert_eq!(c.limits().timeout, Duration::from_secs(5));
         assert_eq!(c.kafka().max_message_bytes, (768 << 10) + (64 << 10));
         assert_eq!(c.spool().max_bytes, 10 << 30);
+        assert!(c.max_body_bytes >= 512_000_000, "turbopuffer's 512 MB");
         assert_eq!(
             c.claims(),
             ClaimConfig::Local {

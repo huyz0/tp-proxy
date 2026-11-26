@@ -49,15 +49,10 @@ Equivalent: a redundant check, the outcome decided by another.
 - `crates/tpx-json/src/scanner/mod.rs: replace > with >= in Scanner<M>::capture_key` the same.
 - `crates/tpx-json/src/scanner/mod.rs: replace + with * in Scanner<M>::capture_key` the same.
 - `crates/tpx-json/src/lex.rs: replace >= with < in decode_key` the fast path for keys without escapes; the slow path decodes them to the same string.
-- `crates/tpx-cache/src/keys.rs: replace GrantKey::is_for -> bool with true` the namespace is already in the fingerprint the entry was found by; this guards a 64-bit hash collision.
-- `crates/tpx-cache/src/keys.rs: replace <impl PartialEq for GrantKey>::eq -> bool with true` maps compare equality only after equal 64-bit prehashes, so it is reached only on a collision.
-- `crates/tpx-cache/src/keys.rs: replace && with || in <impl PartialEq for GrantKey>::eq` the same.
-- `crates/tpx-cache/src/keys.rs: replace <impl Hash for GrantKey>::hash with ()` the maps hash with `PassThrough`, which reads `prehash`, not `Hash`.
-- `crates/tpx-cache/src/keys.rs: replace <impl Hash for FpKey>::hash with ()` the same.
-- `crates/tpx-cache/src/keys.rs: replace <impl Prehashed for Arc<GrantKey>>::prehash -> u64 with 0` a constant hash puts every key in one bucket and one shard: slower, never wrong.
-- `crates/tpx-cache/src/keys.rs: replace <impl Prehashed for Arc<GrantKey>>::prehash -> u64 with 1` the same.
-- `crates/tpx-cache/src/keys.rs: replace <impl Prehashed for FpKey>::prehash -> u64 with 0` the same.
+- `crates/tpx-cache/src/keys.rs: replace <impl Hash for FpKey>::hash with ()` the maps hash with `PassThrough`, which reads `prehash`, not `Hash`.
+- `crates/tpx-cache/src/keys.rs: replace <impl Prehashed for FpKey>::prehash -> u64 with 0` a constant hash puts every key in one bucket and one shard: slower, never wrong.
 - `crates/tpx-cache/src/keys.rs: replace <impl Prehashed for FpKey>::prehash -> u64 with 1` the same.
+- `crates/tpx-route/src/pass_through.rs: replace > with >= in PassThrough::matches` a path equal to a prefix rule's own path ends in an empty segment, which `plain_segment` refuses before the comparison (P18, L8 of the review).
 - `crates/tpx-cache/src/stats.rs: replace > with >= in bump` adding zero is a no-op; the guard only skips the atomic.
 - `crates/tpx-filter/src/body.rs: replace Pass::fail -> Self with Default::default()` the scanner keeps its error and returns it again from `finish`, so the request is still refused; the mutant only defers the refusal to the end of the body.
 

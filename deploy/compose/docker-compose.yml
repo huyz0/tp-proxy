@@ -9,8 +9,9 @@
 #   curl -H 'authorization: Bearer k' localhost:8787/v1/namespaces    # minifugu
 #
 # envoy.yaml is what tpx-testkit's `proxy_bootstrap(10000, "mock:8080")`
-# produces; a testkit test keeps the two identical. P07 adds the module image
-# and its filter chain.
+# produces; a testkit test keeps the two identical. It is a plain Envoy with
+# no tp-proxy in it: the stack the tests start around the module or ext_proc
+# is built by tpx-testkit, and docs/guide/deploy.md is how to run the proxy.
 name: tpx
 
 services:

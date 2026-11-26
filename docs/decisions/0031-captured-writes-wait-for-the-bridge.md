@@ -70,7 +70,10 @@ bridge, and the client's answer waits for it.
   calls the filter again while the outer call still holds it. The module
   marks its own starts and resets in a per-worker flag, and the inner
   reset callback returns before touching the filter; a start that was
-  reset inline counts as refused and is retried. The SDK still forms a
+  reset inline counts as refused and is retried. (P18, M17 of the review:
+  a stream the router answers locally as it starts also runs its headers,
+  data and complete callbacks inline; every stream callback is swallowed
+  the same way, and that start too is a refusal.) The SDK still forms a
   second `&mut` to the filter for that inner call, which only an SDK
   change can remove; the module makes it touch nothing.
 

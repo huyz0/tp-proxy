@@ -12,7 +12,9 @@ use tpx_core::{Clock, ErrorCode, ResolveError, ResolveRequest, Resolver, Route, 
 use tpx_json::Rules;
 use tpx_route::{Classified, local_reply};
 
-use crate::actions::{BodyPart, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn};
+use crate::actions::{
+    BodyPart, CacheResult, EnvoyActions, HeadersStatus, Metric, Outcome, Spawn, resolve_outcome,
+};
 use crate::body::{Body, Step};
 use crate::classified::classified;
 use crate::{RequestHeaders, Settings};
@@ -357,7 +359,9 @@ impl<R: Resolver + 'static> Filter<R> {
         };
         // Each arm's last call may end the stream (see `reply`), so nothing
         // follows it.
-        match answer.try_recv() {
+        let got = answer.try_recv();
+        a.metric(Metric::ResolverOutcome(resolve_outcome(&got)));
+        match got {
             Ok(Ok(grant)) => {
                 if self.route(a, &headers, &c, grant, CacheResult::Miss) == HeadersStatus::Continue
                     && matches!(self.advance(a, BodyPart::Buffered), Step::Continue)

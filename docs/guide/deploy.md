@@ -7,12 +7,20 @@
 | Envoy with the module | `tpx-module` image: stock `envoyproxy/envoy:v1.37.0` plus `libtpx_module.so` | Terminates client traffic and runs the brain in process |
 | Your resolver | yours | Answers `tpx.resolver.v1.TenantResolver` on a Unix socket ([resolver.md](resolver.md)) |
 | `tpx-extproc` (optional) | `tpx-extproc` image or binary | The brain as an ext_proc service, for when a custom Envoy build is not wanted |
-| `tpx-bridge` (optional) | `tpx-bridge` image or binary | Mirrors mutations to Kafka ([capture.md](capture.md)) |
+| `tpx-bridge` (optional) | `tpx-bridge` image or binary | Captures mutations to Kafka ([capture.md](capture.md)) |
 
 The release publishes the module `.so` for x86_64 and aarch64 against Envoy
 v1.37.0, so you can also copy it into your own Envoy image and set
 `ENVOY_DYNAMIC_MODULES_SEARCH_PATH` to its directory. A module built for one
 Envoy version must not be loaded into another.
+
+Each release pushes its images to `ghcr.io/huyz0/<name>:<version>` (for
+example `ghcr.io/huyz0/tpx-module:0.1.0`), for x86_64 and aarch64, with
+`<name>` one of `tpx-module`, `tpx-extproc`, `tpx-bridge`, `tpx-replay` and
+`tpx-mock-resolver`. Until a release is tagged, build them from a checkout:
+`cargo xtask images module` (or `extproc`, `bridge`, `replay`,
+`mock-resolver`) builds `<name>:dev`. The examples below use the release
+name; put `tpx-module:dev` in its place for a local build.
 
 ## One region, no capture
 
@@ -46,7 +54,7 @@ docker run -p 10000:10000 -p 9901:9901 \
   -v $PWD/deploy/envoy/module-one-region.yaml:/etc/envoy/envoy.yaml:ro \
   -v /run/tpx:/run/tpx \
   -v /srv/keys:/etc/tpx/keys:ro \
-  tpx-module:0.1.0
+  ghcr.io/huyz0/tpx-module:0.1.0
 ```
 
 The stock Envoy image runs Envoy as uid 101 (`envoy`), not root, so it
@@ -121,7 +129,7 @@ JSON. Every field has a default.
 | `resolver_socket` | `/run/tpx/resolver.sock` | Where the resolver listens |
 | `resolver_deadline_ms` | 50 | How long one resolve may take before it counts as unavailable |
 | `cache_capacity` | 100000 | Entries per cache map (grants, fingerprints, refusals) |
-| `cache_ttl_cap_secs` | 300 | Upper bound on any TTL the resolver returns |
+| `cache_ttl_cap_secs` | 300 | Upper bound on any TTL the resolver returns; also how long past that an entry may be served stale while the resolver is down ([operations.md](operations.md#when-things-fail)) |
 | `credential_headers` | `[]` | Extra client headers to strip before the request goes upstream; `authorization` is always replaced |
 | `credential_files` | `{}` | For each `secret_ref` a grant may name, the file holding that key |
 | `context_field` | `encryption_context` | The name of the encryption context field inside the injected encryption member (ADR 0008), until turbopuffer publishes its own |

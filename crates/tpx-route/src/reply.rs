@@ -16,7 +16,14 @@ pub struct LocalReply {
     pub content_type: &'static str,
     /// The JSON body.
     pub body: &'static str,
+    /// `Retry-After`, in seconds: set on every 503, which a client may
+    /// retry (L12 of the review), and on nothing else.
+    pub retry_after: Option<&'static str>,
 }
+
+/// The `Retry-After` of a 503: the resolver or the bridge is briefly
+/// unavailable, and a second is the shortest wait the header can say.
+pub const RETRY_AFTER_SECS: &str = "1";
 
 macro_rules! body {
     ($code:literal, $message:literal) => {
@@ -78,10 +85,16 @@ pub const fn local_reply(code: ErrorCode) -> LocalReply {
             "the write could not be captured, retry later"
         ),
     };
+    let status = code.status();
     LocalReply {
-        status: code.status(),
+        status,
         content_type: CONTENT_TYPE,
         body,
+        retry_after: if status == 503 {
+            Some(RETRY_AFTER_SECS)
+        } else {
+            None
+        },
     }
 }
 
@@ -89,6 +102,27 @@ pub const fn local_reply(code: ErrorCode) -> LocalReply {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// P18-AC3: every 503 tells the client when to retry; nothing else
+    /// carries the header.
+    #[test]
+    fn p18_ac3_every_503_carries_retry_after() {
+        for code in ErrorCode::ALL {
+            let r = local_reply(code);
+            let expected = (r.status == 503).then_some(RETRY_AFTER_SECS);
+            assert_eq!(r.retry_after, expected, "{code:?}");
+        }
+        assert!(
+            local_reply(ErrorCode::CaptureUnavailable)
+                .retry_after
+                .is_some()
+        );
+        assert!(
+            local_reply(ErrorCode::ResolverUnavailable)
+                .retry_after
+                .is_some()
+        );
+    }
 
     #[test]
     fn every_code_has_a_turbopuffer_shaped_body() {

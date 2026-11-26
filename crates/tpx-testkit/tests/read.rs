@@ -6,6 +6,8 @@
 // Helpers outside test bodies may unwrap too: a failure is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "read/access_log.rs"]
+mod access_log;
 mod stack;
 
 use serde_json::{Value, json};
@@ -192,6 +194,8 @@ async fn p07_ac5_refused_is_403_and_an_unavailable_resolver_is_503() {
         .call("GET", "/v1/namespaces/o/metadata", Some("boom-x"), None)
         .await;
     assert_eq!((r.status, code(&r.body)), (503, "resolver_unavailable"));
+    // P18-AC3: through Envoy, on either backend.
+    assert_eq!(r.headers["retry-after"], "1");
     assert!(s.recorded().await.is_empty());
 }
 

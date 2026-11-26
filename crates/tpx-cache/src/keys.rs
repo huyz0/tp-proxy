@@ -92,3 +92,36 @@ pub(crate) struct FpEntry {
     /// Tells this entry from a later one under the same fingerprint.
     pub(crate) generation: u64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::tests::{answer, ns, req};
+
+    /// P18-AC10 (L9 of the review): two fingerprints whose map hashes
+    /// collide are still two keys, and a grant answered for one namespace
+    /// is never served for another, so a collision never crosses tenants.
+    #[test]
+    fn p18_ac10_a_hash_collision_never_serves_another_grant() {
+        let a = FpKey {
+            fp: Fingerprint::from_bytes([1; 32]),
+            hash: 7,
+        };
+        let b = FpKey {
+            fp: Fingerprint::from_bytes([2; 32]),
+            hash: 7,
+        };
+        let same = a;
+        assert_eq!(a, same);
+        assert_ne!(a, b, "same hash, other fingerprint");
+        let r = req("acme", Some("orders"));
+        let cached = CachedGrant {
+            tenant: TenantId::parse("acme").unwrap(),
+            logical_namespace: r.logical_namespace.clone(),
+            grant: answer(&r).grant,
+        };
+        assert!(cached.is_for(ns("orders")));
+        assert!(!cached.is_for(ns("invoices")));
+        assert!(!cached.is_for(None));
+    }
+}

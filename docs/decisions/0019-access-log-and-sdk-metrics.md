@@ -1,6 +1,6 @@
 # 0019. Request outcomes come from Envoy's gRPC access log; module metrics use the SDK
 
-Status: Accepted
+Status: Accepted; its access log half superseded by [0031](0031-captured-writes-wait-for-the-bridge.md) in P13 (outcomes ride the capture stream's trailers, and no gRPC access log is configured); the metrics half stands. P18 ships an optional stdout access log for diagnostics, off by default ([operations.md](../guide/operations.md#access-log))
 Date: 2026-11-24
 Plan question: Q4 in [P01](../plan/phases/P01-envoy-spike.md). Serves [0011](0011-capture-uses-mirroring-and-an-outcome-join.md).
 

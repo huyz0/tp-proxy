@@ -15,7 +15,7 @@
 # into authorization (ADR 0018, 0026). A service that is down is 500.
 admin:
   address:
-    socket_address: { address: 0.0.0.0, port_value: 9901 }
+    socket_address: { address: 127.0.0.1, port_value: 9901 }
 static_resources:
   listeners:
   - name: tpx
@@ -27,15 +27,16 @@ static_resources:
         typed_config:
           '@type': type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: tpx
+          stream_idle_timeout: 60s
           route_config:
             virtual_hosts:
             - name: tpuf
               domains: ['*']
               routes:
               - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: gcp-us-central1 } }] }
-                route: { cluster: tpuf_gcp-us-central1, timeout: 0s }
+                route: { cluster: tpuf_gcp-us-central1, timeout: 120s }
               - match: { prefix: /, headers: [{ name: x-tpx-cluster, string_match: { exact: aws-us-east-1 } }] }
-                route: { cluster: tpuf_aws-us-east-1, timeout: 0s }
+                route: { cluster: tpuf_aws-us-east-1, timeout: 120s }
               - match: { prefix: / }
                 direct_response: { status: 502, body: { inline_string: '{"status":"error","error":"invalid_grant: the tenant resolver returned an unusable grant"}' } }
           http_filters:

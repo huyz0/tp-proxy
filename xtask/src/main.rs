@@ -10,6 +10,7 @@ mod commit_msg;
 mod coverage;
 mod crypto;
 mod e2e;
+mod envoy_pin;
 mod fuzz;
 mod gates;
 mod images;
@@ -40,6 +41,7 @@ usage: cargo xtask <command>
   budgets             source file size budget, and every threshold
   arch                crate dependencies point downward only
   crypto-free         shipped crates link no TLS, crypto or KMS crate
+  envoy-pin           every file that names the Envoy release names the same one
   sans-io             pure crates name no socket and read no real clock
   secrets             no expose() result reaches a formatting macro
   tests-kept [--base <rev>] [--staged <message-file>]
@@ -127,6 +129,7 @@ fn dispatch(root: &Path, args: &[&str]) -> Outcome {
         ["budgets"] => budgets::check(root),
         ["arch"] => arch::check(root),
         ["crypto-free"] => crypto::check(root),
+        ["envoy-pin"] => envoy_pin::check(root),
         ["sans-io"] => sansio::check(root),
         ["secrets"] => secrets::check(root),
         ["trace"] => trace::check(root),
@@ -184,6 +187,7 @@ fn run_ci(root: &Path) -> Outcome {
     sansio::check(root)?;
     arch::check(root)?;
     crypto::check(root)?;
+    envoy_pin::check(root)?;
     secrets::check(root)?;
     tests_kept_default(root)?;
     trace::check(root)?;

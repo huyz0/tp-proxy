@@ -9,6 +9,7 @@ mod error;
 mod grant;
 mod id;
 mod resolver;
+mod resolver_outcome;
 mod route;
 mod secret;
 

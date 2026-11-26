@@ -11,7 +11,7 @@ to, then:
 - injects the tenant's CMEK key name and encryption context into writes;
 - refuses routes the tenant is not permitted (delete, patch metadata, copy,
   recall);
-- optionally mirrors every mutation to Kafka, so it can be replayed into
+- optionally captures every mutation to Kafka, so it can be replayed into
   another tenant or region later.
 
 The brain runs inside a stock Envoy v1.37.0, either as a dynamic module (the
@@ -28,6 +28,8 @@ default, lowest latency) or as an `ext_proc` gRPC service beside Envoy.
    with the `tpx-apply` library.
 6. [operations.md](operations.md): metrics, failure behaviour, tuning and
    upgrades.
+7. [errors.md](errors.md): every error the proxy answers with itself, and
+   what a client should do.
 
 Every configuration file these pages link lives under `deploy/` and is
 loaded by a test (`cargo xtask e2e docs` for the Envoy configs, each crate's

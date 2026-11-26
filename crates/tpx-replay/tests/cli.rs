@@ -277,3 +277,18 @@ async fn an_unwritable_report_path_is_a_setup_error() {
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
     assert!(stderr(&o).contains("report"), "{}", stderr(&o));
 }
+
+/// P18-AC8: `--help` prints the usage and exits 0, before reading any
+/// config or binding anything.
+#[test]
+fn p18_ac8_help_prints_usage_and_exits_0() {
+    for flag in ["--help", "-h"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_tpx-replay"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{flag}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains("usage: tpx-replay"), "{stdout}");
+    }
+}

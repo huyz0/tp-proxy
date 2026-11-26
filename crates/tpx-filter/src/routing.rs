@@ -36,6 +36,7 @@ impl<R: Resolver + 'static> Filter<R> {
             Rewritten::Namespace(p) => Some(p),
             Rewritten::List | Rewritten::PassThrough => None,
             Rewritten::Refused => {
+                a.metric(Metric::GrantError("unroutable"));
                 return self.reply(a, Some(route), ErrorCode::InvalidGrant);
             }
         };
@@ -51,6 +52,7 @@ impl<R: Resolver + 'static> Filter<R> {
         // A ref the config does not hold, or an empty key, is a grant this
         // proxy cannot serve: never forward without the tenant's key.
         if key.is_empty() {
+            a.metric(Metric::GrantError("no_credential"));
             return self.reply(a, Some(route), ErrorCode::InvalidGrant);
         }
         for name in &brain.settings.strip {

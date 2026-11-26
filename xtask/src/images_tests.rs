@@ -152,3 +152,17 @@ fn the_replayer_builds_like_the_bridge() {
             .contains(&"deploy/docker/replay.Dockerfile".to_string())
     );
 }
+
+/// P18-AC8: the ext_proc image links mimalloc's C, so its build is
+/// refused up front without `musl-gcc` rather than failing late in cc-rs.
+#[test]
+fn p18_ac8_the_extproc_image_says_it_links_c() {
+    let extproc = SERVICES.iter().find(|s| s.name == "extproc").unwrap();
+    assert!(extproc.links_c);
+    let steps = service_steps(extproc, &[]);
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.envs.iter().any(|(k, v)| k == "CC" && v == "musl-gcc"))
+    );
+}
