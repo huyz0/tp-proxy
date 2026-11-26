@@ -21,7 +21,7 @@ request id for your logs. You answer with:
   fingerprint and reuses your answer for any request with the same values,
   namespace and route class, so leaving one out lets two different callers
   share an answer. Two callers of one tenant may get different grants
-  (another key, other permissions): each keeps its own (ADR 0033).
+  (another key, other permissions): each keeps its own (ADR 0034).
   The route classes are reads (query, explain, schema and metadata reads,
   cache warming, operation polls, list), mutations (writes, copies,
   deletes, schema updates, metadata patches, recall) and pass-through. An

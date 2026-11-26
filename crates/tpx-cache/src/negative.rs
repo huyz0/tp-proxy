@@ -10,7 +10,7 @@ use crate::shard::Prehashed;
 
 impl Cache {
     /// Remember a refusal of `headers` on `route` for [`NEGATIVE_TTL`], under
-    /// the union key and that route alone (ADR 0033), if it is safe to: only when some set is known and the request
+    /// the union key and that route alone (ADR 0034), if it is safe to: only when some set is known and the request
     /// carries every name in the union. A request missing one of them may be
     /// using a scheme whose set the cache has not seen, and its refusal
     /// would then hold for every other client of that scheme (the spec

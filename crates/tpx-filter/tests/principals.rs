@@ -1,5 +1,5 @@
 //! The cache's reuse of resolver answers across callers and routes
-//! (ADR 0033), through the brain: a resolver that decides per caller and per
+//! (ADR 0034), through the brain: a resolver that decides per caller and per
 //! route is obeyed on every request, cached or not.
 // Test fixtures: a bad literal should fail the test loudly.
 #![allow(clippy::unwrap_used)]

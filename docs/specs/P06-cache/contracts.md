@@ -55,7 +55,7 @@ impl Cache {
 `lookup` allocates nothing and never awaits. `insert` stores the grant in
 the fingerprint entry for the answer's `key_headers`, the request's values,
 the namespace and the route's class (amended by
-[ADR 0033](../../decisions/0033-cached-grants-are-per-caller-and-route-class.md):
+[ADR 0034](../../decisions/0034-cached-grants-are-per-caller-and-route-class.md):
 it was stored once per `(tenant, namespace)` and shared by every caller); it is what a resolve does with an answer, public
 so benches and tests can fill a cache directly.
 

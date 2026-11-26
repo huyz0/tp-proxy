@@ -1,4 +1,4 @@
-# 0033. Cached grants are per caller and route class
+# 0034. Cached grants are per caller and route class
 
 Status: Accepted
 Date: 2026-11-26

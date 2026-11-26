@@ -2,7 +2,7 @@
 //!
 //! A lookup digests the request once per known `key_headers` set and
 //! returns the grant stored under that fingerprint, behind an `Arc`. Each
-//! fingerprint holds its own grant (ADR 0033): two callers of one tenant,
+//! fingerprint holds its own grant (ADR 0034): two callers of one tenant,
 //! or one caller's read and write, never share an answer. Nothing on that
 //! path allocates or awaits.
 

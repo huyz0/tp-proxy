@@ -227,7 +227,7 @@ async fn a_body_and_its_response_pass_unread() {
 
 #[tokio::test]
 async fn a_cached_list_grant_does_not_serve_pass_through() {
-    // List and pass-through are route classes apart (ADR 0033): the
+    // List and pass-through are route classes apart (ADR 0034): the
     // resolver is asked again, and its permission decides.
     for (allow, want) in [(true, None), (false, Some(403))] {
         let rig = rig_with(

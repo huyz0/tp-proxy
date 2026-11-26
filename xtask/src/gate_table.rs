@@ -248,6 +248,13 @@ pub const GATES: &[(&str, &[Check])] = &[
             Check::Traced,
         ],
     ),
+    // P15: records applied straight to turbopuffer (ADR 0033). The new
+    // crate holds its floor and every criterion is traced; its tier is
+    // tier 1, against the mock's router and a loopback socket.
+    (
+        "P15",
+        &[Check::Ci, Check::Coverage(&["tpx-apply"]), Check::Traced],
+    ),
 ];
 
 #[cfg(test)]

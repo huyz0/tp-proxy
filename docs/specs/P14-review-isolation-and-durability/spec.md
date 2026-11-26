@@ -28,7 +28,7 @@ The review of 2026-11-26 found, with failing tests:
 
 ## Design
 
-ADR 0033 records the cache change; the rest are bug fixes within
+ADR 0034 records the cache change; the rest are bug fixes within
 existing ADRs.
 
 - **One grant per fingerprint.** `FpEntry` holds the `Arc<CachedGrant>`,

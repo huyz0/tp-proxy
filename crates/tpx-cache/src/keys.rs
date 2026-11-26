@@ -74,7 +74,7 @@ impl Prehashed for FpKey {
 }
 
 /// One request's answer: the grant the resolver gave for exactly these key
-/// header values, namespace and route class (ADR 0033), and its refresh
+/// header values, namespace and route class (ADR 0034), and its refresh
 /// state. Every caller holds its own grant: two callers of one tenant are
 /// two entries, so one can never be served the other's credential or
 /// permissions.

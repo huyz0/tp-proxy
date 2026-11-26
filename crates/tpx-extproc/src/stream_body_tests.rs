@@ -139,7 +139,7 @@ async fn a_copy_source_miss_holds_the_chunks_and_answers_them_in_order() {
 async fn a_cached_source_maps_without_a_hold() {
     let rig = rig();
     // The source is already cached, so it maps on the spot. A source is
-    // cached under its write's route class (ADR 0033), so a write warms it.
+    // cached under its write's route class (ADR 0034), so a write warms it.
     let mut warm = S::new(&rig);
     warm.call(headers(
         "POST",

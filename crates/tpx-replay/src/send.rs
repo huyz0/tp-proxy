@@ -6,9 +6,8 @@ use std::future::Future;
 use std::time::Duration;
 
 use bytes::Bytes;
-use tpx_core::{LogicalNamespace, Route};
 
-use crate::config::Retry;
+pub use tpx_apply::retry::{RETRY_AFTER_CAP, Retry, backoff, retried, route_request};
 
 /// One request to the proxy. The transport adds the target's identity
 /// headers.
@@ -59,53 +58,6 @@ pub struct TransportError(pub String);
 pub trait Transport: Send + Sync {
     /// Send `req` once.
     fn send(&self, req: &Request) -> impl Future<Output = Result<Reply, TransportError>> + Send;
-}
-
-/// The method and path that replay `route` into `target`.
-#[must_use]
-pub fn route_request(route: Route, target: &LogicalNamespace) -> Option<(&'static str, String)> {
-    let ns = target.as_str();
-    Some(match route {
-        Route::Write => ("POST", format!("/v2/namespaces/{ns}")),
-        Route::AsyncCopy => ("POST", format!("/v2/namespaces/{ns}/async")),
-        Route::DeleteNamespace => ("DELETE", format!("/v2/namespaces/{ns}")),
-        Route::UpdateSchema => ("POST", format!("/v1/namespaces/{ns}/schema")),
-        Route::PatchMetadata => ("PATCH", format!("/v1/namespaces/{ns}/metadata")),
-        Route::Query
-        | Route::ExplainQuery
-        | Route::GetSchema
-        | Route::GetMetadata
-        | Route::HintCacheWarm
-        | Route::Recall
-        | Route::PollOperation
-        | Route::List
-        | Route::PassThrough => return None,
-    })
-}
-
-/// Statuses that are retried.
-#[must_use]
-pub const fn retried(status: u16) -> bool {
-    matches!(status, 429 | 502 | 503 | 504)
-}
-
-/// The longest `retry-after` honoured, so a confused upstream cannot park
-/// a namespace for a day.
-pub const RETRY_AFTER_CAP: Duration = Duration::from_mins(5);
-
-/// How long to wait before attempt `attempt + 1`, after `attempt` sends
-/// (the first is 1): `initial` doubling to `max`, or `retry_after` when
-/// that is longer.
-#[must_use]
-pub fn backoff(retry: &Retry, attempt: u32, retry_after: Option<Duration>) -> Duration {
-    let doubled = retry
-        .initial
-        .saturating_mul(1u32 << attempt.saturating_sub(1).min(20));
-    let wait = doubled.min(retry.max);
-    retry_after
-        .map(|r| r.min(RETRY_AFTER_CAP))
-        .filter(|r| *r > wait)
-        .unwrap_or(wait)
 }
 
 /// The end of a send and its retries.

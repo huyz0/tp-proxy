@@ -24,7 +24,9 @@ default, lowest latency) or as an `ext_proc` gRPC service beside Envoy.
 2. [resolver.md](resolver.md): write the resolver your deployment needs.
 3. [capture.md](capture.md): capture mutations to Kafka with `tpx-bridge`.
 4. [replay.md](replay.md): replay captured mutations with `tpx-replay`.
-5. [operations.md](operations.md): metrics, failure behaviour, tuning and
+5. [apply.md](apply.md): apply captured mutations straight to turbopuffer
+   with the `tpx-apply` library.
+6. [operations.md](operations.md): metrics, failure behaviour, tuning and
    upgrades.
 
 Every configuration file these pages link lives under `deploy/` and is

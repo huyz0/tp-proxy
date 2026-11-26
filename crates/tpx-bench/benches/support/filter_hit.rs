@@ -112,7 +112,7 @@ pub(crate) fn write_brain() -> Option<Arc<Brain<FakeResolver>>> {
             name: "x-tenant".into(),
             value: SecretBytes::from(tenant.as_bytes()),
         }];
-        // Reads and writes are answered apart (ADR 0033).
+        // Reads and writes are answered apart (ADR 0034).
         for route in [Route::Query, Route::Write] {
             cache.insert(
                 route,

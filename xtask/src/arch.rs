@@ -20,6 +20,7 @@ pub const LAYERS: &[(&str, u8)] = &[
     ("tpx-resolver", 2),
     ("tpx-testkit", 3),
     ("tpx-bench", 3),
+    ("tpx-apply", 3),
     ("tpx-extproc", 4),
     ("tpx-bridge", 4),
     ("tpx-replay", 4),

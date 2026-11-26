@@ -201,7 +201,7 @@ fn zero_ttls_are_not_stored() {
     put(&c, &r, |a| a.grant.ttl = Duration::ZERO);
     assert_eq!(c.grants_len(), 0);
     assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));
-    // A grant is found only through its fingerprint (ADR 0033).
+    // A grant is found only through its fingerprint (ADR 0034).
     put(&c, &r, |a| a.fingerprint_ttl = Duration::ZERO);
     assert_eq!(c.grants_len(), 0);
     assert!(matches!(c.look(ns("orders"), &r.headers), Lookup::Miss));

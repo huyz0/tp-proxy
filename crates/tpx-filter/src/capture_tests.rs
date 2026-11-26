@@ -41,7 +41,7 @@ pub(super) fn write(tenant: &str, len: usize) -> FakeActions {
 
 /// Warm the cache for `tenant` with a query, which captures nothing, and
 /// with the resolver's answer for its mutations, which a read's answer does
-/// not serve (ADR 0033), stored directly so that warming captures nothing.
+/// not serve (ADR 0034), stored directly so that warming captures nothing.
 pub(super) async fn warm(rig: &Rig<FakeResolver>, tenant: &str) {
     let mut a = FakeActions::request(
         "POST",

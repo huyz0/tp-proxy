@@ -1,4 +1,4 @@
-//! Tier 1 tests for ADR 0033: each caller and route class keeps its own
+//! Tier 1 tests for ADR 0034: each caller and route class keeps its own
 //! grant, refusals hold per route, invalidation drops every caller's grant.
 
 use tpx_core::{LogicalNamespace, Route};

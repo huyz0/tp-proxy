@@ -42,7 +42,7 @@ the commit that adds its test; until then it is marked pending.
 
 ## Decisions made while building
 
-- **The route class is the namespace slot.** (Superseded by ADR 0033 in
+- **The route class is the namespace slot.** (Superseded by ADR 0034 in
   P14: grants are per fingerprint and route class.) The plan hashes "the namespace,
   the route class, and the key headers". A grant is per `(tenant, logical
   namespace)` whatever the route, so the only class that changes the answer
@@ -101,7 +101,7 @@ the commit that adds its test; until then it is marked pending.
   dead slots first, then the least recently used. The scan is
   `capacity / 64` slots and runs only on a miss's insert.
 - **A refusal holds for the request, on every route of its namespace.**
-  (Superseded by ADR 0033 in P14: a refusal holds for its route.)
+  (Superseded by ADR 0034 in P14: a refusal holds for its route.)
   Keyed by namespace and the union's values, a refusal answers 403 for 5 s
   to the same headers on that namespace, whatever the route, matching the
   grant model. A refused refresh also records one, on the same condition.
@@ -112,7 +112,7 @@ the commit that adds its test; until then it is marked pending.
 - **Fingerprint map hashes are keyed.** The digest is unkeyed, so its bytes
   are mixed with the cache's random key before choosing a shard and bucket;
   otherwise a client could grind header values into one shard.
-- **Invalidation drops grants, not fingerprints.** (Since ADR 0033 the
+- **Invalidation drops grants, not fingerprints.** (Since ADR 0034 the
   grant lives in the fingerprint's entry, and both go.) `invalidate(tenant,
   Some(ns))` drops one grant and `invalidate(tenant, None)` every grant
   the tenant holds, `List` included. Fingerprints that pointed there miss

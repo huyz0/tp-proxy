@@ -8,13 +8,10 @@
 //! See `docs/specs/P10-replay/`.
 
 pub mod apply;
-pub mod body;
-pub mod checkpoint;
-pub mod claim;
+pub use tpx_apply::{body, checkpoint, claim, lanes};
 pub mod config;
 pub mod http;
 pub mod kafka;
-pub mod lanes;
 pub mod outcome;
 pub mod record;
 pub mod report;

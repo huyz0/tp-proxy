@@ -122,7 +122,7 @@ async fn a_refused_refresh_drops_the_requests_own_grant() {
         c.look(ns("orders"), &r.headers),
         Lookup::Refused(tpx_core::Refusal::PermissionDenied)
     ));
-    // The grant was this request's alone (ADR 0033), so it goes with it.
+    // The grant was this request's alone (ADR 0034), so it goes with it.
     assert_eq!(c.grants_len(), 0);
 }
 

@@ -152,6 +152,43 @@ fn map_source(
     serde_json::to_vec(&value).map_err(invalid)
 }
 
+/// The source namespaces a client body names, in order, each once: the
+/// string value of a [`SOURCE_KEYS`] member, or its object's
+/// `source_namespace`. Null members name none. A route that is not
+/// scanned names none.
+///
+/// # Errors
+///
+/// A body that is not one JSON object, or a source that is not a name.
+pub fn sources(route: Route, body: &[u8]) -> Result<Vec<String>, BodyError> {
+    if !route.scans_body() {
+        return Ok(Vec::new());
+    }
+    let (_, list) = members(body)?;
+    let mut out: Vec<String> = Vec::new();
+    for m in &list {
+        let value = &body[m.value.0..m.value.1];
+        if !SOURCE_KEYS.contains(&m.name.as_str()) || is_null(value) {
+            continue;
+        }
+        let v: serde_json::Value =
+            serde_json::from_slice(value).map_err(|e| BodyError::Invalid(e.to_string()))?;
+        let name = match &v {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Object(o) => o
+                .get("source_namespace")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        }
+        .ok_or_else(|| BodyError::Invalid("a copy source that is not a name".into()))?;
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
 /// Make `body`, captured on `route`, ready to send. `sources` is the
 /// job's copy map when copies are enabled, else `None`, and then a copy's
 /// source values are left as captured (the caller skips the record).

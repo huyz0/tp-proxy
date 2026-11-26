@@ -6,7 +6,7 @@
 //! inputs share an encoding: `a: "bc"` and `ab: "c"` differ, and so do an
 //! absent header and an empty one.
 //!
-//! A route tag comes first (ADR 0033). A grant is cached per route class
+//! A route tag comes first (ADR 0034). A grant is cached per route class
 //! ([`RouteClass`]): a resolver that answers a read may refuse a write by
 //! the same caller, so an answer for one class never serves another. A
 //! refusal is remembered per route, so refusing one route does not refuse
@@ -42,7 +42,7 @@ impl HeaderSource for Vec<Header> {
 /// Version tag, so a change to the encoding can never match an old digest.
 const VERSION: u8 = 2;
 
-/// Which cached answer a route may share (ADR 0033). Within a class the
+/// Which cached answer a route may share (ADR 0034). Within a class the
 /// grant's [`tpx_core::Permissions`] decide route by route; across classes
 /// the resolver is asked again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

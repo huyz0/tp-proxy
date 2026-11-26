@@ -59,7 +59,7 @@ impl Cache {
                 );
             }
             // The resolver now refuses this request: stop mapping it. Its
-            // grant was its own (ADR 0033); other callers of the tenant hold
+            // grant was its own (ADR 0034); other callers of the tenant hold
             // theirs and refresh on their own.
             Err(ResolveError::Refused(r)) => {
                 let ns = req
