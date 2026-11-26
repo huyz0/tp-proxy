@@ -129,6 +129,9 @@ impl<R: Resolver + 'static> Filter<R> {
         };
         a.capture_trailers(s, status);
         cap.response_held = ok;
+        if ok {
+            self.wait_on_bridge(a);
+        }
         ok
     }
 

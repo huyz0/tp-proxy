@@ -53,9 +53,14 @@ The review of 2026-11-26 found:
   the charge bounds what the bridge holds for it. The review's other
   suggestion, letting small waiters past a large one, is not needed once
   no charge is over a window.
-- **Ack deadline.** `capture.ack_timeout_ms` bounds the wait for the
-  bridge after admission. On expiry the filter counts `capture_lost`,
-  resets the capture stream and releases what it held.
+- **Ack deadline.** `capture.ack_timeout_ms` (15 s, above the bridge's
+  own 10 s ack timeout) bounds each wait on the bridge after admission:
+  for a read report while the body is held, for the ack while a 2xx is
+  held. Each report starts it again; waiting on turbopuffer does not
+  count. On expiry the filter resets the stream and handles it as a
+  reset: a held 2xx goes on counted `capture_lost`, a body not all
+  upstream is refused with 503. The SDK's one-hour stream timeout stays as
+  the outer bound.
 
 ## Acceptance criteria
 
@@ -81,3 +86,9 @@ in the commit that adds its test.
 - **P16-AC5** Given a captured write far larger than its worker's budget,
   admitted and still sending, when another tenant's small write arrives on
   that worker, then it is admitted at once.
+- **P16-AC6** Given an admitted write and a bridge that stops answering
+  without closing its stream, when `ack_timeout_ms` passes with no read
+  report while the body is held, or no acknowledgement while the 2xx is
+  held, then the capture is given up: the 2xx goes on counted
+  `capture_lost`, or the body is refused upstream with 503. A bridge
+  heard from in time, or a slow upstream, is not given up.

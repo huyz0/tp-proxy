@@ -10,6 +10,7 @@ use crate::filter::tests::{Rig, replied, rig_with, send, settings};
 use crate::{Ack, Capture, Filter};
 
 pub(super) const WINDOW: u64 = 8;
+pub(super) const ACK_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(super) fn capture_rig(budget: u64) -> Rig<FakeResolver> {
     let mut s = settings();
@@ -18,6 +19,7 @@ pub(super) fn capture_rig(budget: u64) -> Rig<FakeResolver> {
         admit_timeout: Duration::from_secs(5),
         max_unacked_bytes: budget,
         stream_window_bytes: WINDOW,
+        ack_timeout: ACK_TIMEOUT,
     });
     rig_with(FakeResolver::new(), s)
 }

@@ -34,6 +34,7 @@ The filter's `capture` block turns it on:
 |---|---|---|
 | `cluster` | `tpx_bridge` | The bridge's cluster, HTTP/2 |
 | `admit_timeout_ms` | 5000 | How long a write waits for the bridge before `503 capture_unavailable` |
+| `ack_timeout_ms` | 15000 | Once admitted, how long a write waits on a silent bridge (no read report while its body is held, no acknowledgement while its 2xx is held). Past it, a held 2xx goes on counted `capture_lost`, and a body not yet all upstream is given up with 503. Keep it above twice the bridge's `join_timeout_ms` |
 | `max_unacked_bytes` | 64 MiB | Per Envoy worker, the captured writes admitted at once: each counts its `content-length`, at most `stream_window_bytes`, until its record is spooled; writes past it wait |
 | `stream_window_bytes` | 4 MiB | Bytes one stream may have sent and the bridge not yet read |
 

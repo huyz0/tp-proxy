@@ -67,6 +67,9 @@ pub(crate) struct Capture {
     /// The upstream answered with this status, sent as the trailers:
     /// nothing more may be sent.
     pub(crate) status: Option<u16>,
+    /// When the bridge was last heard from, or the filter began to wait
+    /// on it: a wait past this plus the ack timeout gives up.
+    pub(crate) heard: Timestamp,
 }
 
 impl Drop for Capture {
@@ -120,6 +123,7 @@ impl<R: Resolver + 'static> Filter<R> {
             body_held: false,
             response_held: false,
             status: None,
+            heard: now,
         }));
         self.brain.wake_after(settings.admit_timeout, a.resumer());
         if phase == Phase::Backoff {
@@ -205,6 +209,7 @@ impl<R: Resolver + 'static> Filter<R> {
             return;
         };
         if cap.phase == Phase::Admitted {
+            self.quiet_wake(a);
             return;
         }
         if now >= cap.deadline {
@@ -230,6 +235,7 @@ impl<R: Resolver + 'static> Filter<R> {
             .capture
             .as_ref()
             .map_or(0, |c| c.stream_window_bytes);
+        let now = self.brain.clock_now();
         let Some(cap) = self.capture_mut() else {
             return;
         };
@@ -239,6 +245,7 @@ impl<R: Resolver + 'static> Filter<R> {
         match event {
             CaptureEvent::Headers(200) if cap.phase == Phase::Admitting => {
                 cap.phase = Phase::Admitted;
+                cap.heard = now;
                 a.metric(Metric::Capture(CaptureMetric::Admitted));
                 self.release_held(a);
             }
@@ -249,6 +256,7 @@ impl<R: Resolver + 'static> Filter<R> {
             CaptureEvent::Headers(_) => {}
             CaptureEvent::Read(n) => {
                 cap.read = cap.read.max(n);
+                cap.heard = now;
                 if cap.body_held && cap.sent.saturating_sub(cap.read) <= window {
                     cap.body_held = false;
                     self.release_held(a);
@@ -260,7 +268,7 @@ impl<R: Resolver + 'static> Filter<R> {
     }
 
     /// The stream ended, with `ack` if the bridge sent one.
-    fn capture_ended(&mut self, a: &mut impl EnvoyActions, ack: Option<Ack>) {
+    pub(crate) fn capture_ended(&mut self, a: &mut impl EnvoyActions, ack: Option<Ack>) {
         let ended = self.ended;
         let Some(cap) = self.capture_mut() else {
             return;
@@ -295,7 +303,7 @@ impl<R: Resolver + 'static> Filter<R> {
 
     /// Whether the client's body must be held now: before admission, or
     /// over the window.
-    pub(crate) fn capture_holds_body(&mut self) -> bool {
+    pub(crate) fn capture_holds_body(&mut self, a: &mut impl EnvoyActions) -> bool {
         let window = self
             .brain
             .settings
@@ -307,10 +315,11 @@ impl<R: Resolver + 'static> Filter<R> {
         };
         match cap.phase {
             Phase::Admitted if cap.stream.is_some() => {
-                if cap.body_held || cap.sent.saturating_sub(cap.read) > window {
+                if !cap.body_held && cap.sent.saturating_sub(cap.read) > window {
                     cap.body_held = true;
+                    self.wait_on_bridge(a);
                 }
-                cap.body_held
+                self.capture.as_ref().is_some_and(|c| c.body_held)
             }
             Phase::Admitted => false,
             _ => true,
@@ -362,6 +371,9 @@ impl<R: Resolver + 'static> Filter<R> {
         self.drop_capture(a);
     }
 }
+
+#[path = "capture_quiet.rs"]
+mod quiet;
 
 #[cfg(test)]
 #[path = "capture_tests.rs"]
