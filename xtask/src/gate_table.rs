@@ -255,6 +255,21 @@ pub const GATES: &[(&str, &[Check])] = &[
         "P15",
         &[Check::Ci, Check::Coverage(&["tpx-apply"]), Check::Traced],
     ),
+    // P16: review fixes for capture under load. The filter and the bridge
+    // hold their floors, every criterion is traced, and capture still
+    // works end to end within its latency budget.
+    (
+        "P16",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-filter", "tpx-bridge"]),
+            Check::Traced,
+            Check::E2e(&["capture"]),
+            Check::CaptureWrite {
+                p50_us: CAPTURE_ADDED_P50_US,
+            },
+        ],
+    ),
 ];
 
 #[cfg(test)]

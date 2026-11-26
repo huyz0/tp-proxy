@@ -43,6 +43,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P13](phases/P13-capture-backpressure.md) | Capture backpressure: captured writes wait for the bridge | P12 | done |
 | [P14](phases/P14-review-isolation-and-durability.md) | Review fixes: isolation and durability | P13 | done |
 | [P15](phases/P15-apply.md) | Apply captured writes straight to turbopuffer | P10, P13 | done |
+| [P16](phases/P16-review-capture-under-load.md) | Review fixes: capture under load | P14 | in progress |
 
 P02 to P06 can run in parallel threads once P00 lands, because each works in its
 own crate against contracts fixed in P00 and P03. P07 is the first integration

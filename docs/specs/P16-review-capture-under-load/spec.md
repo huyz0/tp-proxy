@@ -1,0 +1,59 @@
+# P16 spec: review fixes, capture under load
+
+## Problem
+
+The review of 2026-11-26 found:
+
+1. **H2.** Admission checked only the join's capacity. With the spool
+   full (Kafka down for longer than `spool_max_bytes` lasts), every
+   write was admitted and applied, then its capture was dropped and the
+   client still got its 2xx. ADR 0031 promises backpressure instead.
+2. **M4.** Outcomes and acks were matched by `x-request-id`, a leftover
+   of the access-log join (ADR 0011). Two streams with one id, or a
+   retry racing its aborted first attempt, sent a successful write to the
+   dead-letter topic.
+3. **H4.** A record left the join only from the head of its namespace's
+   queue, ordered by start. Since ADR 0031 every captured 2xx waits for
+   its record, so a write's response waited for every earlier-started
+   write to its namespace, up to 10 s, and was then counted as lost.
+4. **H3.** On SIGTERM the bridge dropped its runtime at once, cancelling
+   every admitted stream: the writes were applied and their captures
+   lost.
+5. **H5.** The per-worker budget charged a write's whole claimed
+   `content-length` at admission and queued everything behind it, so one
+   large or slow upload made every captured write on that worker, of
+   every tenant, wait and fail with 503.
+6. **M5.** Once admitted, nothing in the filter bounded the wait for the
+   bridge, so a bridge that stopped reading held clients for up to the
+   glue's one-hour stream timeout.
+
+## Design
+
+- **Room in the spool.** The builder publishes the spool's level in an
+  atomic after every append and checkpoint. A capture stream is refused
+  with 503 (`spool_full`) at its headers while the spool is within a
+  margin of `spool_max_bytes`: `max_pending_bytes`, or a quarter of the
+  spool when that is smaller. One atomic read at admission.
+- **By stream.** The stream sends its outcome with its `MirrorId`, and
+  the builder settles acks by `MirrorId`. The join's request-id index,
+  duplicate dead-letter and orphans go; `x-request-id` stays a record
+  header for consumers to dedupe.
+- **Completion order.** Each entry is decided on its own when its body
+  and outcome are in (or it aborts or times out). Writes that follow one
+  another stay in order; concurrent writes to one namespace reach the
+  spool as they finish, as turbopuffer itself orders them. The Kafka key
+  is still the physical namespace.
+- **Drain.** On SIGTERM the bridge stops accepting, sends GOAWAY on
+  open connections, waits until every admitted stream has its answer or
+  `drain_timeout` passes, then flushes Kafka.
+- **Budget in flight.** A write is charged at most `stream_window_bytes`
+  up front, and the rest chunk by chunk as it is sent. A waiter that fits
+  in what is left is admitted even while a larger one waits.
+- **Ack deadline.** `capture.ack_timeout_ms` bounds the wait for the
+  bridge after admission. On expiry the filter counts `capture_lost`,
+  resets the capture stream and releases what it held.
+
+## Acceptance criteria
+
+Each criterion is declared, in the bold form `cargo xtask trace` reads,
+in the commit that adds its test.
