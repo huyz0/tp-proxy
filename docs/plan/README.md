@@ -45,6 +45,7 @@ green, committed, pushed state, and states its own acceptance criteria and gate.
 | [P15](phases/P15-apply.md) | Apply captured writes straight to turbopuffer | P10, P13 | done |
 | [P16](phases/P16-review-capture-under-load.md) | Review fixes: capture under load | P14 | done |
 | [P17](phases/P17-review-high-findings.md) | Review fixes: the remaining high findings | P16 | done |
+| [P18](phases/P18-review-medium-and-low.md) | Review fixes: the medium and low findings | P17 | in progress |
 
 P02 to P06 can run in parallel threads once P00 lands, because each works in its
 own crate against contracts fixed in P00 and P03. P07 is the first integration
