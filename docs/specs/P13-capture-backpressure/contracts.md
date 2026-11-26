@@ -23,7 +23,9 @@ Request headers, set by the filter:
 Never `authorization`, the configured credential headers, or anything
 from filter state (ADR 0012).
 
-Request body: the forwarded body, byte for byte.
+Request body: the forwarded body, byte for byte, less the `encryption`
+(or `dest_encryption`) member the filter inserted and its comma (ADR
+0032). The tenant's key name never reaches the stream.
 
 Request trailers, sent when the upstream response headers arrive:
 
@@ -68,8 +70,10 @@ pub trait CaptureStream {
     /// Open a stream on `cluster`, not ended; `None` when Envoy could not
     /// create it.
     fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> Option<u64>;
-    /// Send every byte of a request body part on the stream; returns how many.
-    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64;
+    /// Send a request body part on the stream, less what `strip` drops
+    /// (the inserted encryption member, ADR 0032); returns how many bytes
+    /// were sent.
+    fn capture_body(&mut self, stream: u64, part: BodyPart, strip: &mut Strip) -> u64;
     /// Send the outcome trailer, which ends the request.
     fn capture_trailers(&mut self, stream: u64, status: u16);
     /// Abandon the stream.

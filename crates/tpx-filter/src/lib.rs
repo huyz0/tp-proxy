@@ -12,6 +12,7 @@ mod body;
 mod budget;
 mod capture;
 mod capture_headers;
+mod capture_strip;
 mod classified;
 mod config;
 pub mod encryption;
@@ -30,6 +31,7 @@ pub use actions::{
     EnvoyActions, HeadersStatus, Metric, Outcome, ReadReports, Resume, Spawn, Task, route_label,
 };
 pub use capture::CAPTURE_HEADER;
+pub use capture_strip::Strip;
 pub use config::{
     Capture, CaptureConfig, ConfigError, FilterConfig, MIN_STREAM_WINDOW, PassThroughRule, Settings,
 };

@@ -11,7 +11,7 @@ use std::time::Duration;
 use tpx_core::{ErrorCode, Route};
 use tpx_route::LocalReply;
 
-use crate::RequestHeaders;
+use crate::{RequestHeaders, Strip};
 
 /// What a header phase tells Envoy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,9 +234,10 @@ pub trait CaptureStream {
     /// Open a stream on `cluster`, not ended: the trailers end it. `None`
     /// when Envoy could not create it.
     fn capture_start(&mut self, cluster: &str, headers: &[(&str, &[u8])]) -> Option<u64>;
-    /// Send every byte of the request body `part` on `stream`, and return
-    /// how many.
-    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64;
+    /// Send the request body `part` on `stream`, less what `strip` drops
+    /// (the inserted encryption member, ADR 0032), and return how many
+    /// bytes were sent.
+    fn capture_body(&mut self, stream: u64, part: BodyPart, strip: &mut Strip) -> u64;
     /// Send the outcome trailer `x-tpx-status`, which ends the request.
     fn capture_trailers(&mut self, stream: u64, status: u16);
     /// Abandon `stream`.

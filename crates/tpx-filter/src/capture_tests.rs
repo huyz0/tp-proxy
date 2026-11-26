@@ -162,18 +162,34 @@ async fn p13_ac2_the_answer_waits_for_the_spool() {
     assert!(a.capture.resets.is_empty());
 }
 
+/// P13-AC10: the bridge gets the body as forwarded less the injected
+/// member, so no key name reaches a record (ADR 0032), and the bytes it is
+/// charged for are the bytes it is sent.
 #[tokio::test]
-async fn the_bridge_gets_the_body_as_rewritten() {
+async fn p13_ac10_the_bridge_gets_the_body_without_the_key_name() {
     let rig = capture_rig(1 << 20);
     warm(&rig, "acme").await;
-    let body = br#"{"upsert_rows":[]}"#;
-    let mut a = write("acme", body.len());
-    let mut f = rig.brain.filter();
-    f.on_request_headers(&mut a, false);
-    f.on_capture(&mut a, 1, CaptureEvent::Headers(200));
-    assert_eq!(a.body(&mut f, &[body], true), BodyStatus::Continue);
-    assert!(a.forwarded.starts_with(br#"{"encryption":"#));
-    assert_eq!(a.capture.body, a.forwarded);
+    for chunks in [
+        &[&br#"{"upsert_rows":[]}"#[..]][..],
+        &[b"{", br#""upsert_rows""#, b":[]}"],
+        &[b" {}"],
+    ] {
+        let body = chunks.concat();
+        let mut a = write("acme", body.len());
+        let mut f = rig.brain.filter();
+        f.on_request_headers(&mut a, false);
+        f.on_capture(&mut a, 1, CaptureEvent::Headers(200));
+        for (i, c) in chunks.iter().enumerate() {
+            let end = i + 1 == chunks.len();
+            assert_eq!(a.body(&mut f, &[c], end), BodyStatus::Continue);
+            // The bridge leaves a full window unread. Had the filter
+            // counted the member as sent, the next chunk would be held.
+            let read = (a.capture.body.len() as u64).saturating_sub(WINDOW);
+            f.on_capture(&mut a, 1, CaptureEvent::Read(read));
+        }
+        assert!(a.forwarded.windows(10).any(|w| w == b"\"key_name\""));
+        assert_eq!(a.capture.body, body, "{chunks:?}");
+    }
 }
 
 /// P13-AC5: a refused write is not held for the bridge.

@@ -24,7 +24,7 @@ use crate::body::Step;
 use crate::budget::{self, Admit, Place};
 use crate::capture_headers::{content_length, copied};
 use crate::filter::{Filter, State};
-use crate::{Ack, HeadersStatus, RequestHeaders};
+use crate::{Ack, HeadersStatus, RequestHeaders, Strip};
 
 /// Marks a capture stream for the bridge.
 pub const CAPTURE_HEADER: &str = "x-tpx-capture";
@@ -62,6 +62,8 @@ pub(crate) struct Capture {
     backoff: Duration,
     sent: u64,
     read: u64,
+    /// Drops the inserted member from what the bridge is sent.
+    strip: Strip,
     /// The client's body is held for the window.
     body_held: bool,
     /// The upstream's 2xx waits for the acknowledgement.
@@ -120,6 +122,7 @@ impl<R: Resolver + 'static> Filter<R> {
             backoff: FIRST_BACKOFF,
             sent: 0,
             read: 0,
+            strip: Strip::new(self.body.as_ref().map_or(0, |b| b.inserted)),
             body_held: false,
             response_held: false,
             status: None,
@@ -334,7 +337,7 @@ impl<R: Resolver + 'static> Filter<R> {
         let (Phase::Admitted, Some(s), None) = (cap.phase, cap.stream, cap.status) else {
             return;
         };
-        cap.sent += a.capture_body(s, part);
+        cap.sent += a.capture_body(s, part, &mut cap.strip);
         let over = cap.sent.saturating_sub(cap.charged);
         if cap.by_chunk && over > 0 {
             cap.charged += over;

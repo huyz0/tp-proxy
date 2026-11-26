@@ -1,5 +1,6 @@
 //! The capture half of [`super::FakeActions`].
 
+use crate::Strip;
 use crate::actions::{BodyPart, CaptureStream};
 
 use super::FakeActions;
@@ -49,10 +50,14 @@ impl CaptureStream for FakeActions {
         Some(id)
     }
 
-    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64 {
+    fn capture_body(&mut self, stream: u64, part: BodyPart, strip: &mut Strip) -> u64 {
         self.mark("capture_body");
         assert_eq!(self.capture.open, Some(stream), "body on a stream not open");
-        let bytes = self.part(part).concat();
+        let bytes: Vec<u8> = self
+            .part(part)
+            .iter()
+            .flat_map(|c| strip.keep(c).concat())
+            .collect();
         self.capture.body.extend_from_slice(&bytes);
         bytes.len() as u64
     }

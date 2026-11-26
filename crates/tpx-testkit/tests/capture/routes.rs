@@ -5,12 +5,13 @@ use serde_json::{Value, json};
 use tpx_core::Route;
 
 use super::stack::capture::{TENANT, TOPIC, capturing, physical, scan, write};
-use super::stack::writes::member;
+use super::stack::writes::{member, received};
 
 /// Every captured route publishes, not only writes and deletes: a schema
 /// update, a metadata patch and an async copy each become one record with
 /// their route and method, and the async copy's body is the one forwarded
-/// (source mapped, destination key injected).
+/// (source mapped) less the injected destination key, which turbopuffer got
+/// (P13-AC10, ADR 0032).
 #[tokio::test]
 #[ignore = "docker: cargo xtask e2e capture"]
 async fn every_captured_route_publishes_its_record() {
@@ -56,7 +57,9 @@ async fn every_captured_route_publishes_its_record() {
     );
     let value: Value = serde_json::from_str(&copy[0].value).unwrap();
     assert_eq!(value["source_namespace"], physical("meta"));
-    assert_eq!(value["dest_encryption"], member(TENANT));
+    assert!(value.get("dest_encryption").is_none(), "{value}");
+    let sent = received(&s, &physical("acopy")).await;
+    assert_eq!(sent[0]["body"]["dest_encryption"], member(TENANT));
     scan(&copy).unwrap();
 }
 

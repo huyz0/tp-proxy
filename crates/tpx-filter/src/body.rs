@@ -34,6 +34,9 @@ pub(crate) struct Body {
     /// already, while the scan is suspended.
     scanned: usize,
     waiting: Option<Waiting>,
+    /// Length of the member the scanner inserts, 0 for none: what the
+    /// capture leg strips again (ADR 0032).
+    pub(crate) inserted: usize,
 }
 
 /// How a scan of one body part ended.
@@ -97,6 +100,7 @@ impl Body {
             scanner: Scanner::reusing(Arc::clone(rules), insert, sources, bufs),
             scanned: 0,
             waiting: None,
+            inserted: insert.map_or(0, <[u8]>::len),
         }
     }
 

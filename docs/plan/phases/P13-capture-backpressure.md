@@ -22,7 +22,8 @@ dropped captures:
 - It forwards the request upstream only once the bridge has answered the
   stream's headers, so a write the bridge cannot take is refused before
   turbopuffer applies it.
-- It copies the body as forwarded onto that stream, sends the upstream
+- It copies the body as forwarded onto that stream (less the injected
+  encryption member, ADR 0032), sends the upstream
   status as the stream's trailers, and holds the client's response until
   the bridge acknowledges the record, for a 2xx only.
 - A per-worker budget bounds the body bytes waiting on the bridge. A

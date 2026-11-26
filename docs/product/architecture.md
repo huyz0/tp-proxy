@@ -67,7 +67,8 @@ flowchart LR
    mid-stream resets the upstream request and sends a local 400 if the response
    has not started. Because injection changes the length, the module removes
    `content-length`; the turbopuffer cluster speaks HTTP/2. On a captured
-   route each chunk, as forwarded, also goes on the capture stream, and
+   route each chunk, as forwarded, also goes on the capture stream, less
+   the injected member (ADR 0032), and
    the body is held while more than `stream_window_bytes` of it is unread
    by the bridge.
 5. **Response.** On a captured route, send the upstream status as the
@@ -203,7 +204,7 @@ Kafka topic per environment (default `tpx.mutations`), key = physical namespace.
 | --- | --- |
 | key | physical namespace |
 | headers | `tpx-version` (`1`), `request-id`, `tenant-id`, `logical-ns`, `physical-ns`, `region`, `route`, `method`, `captured-at` (RFC 3339, from the bridge's injected clock), `status` (upstream HTTP status), `content-type`, optional `claim-check` (object URL), optional `body-sha256`; on the dead-letter topic (default `tpx.mutations.dlq`) also `dead-letter-reason` |
-| value | the request body exactly as forwarded upstream (after rewrite and CMEK injection), or empty with a `claim-check` header when over the inline cap (default 768 KiB, under a broker's default 1 MiB message limit) |
+| value | the request body as forwarded upstream (after rewrite), without the injected `encryption` or `dest_encryption` member (ADR 0032), or empty with a `claim-check` header when over the inline cap (default 768 KiB, under a broker's default 1 MiB message limit) |
 | never present | `authorization`, any configured credential header, `source_api_key`, the resolver's `key_headers` values |
 
 ## Error mapping

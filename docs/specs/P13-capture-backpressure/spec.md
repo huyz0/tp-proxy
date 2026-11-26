@@ -110,6 +110,10 @@ in the commit that adds its test.
 - **P13-AC9** Given queries and other routes that are not captured, when
   measured, then they open no capture stream and their latency is
   unchanged.
+- **P13-AC10** Given a captured write for a tenant with a KMS key, when
+  its record is published, then the record's body is the client's body
+  (namespaces rewritten) without the injected encryption member, so no key
+  name reaches the stream, the spool or Kafka (ADR 0032).
 
 ## Settled by the spike (P13.2)
 

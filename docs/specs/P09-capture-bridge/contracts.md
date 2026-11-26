@@ -25,8 +25,8 @@ Topic `tpx.mutations` by default; dead letters go to `tpx.mutations.dlq`.
 | `claim-check` | only when the body is over the inline cap: the object's URL (`file://`, `s3://`, `gs://`) |
 | `body-sha256` | with `claim-check`: lowercase hex SHA-256 of the body |
 | `dead-letter-reason` | dead-letter topic only: `no_outcome`, `duplicate_request_id` |
-| value | the request body exactly as forwarded upstream, or empty with `claim-check` |
-| never present | `authorization`, any configured credential header, `source_api_key`, the resolver's `key_headers` values |
+| value | the request body as forwarded upstream, less the injected `encryption` or `dest_encryption` member (ADR 0032), or empty with `claim-check` |
+| never present | `authorization`, any configured credential header, `source_api_key`, the resolver's `key_headers` values, the tenant's KMS key name and context (ADR 0032) |
 
 Headers are UTF-8. A v1 consumer ignores headers it does not know; any change
 it cannot ignore increments `tpx-version`. The record is built only from the

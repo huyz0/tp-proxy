@@ -2,7 +2,7 @@
 
 use envoy_proxy_dynamic_modules_rust_sdk::abi;
 use envoy_proxy_dynamic_modules_rust_sdk::{EnvoyHttpFilter, EnvoyHttpFilterScheduler};
-use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume};
+use tpx_filter::{BodyPart, CaptureStream, EnvoyActions, Metric, RequestHeaders, Resume, Strip};
 use tpx_route::LocalReply;
 
 use crate::metrics::Metrics;
@@ -60,7 +60,7 @@ impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
         })
     }
 
-    fn capture_body(&mut self, stream: u64, part: BodyPart) -> u64 {
+    fn capture_body(&mut self, stream: u64, part: BodyPart, strip: &mut Strip) -> u64 {
         let buffers = match part {
             BodyPart::Received => self.envoy.get_received_request_body(),
             BodyPart::Buffered => self.envoy.get_buffered_request_body(),
@@ -69,9 +69,17 @@ impl<EHF: EnvoyHttpFilter> CaptureStream for Actions<'_, EHF> {
         let chunks: Vec<Vec<u8>> = buffers.iter().map(|b| b.as_slice().to_vec()).collect();
         drop(buffers);
         let mut sent = 0;
-        for c in chunks {
-            crate::stream::data(self.envoy, stream, &c);
-            sent += c.len() as u64;
+        for mut c in chunks {
+            for piece in strip.keep(&c) {
+                if !piece.is_empty() {
+                    crate::stream::data(self.envoy, stream, piece);
+                    sent += piece.len() as u64;
+                }
+            }
+            // The copy may hold the tenant's key name: zero it before it
+            // is freed, as the filter does its own buffers.
+            c.fill(0);
+            std::hint::black_box(&c);
         }
         sent
     }
