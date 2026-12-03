@@ -19,7 +19,9 @@ nanoseconds per hit, the median of five rounds.
 | 4 | 1,557 | 222 | 260 |
 
 Tenants that share nothing now cost what the control costs: a hit on a
-warm thread writes no line another thread writes. One hot tenant still
+warm thread writes no line another thread writes (with up to four caches
+per thread and 16 counting threads; past 16, threads share counter
+stripes). One hot tenant still
 takes turns on its shard, unchanged within the noise.
 
 ## Before (P19.3)
@@ -51,11 +53,13 @@ Huy chose to take the shared writes off a hit and stop there
 
 - The key-header sets change only when a resolver answer adds a new set.
   They are published as an `Arc` with a version; each thread keeps a copy
-  and takes the lock only when the version moved
+  for up to four caches (two filter configs on one worker, say) and
+  takes the lock only when the version moved
   (`crates/tpx-cache/src/key_view.rs`).
-- The four lookup tallies are striped: sixteen cache lines, a thread
-  adding to its own, a snapshot summing them
-  (`crates/tpx-cache/src/stats.rs`).
+- The four lookup tallies are striped: sixteen cache lines, threads
+  taking them in turn, a snapshot summing them
+  (`crates/tpx-cache/src/stats.rs`). Past sixteen threads some share a
+  stripe, which still divides the traffic on any one line.
 
 Neither changes what a lookup returns.
 

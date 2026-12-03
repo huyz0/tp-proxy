@@ -147,8 +147,9 @@ pub fn three_leg(root: &Path, p50_budget: u64, p99_budget: u64) -> Outcome {
 /// The gate check: the three-leg record's `miss` leg, each request a new
 /// tenant and so a resolve, adds at most `p50_budget` at p50 over Envoy
 /// alone (P19). The budget is "resolver latency plus 0.5 ms"; the mock
-/// resolver's own round trip is inside the measured leg, so judging the
-/// whole difference against 0.5 ms is the stricter reading.
+/// resolver's own round trip is inside the measured leg, which is the
+/// stricter reading. The miss leg's upstream answers a 404, likely a
+/// little cheaper than the Envoy leg's query, which leans the other way.
 pub fn cache_miss(root: &Path, p50_budget: u64) -> Outcome {
     let get = legs(root, THREE_LEG)?;
     let p50 = get("miss", "p50_us")?.saturating_sub(get("envoy", "p50_us")?);

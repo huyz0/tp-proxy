@@ -252,7 +252,8 @@ async fn three_leg_latency_of_a_cache_hit_is_recorded() {
             }
         }
         // Never seen before, so a resolve; the namespace is not in the
-        // mock, which answers 404 as fast as it answers a query.
+        // mock, which answers 404 rather than running a query, so this
+        // leg's upstream part is likely a little cheaper than Envoy's.
         let tenant = format!("region-b-miss{round}");
         let (status, took) = query(&clients[3], &s.proxy, "ns", Some(&tenant)).await;
         assert!(matches!(status, 200 | 404), "miss leg: {status}");

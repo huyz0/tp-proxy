@@ -342,7 +342,7 @@ pub const GATES: &[(&str, &[Check])] = &[
         "P19",
         &[
             Check::Ci,
-            Check::Coverage(&["tpx-testkit", "xtask"]),
+            Check::Coverage(&["tpx-cache", "tpx-testkit", "xtask"]),
             Check::Traced,
             Check::E2e(&[
                 "read",

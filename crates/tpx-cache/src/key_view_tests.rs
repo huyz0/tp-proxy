@@ -23,15 +23,58 @@ fn p19_ac4_a_new_key_set_reaches_every_thread_copy() {
     assert_eq!(shared.remember(&set(&["x-tenant"])), Remembered::Known);
 }
 
-/// Two caches on one thread never see each other's sets through the
-/// thread's single copy.
+fn locked_reads() -> u64 {
+    LOCKED_READS.with(std::cell::Cell::get)
+}
+
+/// Two caches on one thread never see each other's sets, and once each
+/// is warm, alternating between them takes no lock.
 #[test]
 fn p19_ac4_two_caches_on_one_thread_keep_their_own_sets() {
     let (a, b) = (SharedKeySets::default(), SharedKeySets::default());
     a.remember(&set(&["x-tenant"]));
     assert_eq!(a.with(|s| s.sets().len()), 1);
     assert_eq!(b.with(|s| s.sets().len()), 0);
-    assert_eq!(a.with(|s| s.sets().len()), 1);
+    let before = locked_reads();
+    for _ in 0..10 {
+        assert_eq!(a.with(|s| s.sets().len()), 1);
+        assert_eq!(b.with(|s| s.sets().len()), 0);
+    }
+    assert_eq!(locked_reads(), before, "a warm hit took the lock");
+}
+
+/// P19-AC4: a warm read takes no lock; a change costs one locked read.
+#[test]
+fn p19_ac4_a_warm_read_takes_no_lock() {
+    let a = SharedKeySets::default();
+    a.with(|_| ());
+    let before = locked_reads();
+    for _ in 0..100 {
+        a.with(|_| ());
+    }
+    assert_eq!(locked_reads(), before);
+    a.remember(&set(&["x-tenant"]));
+    let after_change = locked_reads();
+    a.with(|_| ());
+    a.with(|_| ());
+    assert_eq!(locked_reads(), after_change + 1);
+}
+
+/// Past four caches the oldest copy is replaced, and every cache still
+/// reads its own sets.
+#[test]
+fn more_caches_than_slots_still_read_their_own() {
+    let caches: Vec<SharedKeySets> = (0..SLOTS + 2).map(|_| SharedKeySets::default()).collect();
+    for (i, c) in caches.iter().enumerate() {
+        for j in 0..i {
+            c.remember(&set(&[&format!("h{j}")]));
+        }
+    }
+    for _ in 0..3 {
+        for (i, c) in caches.iter().enumerate() {
+            assert_eq!(c.with(|s| s.sets().len()), i);
+        }
+    }
 }
 
 /// A read inside a read (never done today) takes the lock, not a panic.

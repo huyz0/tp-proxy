@@ -1,12 +1,14 @@
 //! Cache hit cost when many threads hit the same tenant at once (P19, M7
 //! of the review): each hit takes a few atomic read-modify-writes on
-//! memory every worker shares (the shard's lock, the entry's `Arc`, the
-//! stats counters), so one hot tenant across many Envoy workers could
-//! contend where a single worker never does.
+//! memory every worker shares for one tenant (the shard's lock, the
+//! entry's `Arc`), so one hot tenant across many Envoy workers could
+//! contend where a single worker never does. Since P19.4 a hit on
+//! different tenants shares nothing.
 //!
 //! `cargo bench -p tpx-bench --bench contention` prints, for 1 to N
 //! threads, the median nanoseconds per hit over several rounds, with every
-//! thread on one tenant and with each thread on its own. Recorded in
+//! thread on one tenant, with each thread on its own, and with a cache per
+//! thread as the control. Recorded in
 //! `docs/product/perf/contention.md`; not a gate, since wall-clock numbers
 //! on a shared host are noise at the margin.
 

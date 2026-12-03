@@ -7,6 +7,10 @@
 //! `Arc` of the sets with the version it was taken at, and a lookup only
 //! loads the version: a read, which leaves the line shared. The lock is
 //! taken again only after a change.
+//!
+//! A thread keeps copies for up to [`SLOTS`] caches, so a worker serving
+//! two filter configs (two listeners, or the old and new config during an
+//! update) still reads both without the lock.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,9 +24,21 @@ use crate::fingerprint::{KeySets, Remembered};
 /// another cache's, even one at the same address after a drop.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Caches a thread keeps a copy for; past that the oldest is replaced.
+const SLOTS: usize = 4;
+
+/// One copy: the cache's id, the version, the sets.
+type Slot = Option<(u64, u64, Arc<KeySets>)>;
+
 thread_local! {
-    /// This thread's copy: the cache's id, the version, the sets.
-    static LOCAL: RefCell<Option<(u64, u64, Arc<KeySets>)>> = const { RefCell::new(None) };
+    /// This thread's copies, most recently refreshed first.
+    static LOCAL: RefCell<[Slot; SLOTS]> = const { RefCell::new([None, None, None, None]) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Reads under the lock on this thread, for tests.
+    static LOCKED_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// One cache's key-header sets, published to every thread.
@@ -45,28 +61,48 @@ impl Default for SharedKeySets {
 }
 
 impl SharedKeySets {
-    /// Run `f` on the current sets. On a thread whose copy is current, it
-    /// writes no shared memory.
-    pub(crate) fn with<T>(&self, f: impl FnOnce(&KeySets) -> T) -> T {
+    /// Run `f` once on the current sets. On a thread whose copy is
+    /// current, it takes no lock and writes no shared memory. `Fn`, so the
+    /// lock can answer on any path where the copy cannot.
+    pub(crate) fn with<T>(&self, f: impl Fn(&KeySets) -> T) -> T {
         // Loaded before the lock: a change after it bumps the version
         // again, so a copy taken newer than its version is only refreshed
         // once more.
         let version = self.version.load(Ordering::Acquire);
-        LOCAL.with(|cell| {
+        // `try_with`: during thread teardown the copies are gone, and the
+        // lock answers instead of a panic.
+        let done = LOCAL.try_with(|cell| {
             // Never re-entered today; if it ever is, the lock instead of a
             // panic.
-            let Ok(mut local) = cell.try_borrow_mut() else {
-                return f(&self.read());
+            let mut slots = cell.try_borrow_mut().ok()?;
+            let at = slots
+                .iter()
+                .position(|s| matches!(s, Some((id, _, _)) if *id == self.id));
+            let current = at
+                .and_then(|i| slots.get(i))
+                .is_some_and(|s| matches!(s, Some((_, v, _)) if *v == version));
+            let i = if current {
+                at?
+            } else {
+                // The fresh copy goes first; the last (or this cache's old
+                // one) falls off.
+                let end = at.unwrap_or(SLOTS - 1);
+                let head = slots.get_mut(..=end)?;
+                head.rotate_right(1);
+                *head.first_mut()? = Some((self.id, version, self.read()));
+                0
             };
-            let current = matches!(&*local, Some((id, v, _)) if *id == self.id && *v == version);
-            if !current {
-                *local = Some((self.id, version, self.read()));
-            }
-            match &*local {
-                Some((_, _, sets)) => f(sets),
-                None => f(&self.read()),
-            }
-        })
+            let Some(Some((_, _, sets))) = slots.get(i) else {
+                return None;
+            };
+            // Run on the copy in place: cloning the `Arc` would write its
+            // count, a line every thread shares.
+            Some(f(sets))
+        });
+        match done {
+            Ok(Some(t)) => t,
+            _ => f(&self.read()),
+        }
     }
 
     /// Note a set from a resolver answer. Takes the write lock only for a
@@ -87,6 +123,8 @@ impl SharedKeySets {
     }
 
     fn read(&self) -> Arc<KeySets> {
+        #[cfg(test)]
+        LOCKED_READS.with(|n| n.set(n.get() + 1));
         Arc::clone(&self.sets.read().unwrap_or_else(PoisonError::into_inner))
     }
 }

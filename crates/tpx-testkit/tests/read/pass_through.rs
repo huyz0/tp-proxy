@@ -80,8 +80,15 @@ async fn p19_ac1_a_pass_through_path_reaches_turbopuffer_unchanged() {
         headers.contains(&format!("\"Bearer {UPSTREAM_KEY}\"")),
         "the tenant's key goes upstream: {headers}"
     );
-    // The brain's own decision header, never the one the client forged.
+    // The tenant header the brain sets, never the one the client forged.
     assert!(!headers.contains("forged"), "{headers}");
-    assert!(headers.contains("\"region-b-acme\""), "{headers}");
+    let tenant: Vec<&str> = got["headers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|h| h[0] == "x-tpx-tenant")
+        .filter_map(|h| h[1].as_str())
+        .collect();
+    assert_eq!(tenant, ["region-b-acme"], "{headers}");
     assert_absent("upstream request", &headers, &[CLIENT_TOKEN]).unwrap();
 }

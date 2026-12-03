@@ -133,7 +133,7 @@ impl Cache {
 
     /// Run `f` on the key-header sets; on a warm thread it writes no
     /// shared memory (P19, M7).
-    pub(crate) fn with_key_sets<T>(&self, f: impl FnOnce(&KeySets) -> T) -> T {
+    pub(crate) fn with_key_sets<T>(&self, f: impl Fn(&KeySets) -> T) -> T {
         self.inner.key_sets.with(f)
     }
 

@@ -25,9 +25,10 @@ From the review of 2026-11-26, after P18:
 - **Shared writes off a hit.** Huy chose to take the shared lock off
   hits and no more (2026-12-03): no per-worker cache, no ADR. The
   key-header sets are published as a versioned `Arc`; each thread keeps
-  a copy and re-reads under the lock only when the version moved. The
-  four lookup tallies are striped, a cache line per thread, summed by a
-  snapshot. Nothing a client sees changes.
+  copies for up to four caches and re-reads under the lock only when the
+  version moved. The four lookup tallies are striped over 16 cache lines,
+  a thread adding to one of its own up to 16 threads (shared beyond
+  that), summed by a snapshot. Nothing a client sees changes.
 - **Miss.** The three-leg test adds a `miss` leg, a new tenant every
   request. `Check::CacheMiss` judges miss p50 minus Envoy p50 against
   500 µs; the mock resolver's own round trip is inside it, the stricter
@@ -54,5 +55,5 @@ From the review of 2026-11-26, after P18:
 - **P19-AC4** Given a key-header set learned after a thread copied the
   sets, when that thread next looks up, then it uses the new set; two
   caches on one thread keep their own sets; and lookups counted on many
-  threads all reach the snapshot. A hit on a warm thread takes no shared
-  lock and writes no shared counter.
+  threads all reach the snapshot. A read on a warm thread takes no lock,
+  for up to four caches on that thread.
