@@ -47,6 +47,13 @@ pub enum Check {
         /// Added p99 budget.
         p99_us: u64,
     },
+    /// The three-leg record's `miss` leg, a new tenant every request, adds
+    /// at most this many microseconds at p50 over Envoy alone (P19, M10 of
+    /// the review): the mock resolver's own round trip counts against it.
+    CacheMiss {
+        /// Added p50 budget.
+        p50_us: u64,
+    },
     /// Both backends' three-leg records exist, and what each adds to a cache
     /// hit over Envoy alone is printed side by side (P11). Recorded, not
     /// budgeted: the module's budget is `ThreeLeg`.

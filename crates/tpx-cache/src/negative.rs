@@ -22,19 +22,17 @@ impl Cache {
         headers: &[Header],
         refusal: Refusal,
     ) {
-        let fp = {
-            let sets = self.key_sets();
+        let fp = self.with_key_sets(|sets| {
             let union = sets.union();
             let present = |name: &str| {
                 let mut any = false;
                 headers.each_value(name, &mut |_| any = true);
                 any
             };
-            if union.is_empty() || !union.iter().all(|n| present(n)) {
-                return;
-            }
-            self.fp_key(refusal_fingerprint(route, namespace, union, headers))
-        };
+            (!union.is_empty() && union.iter().all(|n| present(n)))
+                .then(|| self.fp_key(refusal_fingerprint(route, namespace, union, headers)))
+        });
+        let Some(fp) = fp else { return };
         let now = self.inner.clock.now();
         let evicted = self.inner.negatives.shard(fp.prehash()).insert(
             fp,

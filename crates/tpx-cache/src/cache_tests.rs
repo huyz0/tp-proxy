@@ -258,7 +258,7 @@ fn past_the_set_bound_answers_are_returned_but_not_cached_under_the_set() {
         c.look(ns("orders"), &hdrs("acme", "r1")),
         Lookup::Fresh(_)
     ));
-    assert_eq!(c.key_sets().sets().len(), crate::MAX_KEY_SETS);
+    assert_eq!(c.with_key_sets(|s| s.sets().len()), crate::MAX_KEY_SETS);
 }
 
 /// P06-AC7: a full cache evicts an old entry and stores the new one.

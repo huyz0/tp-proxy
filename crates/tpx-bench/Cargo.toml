@@ -24,5 +24,10 @@ tpx-testkit.workspace = true
 name = "instructions"
 harness = false
 
+# Cache hits from many threads at once (P19, M7): wall clock, printed, no gate.
+[[bench]]
+name = "contention"
+harness = false
+
 [lints]
 workspace = true

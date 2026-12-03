@@ -3,9 +3,9 @@
 
 use super::Check;
 use crate::budgets::{
-    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, CAPTURE_ADDED_P50_US, CMEK_WRITE_ADDED_P50_US,
-    COLD_STORM_RESOLVER_CALLS, FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS, SOAK_MEMORY_GROWTH_PCT,
-    SOAK_SECONDS, TAIL_AMPLIFICATION_MAX, WRITE_INSERT_INSTRUCTIONS_1KIB,
+    CACHE_HIT_ADDED_P50_US, CACHE_HIT_ADDED_P99_US, CACHE_MISS_ADDED_P50_US, CAPTURE_ADDED_P50_US,
+    CMEK_WRITE_ADDED_P50_US, COLD_STORM_RESOLVER_CALLS, FUZZ_GATE_SECONDS, QUERY_HIT_INSTRUCTIONS,
+    SOAK_MEMORY_GROWTH_PCT, SOAK_SECONDS, TAIL_AMPLIFICATION_MAX, WRITE_INSERT_INSTRUCTIONS_1KIB,
     WRITE_SCAN_INSTRUCTIONS_PER_KIB, WRITE_SCAN_TEXT_INSTRUCTIONS_PER_KIB,
 };
 
@@ -331,6 +331,47 @@ pub const GATES: &[(&str, &[Check])] = &[
             ]),
             Check::CaptureWrite {
                 p50_us: CAPTURE_ADDED_P50_US,
+            },
+        ],
+    ),
+    // P19: the review's follow-ups. The new tiers' tests pass on both
+    // backends; the perf, capacity and scale tiers run, and the judges read
+    // what they recorded: the hit and the miss, the sweep, the storm, and
+    // a soak with capture on on both backends.
+    (
+        "P19",
+        &[
+            Check::Ci,
+            Check::Coverage(&["tpx-cache", "tpx-testkit", "xtask"]),
+            Check::Traced,
+            Check::E2e(&[
+                "read",
+                "read --backend extproc",
+                "capture",
+                "capture --backend extproc",
+                "perf",
+                "capacity",
+                "scale",
+                "scale --backend extproc",
+            ]),
+            Check::CaptureWrite {
+                p50_us: CAPTURE_ADDED_P50_US,
+            },
+            Check::ThreeLeg {
+                p50_us: CACHE_HIT_ADDED_P50_US,
+                p99_us: CACHE_HIT_ADDED_P99_US,
+            },
+            Check::CacheMiss {
+                p50_us: CACHE_MISS_ADDED_P50_US,
+            },
+            Check::Sweep {
+                p99_us: CACHE_HIT_ADDED_P99_US,
+                tail: TAIL_AMPLIFICATION_MAX,
+            },
+            Check::ColdStorm(COLD_STORM_RESOLVER_CALLS),
+            Check::Soak {
+                seconds: SOAK_SECONDS,
+                growth_pct: SOAK_MEMORY_GROWTH_PCT,
             },
         ],
     ),

@@ -211,7 +211,10 @@ fn percentile(sorted: &[Duration], p: usize) -> u64 {
 
 /// The three-leg method: direct to the mock, Envoy alone, Envoy with the
 /// brain on a cache hit, interleaved on warm connections so each leg sees
-/// the same host noise. Writes `target/perf/three-leg.json` for the gate,
+/// the same host noise. A fourth leg, `miss`, is a new tenant every request,
+/// so each one waits on the resolver (P19, M10 of the review): the gate
+/// judges it against `CACHE_MISS_ADDED_P50_US`, the mock resolver's own
+/// round trip counted against the budget. Writes `target/perf/three-leg.json` for the gate,
 /// or `three-leg-extproc.json` on the ext_proc backend, whose third leg is
 /// `extproc` (P11.5), for the backend comparison.
 #[tokio::test]
@@ -238,8 +241,8 @@ async fn three_leg_latency_of_a_cache_hit_is_recorded() {
         ("envoy", &plain, "ns", None),
         (leg, &s.proxy, "ns", Some("region-b-leg")),
     ];
-    let clients: Vec<_> = legs.iter().map(|_| reqwest::Client::new()).collect();
-    let mut samples: Vec<Vec<Duration>> = (0..3).map(|_| Vec::with_capacity(N)).collect();
+    let clients: Vec<_> = (0..4).map(|_| reqwest::Client::new()).collect();
+    let mut samples: Vec<Vec<Duration>> = (0..4).map(|_| Vec::with_capacity(N)).collect();
     for round in 0..N + 200 {
         for (i, (_, base, ns, tenant)) in legs.iter().enumerate() {
             let (status, took) = query(&clients[i], base, ns, *tenant).await;
@@ -248,9 +251,19 @@ async fn three_leg_latency_of_a_cache_hit_is_recorded() {
                 samples[i].push(took);
             }
         }
+        // Never seen before, so a resolve; the namespace is not in the
+        // mock, which answers 404 rather than running a query, so this
+        // leg's upstream part is likely a little cheaper than Envoy's.
+        let tenant = format!("region-b-miss{round}");
+        let (status, took) = query(&clients[3], &s.proxy, "ns", Some(&tenant)).await;
+        assert!(matches!(status, 200 | 404), "miss leg: {status}");
+        if round >= 200 {
+            samples[3].push(took);
+        }
     }
     let mut out = serde_json::Map::new();
-    for (i, (name, ..)) in legs.iter().enumerate() {
+    let names = [legs[0].0, legs[1].0, legs[2].0, "miss"];
+    for (i, name) in names.iter().enumerate() {
         samples[i].sort();
         out.insert(
             (*name).to_owned(),

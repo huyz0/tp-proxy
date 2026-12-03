@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 
 use super::stack::capture::up_capturing;
 use super::stack::scale::{Memory, client, direct, memory, record};
-use super::stack::{Backend, CLIENT_TOKEN, Stack, up_for_latency};
+use super::stack::{Backend, CLIENT_TOKEN, Stack};
 use super::{leg_name, suffix};
 
 /// The resolver is stopped this long.
@@ -148,11 +148,10 @@ fn prober(
     })
 }
 
-async fn stack(backend: Backend) -> Stack {
-    match backend {
-        Backend::Module => up_capturing("soak", json!({"join_timeout_ms": 2000})).await,
-        Backend::ExtProc => up_for_latency("soak", false).await,
-    }
+/// Capture on, on both backends: ext_proc captures since P17, and the
+/// soak's capture record is what M10 of the review asked to see again.
+async fn stack() -> Stack {
+    up_capturing("soak", json!({"join_timeout_ms": 2000})).await
 }
 
 /// The containers whose memory is watched, by name: Envoy, and the
@@ -176,7 +175,7 @@ async fn p12_ac2_ac3_a_soak_with_a_resolver_outage_is_recorded() {
     let total = Duration::from_secs(seconds());
     assert!(total >= OUTAGE * 2, "a soak shorter than {:?}", OUTAGE * 2);
     let backend = Backend::from_env();
-    let s = stack(backend).await;
+    let s = stack().await;
     let base = direct(&s.envoy, 10000).await;
     let http = client();
     warm(&http, &base).await;
@@ -259,8 +258,7 @@ fn judge_probes(p: &[(Duration, u16)], down: Duration, up: Duration) -> (u64, u6
     (inside, outside, other)
 }
 
-/// The bridge's counters once it has published every 2xx write (module
-/// only; ext_proc does not capture).
+/// The bridge's counters once it has published every 2xx write.
 async fn capture_counts(s: &Stack, writes_ok: u64) -> Value {
     if s.bridge.is_none() {
         return Value::Null;

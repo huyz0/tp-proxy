@@ -33,6 +33,35 @@ fn three_leg_judges_the_module_against_envoy_alone() {
 }
 
 #[test]
+fn p19_ac3_cache_miss_judges_the_miss_leg_against_envoy_alone() {
+    let d = tempfile::tempdir().unwrap();
+    assert!(cache_miss(d.path(), 500).unwrap_err().contains("missing"));
+    let rec = |envoy: u64, miss: u64| {
+        json!({"envoy": {"p50_us": envoy}, "miss": {"p50_us": miss}}).to_string()
+    };
+    write(d.path(), THREE_LEG, &rec(900, 1_300));
+    assert!(cache_miss(d.path(), 500).is_ok());
+    write(d.path(), THREE_LEG, &rec(900, 1_500));
+    let err = cache_miss(d.path(), 500).unwrap_err();
+    assert!(err.contains("p50 600 us"), "{err}");
+    write(d.path(), THREE_LEG, &rec(900, 800));
+    assert!(
+        cache_miss(d.path(), 0).is_ok(),
+        "a negative difference is zero"
+    );
+    write(
+        d.path(),
+        THREE_LEG,
+        &json!({"envoy": {"p50_us": 1}}).to_string(),
+    );
+    assert!(
+        cache_miss(d.path(), 500)
+            .unwrap_err()
+            .contains("no miss.p50_us")
+    );
+}
+
+#[test]
 fn the_cmek_write_budget_judges_the_difference_of_p50s() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();

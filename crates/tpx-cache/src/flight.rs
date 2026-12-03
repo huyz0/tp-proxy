@@ -121,14 +121,13 @@ impl Cache {
                 .map(LogicalNamespace::borrowed);
             // With no set known the key is the namespace alone, shared by
             // every tenant, so followers then share nothing but the re-read.
-            let (key, keyed) = {
-                let sets = self.key_sets();
+            let (key, keyed) = self.with_key_sets(|sets| {
                 let union = sets.union();
                 (
                     fingerprint(RouteClass::of(req.route), ns, union, &req.headers),
                     !union.is_empty(),
                 )
-            };
+            });
             match claim(&self.inner.flights, key) {
                 Claim::Leader(leader) => {
                     // Recheck: a flight that finished between our miss and
