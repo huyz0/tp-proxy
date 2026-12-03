@@ -55,3 +55,24 @@ fn p12_judges_the_scale_records_after_both_scale_tiers_write_them() {
         );
     }
 }
+
+/// P19-AC3: the miss leg is judged, after the perf tier records it, and the
+/// capacity and scale tiers run, so the soak and sweep are judged on
+/// records of the code as it is.
+#[test]
+fn p19_ac3_the_gate_judges_a_miss_and_reruns_capacity_and_scale() {
+    let Some((_, checks)) = GATES.iter().find(|(p, _)| *p == "P19") else {
+        panic!("P19 has a gate row")
+    };
+    let at = |want: &dyn Fn(&Check) -> bool| checks.iter().position(want);
+    let tiers = at(
+        &|c| matches!(c, Check::E2e(t) if t.contains(&"perf") && t.contains(&"capacity") && t.contains(&"scale --backend extproc")),
+    );
+    let miss =
+        at(&|c| matches!(c, Check::CacheMiss { p50_us } if *p50_us == CACHE_MISS_ADDED_P50_US));
+    let soak = at(&|c| matches!(c, Check::Soak { .. }));
+    assert!(
+        tiers.is_some() && tiers < miss && tiers < soak,
+        "{checks:?}"
+    );
+}

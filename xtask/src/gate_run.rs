@@ -83,6 +83,7 @@ fn check_once(root: &Path, phase: &str, check: &Check, fns: &Runners<'_>) -> Out
         Check::FrozenProto(path) => frozen_proto(root, path)?,
         Check::ThreeLeg { p50_us, p99_us } => crate::bench::three_leg(root, *p50_us, *p99_us)?,
         Check::CmekWrite { p50_us } => crate::bench::cmek_write(root, *p50_us)?,
+        Check::CacheMiss { p50_us } => crate::bench::cache_miss(root, *p50_us)?,
         Check::BackendComparison => backend_comparison(root)?,
         Check::CaptureWrite { p50_us } => crate::bench::capture_write(root, *p50_us)?,
         Check::Sweep { p99_us, tail } => crate::perf::sweep(root, *p99_us, *tail)?,

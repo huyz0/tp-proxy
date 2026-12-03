@@ -144,6 +144,24 @@ pub fn three_leg(root: &Path, p50_budget: u64, p99_budget: u64) -> Outcome {
     }
 }
 
+/// The gate check: the three-leg record's `miss` leg, each request a new
+/// tenant and so a resolve, adds at most `p50_budget` at p50 over Envoy
+/// alone (P19). The budget is "resolver latency plus 0.5 ms"; the mock
+/// resolver's own round trip is inside the measured leg, so judging the
+/// whole difference against 0.5 ms is the stricter reading.
+pub fn cache_miss(root: &Path, p50_budget: u64) -> Outcome {
+    let get = legs(root, THREE_LEG)?;
+    let p50 = get("miss", "p50_us")?.saturating_sub(get("envoy", "p50_us")?);
+    println!("three-leg: a miss adds p50 {p50} us (budget {p50_budget})");
+    if p50 <= p50_budget {
+        Ok(())
+    } else {
+        Err(format!(
+            "three-leg: a miss adds p50 {p50} us; budget {p50_budget}"
+        ))
+    }
+}
+
 /// Where the `perf` tier writes the same record on the ext_proc backend,
 /// whose third leg is `extproc` (P11.5).
 pub const THREE_LEG_EXTPROC: &str = "target/perf/three-leg-extproc.json";
