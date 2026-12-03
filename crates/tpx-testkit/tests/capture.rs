@@ -1,15 +1,14 @@
-//! The `capture` Docker tier (P09, P13): the module streams each captured
-//! write to the bridge, which spools and publishes it; read with `rpk`. Run by
-//! `cargo xtask e2e capture`, which builds the images first.
+//! The `capture` Docker tier (P09, P13): captured writes stream to the bridge,
+//! which spools and publishes them; read with `rpk` (`cargo xtask e2e capture`).
 
+// AC7 measures real latency; helpers may unwrap: a failure is a failed test.
 #![allow(clippy::disallowed_methods)]
-// AC7 measures real latency
-
-// Helpers outside test bodies may unwrap too: a failure is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "capture/backpressure.rs"]
 mod backpressure;
+#[path = "capture/lost.rs"]
+mod lost;
 #[path = "capture/routes.rs"]
 mod routes;
 mod stack;

@@ -1,13 +1,13 @@
-//! The `read` Docker tier (P07): requests through stock Envoy and the `tpx`
-//! module reach the tenant's physical namespace in the tenant's region with
-//! the tenant's key. Run by `cargo xtask e2e read`, which builds the images
-//! first and fails when Docker is absent.
+//! The `read` Docker tier (P07): requests through stock Envoy and the brain
+//! reach the tenant's physical namespace in its region with its key. Run by
+//! `cargo xtask e2e read`, which builds the images; helpers may unwrap.
 
-// Helpers outside test bodies may unwrap too: a failure is a failed test.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "read/access_log.rs"]
 mod access_log;
+#[path = "read/pass_through.rs"]
+mod pass_through;
 mod stack;
 
 use serde_json::{Value, json};

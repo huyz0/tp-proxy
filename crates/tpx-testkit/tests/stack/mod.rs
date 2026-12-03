@@ -138,6 +138,8 @@ pub struct Tuning {
     pub sink: bool,
     /// Envoy writes the guide's access log (P18, M13).
     pub access_log: bool,
+    /// Fields merged into the filter config, such as `pass_through`.
+    pub filter: Option<Value>,
 }
 
 impl Tuning {
@@ -195,6 +197,7 @@ pub async fn up_configured(
         plain,
         decision,
         mirror.as_deref(),
+        tune.filter.as_ref(),
     )
     .await;
     tune.envoy(&mut svc);

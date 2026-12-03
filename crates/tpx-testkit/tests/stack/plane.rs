@@ -20,6 +20,7 @@ pub async fn envoy_for(
     plain: bool,
     decision: bool,
     mirror: Option<&str>,
+    extra: Option<&Value>,
 ) -> Plane {
     let (mock_addr, mf_addr) = (mock.internal_addr(), minifugu.internal_addr());
     let regions = [
@@ -37,6 +38,16 @@ pub async fn envoy_for(
     let config = format!(
         r#"{{"resolver_socket":"/run/tpx/resolver.sock","resolver_deadline_ms":1000,"decision_header":{decision},"credential_files":{{"tpuf-local":"{KEY_FILE}"}}}}"#
     );
+    let config = match extra {
+        None => config,
+        Some(extra) => {
+            let mut c: Value = serde_json::from_str(&config).unwrap();
+            for (k, v) in extra.as_object().unwrap() {
+                c[k] = v.clone();
+            }
+            c.to_string()
+        }
+    };
     let plain_to = plain.then_some((10001, mock_addr.as_str()));
     data_plane(backend, net, &regions, &config, plain_to, mirror).await
 }

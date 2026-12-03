@@ -32,6 +32,16 @@ From the review of 2026-11-26, after P18:
 
 ## Acceptance criteria
 
+- **P19-AC1** Given a `pass_through` rule, when a tenant with the
+  permission sends a request it matches, then turbopuffer gets it with its
+  path and query unchanged, the tenant's key, and no client credential or
+  forged `x-tpx-*` header; a tenant without the permission is 403 and an
+  unmatched path the proxy's 404, neither reaching turbopuffer. Both
+  backends, through Envoy.
+- **P19-AC2** Given a captured write the bridge cannot keep, when
+  turbopuffer applies it, then the client gets 2xx, the brain counts
+  `capture_lost`, the bridge counts a gap, and no record is published.
+  Both backends, through Envoy.
 - **P19-AC3** Given the P19 gate, then it runs the perf, capacity and
   scale tiers before it judges the miss leg, the sweep, the storm and
   the soak; and a miss leg over its budget fails the gate.
