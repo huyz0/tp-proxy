@@ -23,7 +23,7 @@ slows the others down: sharing is.
   the key-header sets, taken on every lookup, writes the lock's word; so
   does the hits counter. At four threads that roughly triples a hit
   (182 to 540 ns). Removing the counter alone changed nothing measurable,
-  so the lock is most of it.
+  so the lock is the likely cause (not measured on its own).
 - **A hot tenant adds its own shard.** Every hit for it takes the same
   shard mutex, writes the slot's last-used time and clones the same
   grant's `Arc`, so its threads take turns: about nine times a single
