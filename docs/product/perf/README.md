@@ -10,21 +10,10 @@ the load generator, Docker, the mock turbopuffer and Envoy's single worker
 at once. A quiet host gives lower absolute numbers; what matters is the
 difference between the legs, which share the host request by request.
 
-## What is not yet measured again
+## Cache contention
 
-The review of 2026-11-26 (M10) found these records older than the code:
-
-- The soak ran before P13, with capture off; captured writes now stream to
-  the bridge and wait for their record. The capture cost on the request
-  path, about 1.4 ms p50, is measured by the `capture` tier and recorded in
-  ADR 0031, against the 2 ms `CAPTURE_ADDED_P50_US`.
-- The capacity tier runs by hand (`cargo xtask e2e scale`); no gate runs it.
-- `CACHE_MISS_ADDED_P50_US` (500 µs over the resolver's own latency) is a
-  budget that no tier judges yet.
-- Cache contention on one hot tenant across many Envoy workers (M7) has not
-  been measured; every number here is Envoy's single worker.
-
-Each is a follow-up after P18, not a claim this page makes.
+One hot tenant across many threads: see [contention.md](contention.md)
+(P19).
 
 ## Capacity
 
