@@ -7,8 +7,8 @@
 //! path allocates or awaits.
 
 use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
 use tpx_core::{
@@ -22,7 +22,7 @@ pub use crate::keys::CachedGrant;
 pub(crate) use crate::keys::{FpEntry, FpKey};
 use crate::refresh::Refresh;
 use crate::shard::{Prehashed, Sharded};
-use crate::stats::{CacheStats, Counters, bump};
+use crate::stats::{CacheStats, Counters, LookupKind, bump};
 
 /// How long a refusal is remembered (ADR 0006): long enough to absorb a
 /// retry storm, short enough that a fix on the resolver shows quickly.
@@ -72,7 +72,7 @@ pub enum Lookup {
 pub(crate) struct Inner {
     pub(crate) config: CacheConfig,
     pub(crate) clock: Arc<dyn Clock>,
-    pub(crate) key_sets: RwLock<KeySets>,
+    pub(crate) key_sets: crate::key_view::SharedKeySets,
     pub(crate) fingerprints: Sharded<FpKey, FpEntry>,
     pub(crate) negatives: Sharded<FpKey, Refusal>,
     pub(crate) counters: Counters,
@@ -108,7 +108,7 @@ impl Cache {
             inner: Arc::new(Inner {
                 config,
                 clock,
-                key_sets: RwLock::new(KeySets::default()),
+                key_sets: crate::key_view::SharedKeySets::default(),
                 fingerprints: Sharded::new(config.capacity),
                 negatives: Sharded::new(config.capacity),
                 counters: Counters::default(),
@@ -131,11 +131,10 @@ impl Cache {
         }
     }
 
-    pub(crate) fn key_sets(&self) -> RwLockReadGuard<'_, KeySets> {
-        self.inner
-            .key_sets
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Run `f` on the key-header sets; on a warm thread it writes no
+    /// shared memory (P19, M7).
+    pub(crate) fn with_key_sets<T>(&self, f: impl FnOnce(&KeySets) -> T) -> T {
+        self.inner.key_sets.with(f)
     }
 
     /// Look a request for `route` up. Allocates nothing and never waits on
@@ -147,14 +146,12 @@ impl Cache {
         headers: &H,
     ) -> Lookup {
         let found = self.find(route, namespace, headers);
-        let c = &self.inner.counters;
-        let counter = match &found {
-            Lookup::Fresh(_) => &c.hits,
-            Lookup::Stale { .. } => &c.stale_hits,
-            Lookup::Refused(_) => &c.negative_hits,
-            Lookup::Miss => &c.misses,
-        };
-        bump(counter, 1);
+        self.inner.counters.lookup(match &found {
+            Lookup::Fresh(_) => LookupKind::Hit,
+            Lookup::Stale { .. } => LookupKind::Stale,
+            Lookup::Refused(_) => LookupKind::Negative,
+            Lookup::Miss => LookupKind::Miss,
+        });
         found
     }
 
@@ -165,9 +162,19 @@ impl Cache {
         namespace: Option<LogicalNamespaceRef<'_>>,
         headers: &H,
     ) -> Lookup {
+        self.with_key_sets(|sets| self.find_in(sets, route, namespace, headers))
+    }
+
+    /// [`Cache::find`] against `sets`.
+    fn find_in<H: HeaderSource + ?Sized>(
+        &self,
+        sets: &KeySets,
+        route: Route,
+        namespace: Option<LogicalNamespaceRef<'_>>,
+        headers: &H,
+    ) -> Lookup {
         let now = self.inner.clock.now();
         let class = RouteClass::of(route);
-        let sets = self.key_sets();
         for set in sets.sets() {
             let fp = self.fp_key(fingerprint(class, namespace, set.names(), headers));
             let mut fps = self.inner.fingerprints.shard(fp.prehash());
@@ -263,12 +270,7 @@ impl Cache {
         if grant_ttl.is_zero() || fp_ttl.is_zero() {
             return cached;
         }
-        let remembered = self
-            .inner
-            .key_sets
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remember(&resolved.key_headers);
+        let remembered = self.inner.key_sets.remember(&resolved.key_headers);
         if remembered == Remembered::Full {
             return cached;
         }

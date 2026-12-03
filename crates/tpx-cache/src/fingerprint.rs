@@ -195,7 +195,7 @@ pub const MAX_KEY_SETS: usize = 8;
 
 /// The `key_headers` sets seen so far, in arrival order, and the union of
 /// their names, which keys singleflight and the negative cache.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct KeySets {
     sets: Vec<KeyHeaders>,
     union: Vec<Box<str>>,

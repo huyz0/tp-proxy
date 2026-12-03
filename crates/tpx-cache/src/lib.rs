@@ -5,6 +5,7 @@
 mod cache;
 mod fingerprint;
 mod flight;
+mod key_view;
 mod keys;
 mod negative;
 mod refresh;

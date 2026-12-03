@@ -13,7 +13,7 @@ Group 5 of the review fixes; Huy said "go" on 2026-12-03.
 - Docker tests through real Envoy, on both backends, for a pass-through
   path and for a capture lost after turbopuffer applied the write (M12).
 - The cache's hit cost with many threads on one tenant, measured and
-  recorded (M7).
+  recorded, and the shared writes every hit makes taken off it (M7).
 - The perf evidence again: a miss leg in the three-leg record judged
   against `CACHE_MISS_ADDED_P50_US`, the soak re-run with capture on on
   both backends, and the capacity tier in a gate (M10).

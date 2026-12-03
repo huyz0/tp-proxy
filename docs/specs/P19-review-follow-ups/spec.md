@@ -22,6 +22,12 @@ From the review of 2026-11-26, after P18:
   N threads: all on one tenant, each on its own, and a control with a
   cache per thread. Wall clock on a shared host, so recorded in
   `docs/product/perf/contention.md`, not gated.
+- **Shared writes off a hit.** Huy chose to take the shared lock off
+  hits and no more (2026-12-03): no per-worker cache, no ADR. The
+  key-header sets are published as a versioned `Arc`; each thread keeps
+  a copy and re-reads under the lock only when the version moved. The
+  four lookup tallies are striped, a cache line per thread, summed by a
+  snapshot. Nothing a client sees changes.
 - **Miss.** The three-leg test adds a `miss` leg, a new tenant every
   request. `Check::CacheMiss` judges miss p50 minus Envoy p50 against
   500 µs; the mock resolver's own round trip is inside it, the stricter
@@ -45,3 +51,8 @@ From the review of 2026-11-26, after P18:
 - **P19-AC3** Given the P19 gate, then it runs the perf, capacity and
   scale tiers before it judges the miss leg, the sweep, the storm and
   the soak; and a miss leg over its budget fails the gate.
+- **P19-AC4** Given a key-header set learned after a thread copied the
+  sets, when that thread next looks up, then it uses the new set; two
+  caches on one thread keep their own sets; and lookups counted on many
+  threads all reach the snapshot. A hit on a warm thread takes no shared
+  lock and writes no shared counter.
