@@ -61,3 +61,39 @@ fixed, and ADR 0029's second amendment records them:
   grows past its live entries by an eighth.
 - musl's malloc in the ext_proc binary kept about 320 bytes for every new
   tenant. ext_proc now links mimalloc, and stays at about 13 MB.
+
+## With capture on both backends (P19)
+
+P19 re-ran the soak with ext_proc capturing too (it captures since P17),
+on 2026-12-03, same host and load.
+
+| | Module | ext_proc |
+|---|---|---|
+| Errors outside the outage | 0 | 0 |
+| Capture: published, dropped, dead letters, gaps | 72,008, 0, 0, 0 | 72,008, 0, 0, 0 |
+| New-tenant probes during the outage answered 503 | 120 of 120 | 120 of 120 |
+| Envoy memory, warm to end | 17.3 to 18.1 MB (+4.9%) | 16.2 to 16.2 MB (+0.3%) |
+| ext_proc memory, warm to end | | 13.7 to 15.6 MB (+14.0%) |
+| Bridge memory, warm to end | 1.16 to 1.17 MB (+1.4%) | 1.16 to 1.18 MB (+1.2%) |
+
+**The ext_proc run is over budget, and the cause is not found.** Its
+memory steps up once by 2 to 3 MB and then stays flat, within about
+0.3 MB, for the rest of the run:
+
+- Three 30-minute runs with capture grew 28.7%, 14.4% and 14.0%; the
+  step came during the outage in two of them and at about 410 s in the
+  other.
+- The same run with capture off grew 1.2%; its spike during the outage
+  came back down.
+- An eight-minute run passes (-4.3%), and so does one with the bridge
+  throttled to 5% of a CPU for 30 s: a slow bridge alone does not cause
+  it.
+
+So it is held by ext_proc's capture path after some event a short run
+does not reach. It is a one-time step, not growth with time or traffic,
+but the soak's purpose is to say memory is flat, and it does not. The
+next step is a heap profile of ext_proc across the step.
+
+The module's Envoy is at +4.9%, inside the budget by a small margin. Its
+curve rises from 300 s to 660 s and is flat after, so it looks like the
+cache reaching its steady size (an entry lives up to 360 s), not a leak.
